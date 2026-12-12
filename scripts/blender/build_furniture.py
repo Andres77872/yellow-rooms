@@ -1,17 +1,14 @@
 # Yellow Rooms — furniture asset pipeline, legacy entry point.
 #
-# The 23 furniture models live in packs/furniture.py and build through the
-# generic pack driver (build_pack.py), which also writes
-# public/models/furniture/manifest.json. This shim keeps the old command and
-# its positional arguments working; both produce the same files:
+# Exports native furniture from assets-src/library/Yellow Rooms.blend through
+# build_pack.py. Both commands also write public/models/furniture/manifest.json.
 #
 #   blender --background --factory-startup --python scripts/blender/build_furniture.py
 #   blender --background --factory-startup --python scripts/blender/build_pack.py -- furniture
 #
 # Optional positional args after `--`:
 #   -- <glbOutDir> <blendOut> <previewPng>
-# The source .blend is opt-in (Blender never writes it byte-identically):
-# pass <blendOut>, or set YR_SAVE_BLEND=1 for assets-src/furniture.blend.
+# <blendOut> optionally saves a pack copy at a new path.
 # `-` skips a positional slot (e.g. `-- <glbOutDir> - <previewPng>`).
 # YR_SKIP_PREVIEW=1 skips the Cycles contact sheet.
 

@@ -1,16 +1,14 @@
 # Yellow Rooms — enemy asset pipeline (Blender 4.x/5.x, background mode).
 #
-# Builds the three entity models (Stalker, Pursuer/"Crawler", Husk) as
-# low-poly figures and exports one GLB per entity for the runtime loader
-# (src/render/enemyModels.js). Replaces the procedural capsule silhouettes
-# (render/geometries.js) which remain the load-failure fallback.
+# Exports native armatures, weights and actions from the Blender master.
+# The historical modelling functions below are not called by the exporter.
 #
 #   blender --background --factory-startup --python scripts/blender/build_enemies.py
 #
 # Optional positional args after `--`:
 #   -- <glbOutDir> <blendOut> <previewPng>
-# The source .blend is opt-in (Blender never writes it byte-identically):
-# pass <blendOut>, or set YR_SAVE_BLEND=1 for assets-src/enemies.blend.
+# <blendOut> optionally saves the source collection to a new path.
+# YR_ENEMY_SOURCE selects a different native .blend.
 # `-` skips a positional slot (e.g. `-- <glbOutDir> - <previewPng>`).
 #
 # Frame contract (same as the furniture pipeline):
@@ -19,35 +17,9 @@
 #   In Blender (Z-up, glTF +Y-up export) we build at (x=u, y=-v, z=y), so the
 #   exported model faces glTF +Z — the direction entities face at rotation.y=0.
 #
-# Colour contract: every part carries a material whose base color becomes the
-# baked per-vertex part tint at load time (same bake as the furniture GLBs);
-# the shared `entityModel` G-buffer material multiplies them by white, so the
-# palette below IS the in-game albedo. Entity signature colors match the old
-# capsule materials (world/entity ink: Stalker near-black, Pursuer blood-red,
-# Husk pale ash). A painted COLOR_0 multiplier (scripts/blender/yr_shading.py)
-# adds soft occlusion/floor gradient on top, exactly like the furniture.
-#
-# Art direction: semi-realistic anime proportions pushed into the uncanny —
-# continuous smooth-shaded forms (section lofts, tapered limb sweeps, deformed
-# egg skulls) rather than primitive stacks, silhouettes that read in a dark
-# corridor, and detail kept to structural edges (lapels, ribs, vertebrae,
-# knuckles, the hood lip).
-#
-# Rig contract: every figure is skinned to its own armature (RIGS) and ships
-# named in-place clips (CLIPS) the runtime drives from the AI state
-# (src/render/enemyAnimator.js). Weights are analytic, not heat-diffused: each
-# part is built inside a `bind(...)` block naming the bones it may follow, and
-# every vertex is weighted by its distance from those bone segments measured
-# at an ANCHOR — the sweep axis for limbs and lofts, the body axis for trim
-# that sits on a torso, the centre for rigid knobs. Anchors on the axis make a
-# limb rigid between joints and split exactly 50/50 at a joint, with `blend`
-# setting how far the bend spreads. Clips are authored as pose functions of a
-# loop phase in the game frame and keyed into NLA-stashed actions.
-#
-# The module is import-safe (no bpy side effects at import): main() wipes the
-# factory scene, builds, audits, exports, renders a contact sheet and (opt-in)
-# saves the source blend. The interactive MCP session execs this file and calls the
-# same functions without save_as_mainfile.
+# The runtime multiplies the surface colours with COLOR_0 from yr_shading.
+# Clip names and dimensions must agree with src/render/enemyAnimator.js and
+# the export contract tests. Source armatures store the clips in NLA tracks.
 
 import math
 import os
@@ -62,14 +34,13 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(SCRIPT)))
 sys.dont_write_bytecode = True  # no scripts/blender/__pycache__ in the tree
 if os.path.dirname(SCRIPT) not in sys.path:
     sys.path.insert(0, os.path.dirname(SCRIPT))
+import yr_kit  # noqa: E402
 import yr_shading  # noqa: E402  (shared painted-shading + GLB compaction)
 
 ARGV = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
 OUT_DIR = (os.path.abspath(ARGV[0]) if len(ARGV) > 0 and ARGV[0] != "-"
            else os.path.join(REPO, "public", "models", "enemies"))
-BLEND_OUT = (os.path.abspath(ARGV[1]) if len(ARGV) > 1 and ARGV[1] != "-"
-             else os.path.join(REPO, "assets-src", "enemies.blend") if os.environ.get("YR_SAVE_BLEND") == "1"
-             else None)
+BLEND_OUT = os.path.abspath(ARGV[1]) if len(ARGV) > 1 and ARGV[1] != "-" else None
 PREVIEW_OUT = os.path.abspath(ARGV[2]) if len(ARGV) > 2 and ARGV[2] != "-" else "/tmp/yr_enemies_preview.png"
 
 SCENE_NAME = "YR_ENEMIES_PREVIEW"
@@ -1449,14 +1420,36 @@ def gltf_selection_kwargs():
 def build_all():
     os.makedirs(OUT_DIR, exist_ok=True)
     sel_kw = gltf_selection_kwargs()
-    for scene in {bpy.context.scene, bpy.data.scenes.get(SCENE_NAME)} - {None}:
-        scene.render.fps = FPS
+    scene = bpy.context.scene
+    scene.render.fps = FPS
+    _, assets = yr_kit.native_assets(os.environ.get("YR_ENEMY_SOURCE"), "enemies",
+                                     [m[0] for m in MODELS], BLEND_OUT)
     built = []
-    for name, fn, ew, ed, eh in MODELS:
-        spec = RIGS[name]()
-        set_rig(spec)
-        parts = []
-        fn(parts)
+    materials = {}
+    for name, _legacy, ew, ed, eh in MODELS:
+        scene.name = "Runtime • " + name
+        col = assets[name]
+        arm, = [o for o in col.objects if o.type == "ARMATURE"]
+        inverse = arm.matrix_world.inverted()
+        parts = sorted((o for o in col.objects if o.type == "MESH"),
+                       key=lambda o: (o.get("yr_order", 10000), o.name))
+        for obj in parts:
+            local = inverse @ obj.matrix_world
+            obj.parent = None
+            # Match a newly created delivery object when decomposing the pose.
+            obj.rotation_mode = "XYZ"
+            obj.matrix_world = local
+            for mod in list(obj.modifiers):
+                if mod.type == "ARMATURE":
+                    obj.modifiers.remove(mod)
+            if obj.data.users > 1:
+                obj.data = obj.data.copy()
+            for i, mat in enumerate(list(obj.data.materials)):
+                obj.data.materials[i] = yr_shading.delivery_material(mat, materials)
+        arm.location = (0, 0, 0)
+        for track in arm.animation_data.nla_tracks:
+            track.mute = False
+        bpy.context.view_layer.update()
         for o in bpy.context.view_layer.objects:
             o.select_set(False)
         for o in parts:
@@ -1501,13 +1494,10 @@ def build_all():
         if triangles > TRI_BUDGET and os.environ.get("YR_NO_BUDGET") != "1":
             raise RuntimeError(f"{name}: {triangles} triangles exceeds the {TRI_BUDGET}-triangle budget")
 
-        arm = make_armature(name, spec)
         obj.parent = arm
         mod = obj.modifiers.new("rig", "ARMATURE")
         mod.object = arm
         clips = [c for c, _s, _f in CLIPS[name]]
-        for clip, seconds, pose_fn in CLIPS[name]:
-            author_clip(arm, name, clip, seconds, pose_fn)
 
         path = os.path.join(OUT_DIR, name + ".glb")
         activate(obj)
@@ -1522,10 +1512,10 @@ def build_all():
         if size >= BYTE_BUDGET and os.environ.get("YR_NO_BUDGET") != "1":
             raise RuntimeError(f"{name}: {size} bytes exceeds the {BYTE_BUDGET}-byte budget")
         print(f"[yr] {name:<8} {w:.2f}x{d:.2f}x{h:.2f}  tris={triangles:<5} culled={culled:<4} "
-              f"shade={keys:<5} bones={len(spec)} clips={','.join(clips)}  {size} B")
+              f"shade={keys:<5} bones={len(arm.data.bones)} clips={','.join(clips)}  {size} B")
         built.append(arm)
 
-    # Line the rigs up (rest pose) for the source blend + contact sheet.
+    # Line the rigs up (rest pose) for the contact sheet.
     for arm, x in zip(built, (-1.9, 0.0, 1.9)):
         arm.location = (x, 0, 0)
     return built
@@ -1587,23 +1577,12 @@ def render_preview():
 
 
 def main():
-    # Headless factory startup: wipe the default cube/light/camera scene first.
-    bpy.ops.object.select_all(action="SELECT")
-    bpy.ops.object.delete(use_global=False)
-    for block in (bpy.data.meshes, bpy.data.curves, bpy.data.cameras, bpy.data.lights):
-        for data in list(block):
-            block.remove(data)
-    reset_data()
-    make_scene()
+    if not bpy.app.background:
+        raise RuntimeError("This legacy batch entry point requires a fresh background session")
+    yr_kit.wipe_factory_scene()
     build_all()
-    # Source assets are reproducible: don't leave Blender backup files in git.
-    bpy.context.preferences.filepaths.save_version = 0
     if os.environ.get("YR_SKIP_PREVIEW") != "1":
         render_preview()
-    if BLEND_OUT:
-        os.makedirs(os.path.dirname(BLEND_OUT), exist_ok=True)
-        bpy.ops.wm.save_as_mainfile(filepath=BLEND_OUT, check_existing=False)
-        print(f"[yr] blend -> {BLEND_OUT}")
     print("[yr] done")
 
 

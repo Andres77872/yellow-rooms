@@ -2,18 +2,18 @@
   "schema": 1,
   "pack": "babel",
   "generator": {
-    "blender": "5.2.2 LTS",
-    "blenderHash": "d13f752e3b9c",
-    "exporter": "5.2.40",
-    "script": "build_pack.py"
+    "blender": "5.3.1",
+    "blenderHash": "6dba84d904e6",
+    "exporter": "5.3.43",
+    "script": "Blender MCP / native scene"
   },
   "budget": {
     "tris": 20000,
     "bytes": 650000
   },
   "totals": {
-    "tris": 1822,
-    "bytes": 83932
+    "tris": 1926,
+    "bytes": 85340
   },
   "kinds": [
     {
@@ -45,7 +45,7 @@
       "bounds": {
         "min": [
           -0.575,
-          0.0,
+          0,
           -0.575
         ],
         "max": [
@@ -54,8 +54,8 @@
           0.575
         ]
       },
-      "tris": 1406,
-      "bytes": 68596,
+      "tris": 1416,
+      "bytes": 68916,
       "materials": [
         "yr_shelfWood",
         "yr_panel",
@@ -98,7 +98,7 @@
           "t": 0
         }
       ],
-      "sha256": "3bf61d23305f51aa0c50c587f77a7b0942c372df2a2219863b265dd05454ce1a"
+      "sha256": "4f8c602f4e6d05c91b22d2047a61b5474d70a3d572f908bac57d3946661b7de5"
     },
     {
       "kind": "lectern",
@@ -129,17 +129,17 @@
       "bounds": {
         "min": [
           -0.3,
-          0.0,
+          0,
           -0.25
         ],
         "max": [
           0.3,
           1.1859,
-          0.2578
+          0.2585
         ]
       },
-      "tris": 416,
-      "bytes": 15336,
+      "tris": 510,
+      "bytes": 16424,
       "materials": [
         "yr_woodDark",
         "yr_shelfWood",
@@ -180,7 +180,7 @@
           "t": 0
         }
       ],
-      "sha256": "6d7dd66b52374d7e4d926068cffabad234f36af27291cd2f3a4885bd8a8d85a4"
+      "sha256": "cd4f160a5824524a882ddc9ade3d809706c2175670b5212e6c6e56fb57a9c868"
     }
   ]
 }

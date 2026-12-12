@@ -1,6 +1,5 @@
-# Yellow Rooms — shared Blender builder kit: the primitive helpers every asset
-# pipeline (packs/*.py through build_pack.py, build_enemies.py, POCs) builds
-# with, plus scene, palette, marker and export plumbing.
+# Blender scene and export utilities. The pack specs still include historical
+# primitive recipes. Shipping meshes are read from the native Blender library.
 #
 # Import-safe: no bpy side effects at import. A build calls
 # use(collection, mat_fn) once per scene, then the helpers link new objects
@@ -12,8 +11,6 @@
 # coordinates (u right, y up, v toward the front); Blender gets (u, -v, y), so
 # the glTF export (+Y up) faces +Z, the facing=0 direction.
 #
-# The primitives' signatures and bodies are frozen: the committed GLBs are
-# byte-identical rebuilds of them, so a change here rewrites every asset.
 
 import math
 import os
@@ -58,6 +55,30 @@ def use(collection, mat_fn):
 
 def mat(key):
     return _ctx.mat(key)
+
+
+def native_assets(source, pack, names, copy_to=None):
+    """Append editable geometry into the export scene. Never save the working file."""
+    from pathlib import Path
+    path = Path(source) if source else Path(__file__).resolve().parents[2] / "assets-src/library/Yellow Rooms.blend"
+    group = "YR_" + pack.upper()
+    with bpy.data.libraries.load(str(path), link=False) as (src, dst):
+        if group not in src.collections:
+            raise ValueError(f"{path}: missing {group}")
+        dst.collections = [group]
+    root, = dst.collections
+    assets = {c["yr_kind"]: c for c in root.children if "yr_kind" in c}
+    if set(assets) != set(names) or len(assets) != len(root.children):
+        raise ValueError(f"{path}: {group} and the runtime catalogue differ")
+    if copy_to:
+        target = Path(copy_to).resolve()
+        if target.exists() or target.suffix != ".blend":
+            raise ValueError(f"Choose an unused .blend path for the pack copy: {target}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        bpy.data.libraries.write(str(target), {root}, compress=True)
+    bpy.context.scene.collection.children.link(root)
+    bpy.context.view_layer.update()
+    return root, assets
 
 
 def wipe_factory_scene():

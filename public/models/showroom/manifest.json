@@ -2,10 +2,10 @@
   "schema": 1,
   "pack": "showroom",
   "generator": {
-    "blender": "5.2.2 LTS",
-    "blenderHash": "d13f752e3b9c",
-    "exporter": "5.2.40",
-    "script": "build_pack.py"
+    "blender": "5.3.1",
+    "blenderHash": "6dba84d904e6",
+    "exporter": "5.3.43",
+    "script": "Blender MCP / native scene"
   },
   "budget": {
     "tris": 20000,
@@ -13,7 +13,7 @@
   },
   "totals": {
     "tris": 1494,
-    "bytes": 56184
+    "bytes": 53748
   },
   "kinds": [
     {
@@ -45,7 +45,7 @@
       "bounds": {
         "min": [
           -0.35,
-          0.0,
+          0,
           -0.25
         ],
         "max": [
@@ -54,8 +54,8 @@
           0.3006
         ]
       },
-      "tris": 784,
-      "bytes": 26780,
+      "tris": 774,
+      "bytes": 25848,
       "materials": [
         "yr_legMetal",
         "yr_keyDark",
@@ -96,7 +96,7 @@
           "t": 0
         }
       ],
-      "sha256": "9173187e5e389642e9ea031e68d9e13110b19674e96b312b7b09fffd8debe9af"
+      "sha256": "8bb12e81aa1eb754fe2d62f6712b443a69839add768de10753f5bb294bec0ad9"
     },
     {
       "kind": "flatpack",
@@ -127,7 +127,7 @@
       "bounds": {
         "min": [
           -0.6,
-          0.0,
+          0,
           -0.4
         ],
         "max": [
@@ -136,8 +136,8 @@
           0.4
         ]
       },
-      "tris": 710,
-      "bytes": 29404,
+      "tris": 720,
+      "bytes": 27900,
       "materials": [
         "yr_shelfWood",
         "yr_woodMid",
@@ -179,7 +179,7 @@
           "t": 0
         }
       ],
-      "sha256": "bd8f02f03130d492dbd73ba3224e37044e2b0e4ef36f99edc6134d3e927e5dfa"
+      "sha256": "0a52c3a3daa14747888349798f1b36693bf7a8fee7bc0f2dc6670d604fc187db"
     }
   ]
 }

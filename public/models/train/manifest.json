@@ -2,18 +2,18 @@
   "schema": 1,
   "pack": "train",
   "generator": {
-    "blender": "5.2.2 LTS",
-    "blenderHash": "d13f752e3b9c",
-    "exporter": "5.2.40",
-    "script": "build_pack.py"
+    "blender": "5.3.1",
+    "blenderHash": "6dba84d904e6",
+    "exporter": "5.3.43",
+    "script": "Blender MCP / native scene"
   },
   "budget": {
     "tris": 20000,
     "bytes": 650000
   },
   "totals": {
-    "tris": 2738,
-    "bytes": 82820
+    "tris": 2910,
+    "bytes": 78624
   },
   "kinds": [
     {
@@ -45,7 +45,7 @@
       "bounds": {
         "min": [
           -1.046,
-          0.0,
+          0,
           -0.275
         ],
         "max": [
@@ -54,8 +54,8 @@
           0.26
         ]
       },
-      "tris": 1230,
-      "bytes": 32924,
+      "tris": 1324,
+      "bytes": 31236,
       "materials": [
         "yr_slotDark",
         "yr_applianceSteel",
@@ -98,7 +98,7 @@
           "t": 0
         }
       ],
-      "sha256": "450f2c02f357e3040a3f3d1e5eedeeab3184836f32434a538ef69083b7483a51"
+      "sha256": "ce64031e7d330ce720520bba0b76c9bb4d183f56de1d7615fa59a0d1e4bb2647"
     },
     {
       "kind": "seat_pair",
@@ -129,7 +129,7 @@
       "bounds": {
         "min": [
           -0.49,
-          0.0,
+          0,
           -0.4476
         ],
         "max": [
@@ -138,8 +138,8 @@
           0.33
         ]
       },
-      "tris": 930,
-      "bytes": 26732,
+      "tris": 1002,
+      "bytes": 25472,
       "materials": [
         "yr_slotDark",
         "yr_applianceSteel",
@@ -182,7 +182,7 @@
           "t": 0
         }
       ],
-      "sha256": "95b4fafd33b9554e74745ab60fd653610c406d9e0a41be7120fd01a4b876e6e1"
+      "sha256": "4ff7f82e6769fd010a64572979ce17f28be77c6ebd39ef8f1b492a34973397b4"
     },
     {
       "kind": "ticket_gate",
@@ -213,7 +213,7 @@
       "bounds": {
         "min": [
           -0.155,
-          0.0,
+          0,
           -0.725
         ],
         "max": [
@@ -222,8 +222,8 @@
           0.725
         ]
       },
-      "tris": 578,
-      "bytes": 23164,
+      "tris": 584,
+      "bytes": 21916,
       "materials": [
         "yr_slotDark",
         "yr_applianceSteel",
@@ -271,7 +271,7 @@
           "t": 0
         }
       ],
-      "sha256": "8b05b26559f8d5eb8af4dcac5ff253794e3d488033a98af6602f169c4ffd4b93"
+      "sha256": "a65c302b7df66d555d4d3551700a9ff216fdf2117db7174fc570161e215a64ef"
     }
   ]
 }

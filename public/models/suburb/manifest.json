@@ -2,18 +2,18 @@
   "schema": 1,
   "pack": "suburb",
   "generator": {
-    "blender": "5.2.2 LTS",
-    "blenderHash": "d13f752e3b9c",
-    "exporter": "5.2.40",
-    "script": "build_pack.py"
+    "blender": "5.3.1",
+    "blenderHash": "6dba84d904e6",
+    "exporter": "5.3.43",
+    "script": "Blender MCP / native scene"
   },
   "budget": {
     "tris": 7500,
     "bytes": 300000
   },
   "totals": {
-    "tris": 2348,
-    "bytes": 90376
+    "tris": 2472,
+    "bytes": 90860
   },
   "kinds": [
     {
@@ -45,7 +45,7 @@
       "bounds": {
         "min": [
           -0.106,
-          0.0,
+          0,
           -0.24
         ],
         "max": [
@@ -54,8 +54,8 @@
           0.265
         ]
       },
-      "tris": 259,
-      "bytes": 13832,
+      "tris": 265,
+      "bytes": 13504,
       "materials": [
         "yr_mailboxSteel",
         "yr_chrome",
@@ -98,7 +98,7 @@
           "t": 0
         }
       ],
-      "sha256": "fbc4c746dde5948164199d7ae586520ff3fb01dc4b616b26bb19cbfe1e73d910"
+      "sha256": "938edf40674e662e99942df307c618bff930fac8c02e4e3854d8ef07a4001e99"
     },
     {
       "kind": "kids_bike",
@@ -129,7 +129,7 @@
       "bounds": {
         "min": [
           -0.22,
-          0.0,
+          0,
           -0.57
         ],
         "max": [
@@ -138,8 +138,8 @@
           0.57
         ]
       },
-      "tris": 735,
-      "bytes": 28044,
+      "tris": 759,
+      "bytes": 28372,
       "materials": [
         "yr_keyDark",
         "yr_bikePlastic",
@@ -179,7 +179,7 @@
           "t": 0
         }
       ],
-      "sha256": "b2342c5c0ce80c51050560f652ed788bb959cab84c1b04c7f0759e14e31a4548"
+      "sha256": "0c28b0c7b200cc548859369bd9786cfa0e83f3d3f1a94088506a1ed5df4f4920"
     },
     {
       "kind": "gnome",
@@ -210,7 +210,7 @@
       "bounds": {
         "min": [
           -0.12,
-          0.0,
+          0,
           -0.12
         ],
         "max": [
@@ -219,8 +219,8 @@
           0.122
         ]
       },
-      "tris": 670,
-      "bytes": 22424,
+      "tris": 724,
+      "bytes": 22528,
       "materials": [
         "yr_gnomeStone",
         "yr_keyDark",
@@ -263,7 +263,7 @@
           "t": 0
         }
       ],
-      "sha256": "cb6ce30b92e23bf97c348f0c1c69787300f4765875beeffb11febf7a88d0a70d"
+      "sha256": "31d89c1fa3cf641ad5ab03c5a5f649440bd0cf877559163969e39e2283be36df"
     },
     {
       "kind": "doghouse",
@@ -294,7 +294,7 @@
       "bounds": {
         "min": [
           -0.4888,
-          0.0,
+          0,
           -0.56
         ],
         "max": [
@@ -303,8 +303,8 @@
           0.56
         ]
       },
-      "tris": 684,
-      "bytes": 26076,
+      "tris": 724,
+      "bytes": 26456,
       "materials": [
         "yr_woodDark",
         "yr_kennelRed",
@@ -346,7 +346,7 @@
           "t": 0
         }
       ],
-      "sha256": "d0d24ea9db331faa9993dab30c2bfeb2f56ed5274b0b2f63f0e0e855035b9c16"
+      "sha256": "314ef492fe8654d5eeeb2188e5ad8140ee0fd4f5b17e1365cd61b5c2c4499582"
     }
   ]
 }

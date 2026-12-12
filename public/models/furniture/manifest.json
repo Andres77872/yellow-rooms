@@ -2,18 +2,18 @@
   "schema": 1,
   "pack": "furniture",
   "generator": {
-    "blender": "5.2.2 LTS",
-    "blenderHash": "d13f752e3b9c",
-    "exporter": "5.2.40",
-    "script": "build_pack.py"
+    "blender": "5.3.1",
+    "blenderHash": "6dba84d904e6",
+    "exporter": "5.3.43",
+    "script": "Blender MCP / native scene"
   },
   "budget": {
     "tris": 20000,
     "bytes": 650000
   },
   "totals": {
-    "tris": 18598,
-    "bytes": 621548
+    "tris": 19356,
+    "bytes": 615640
   },
   "kinds": [
     {
@@ -45,7 +45,7 @@
       "bounds": {
         "min": [
           -0.85,
-          0.0,
+          0,
           -0.425
         ],
         "max": [
@@ -54,8 +54,8 @@
           0.425
         ]
       },
-      "tris": 1320,
-      "bytes": 41344,
+      "tris": 1334,
+      "bytes": 38320,
       "materials": [
         "yr_laminate",
         "yr_panel",
@@ -101,7 +101,7 @@
           "t": 0
         }
       ],
-      "sha256": "b2bbd596e774ba2e134ac4effe1f0b86d60ddeb53dee25e1df643d8e2ca0e34b"
+      "sha256": "2f2740eec182055a3cdccd34c353c20de7a410ca91b3715c661ba3b1ebb2d496"
     },
     {
       "kind": "chair",
@@ -132,7 +132,7 @@
       "bounds": {
         "min": [
           -0.2725,
-          0.0,
+          0,
           -0.2797
         ],
         "max": [
@@ -141,8 +141,8 @@
           0.2731
         ]
       },
-      "tris": 1036,
-      "bytes": 31012,
+      "tris": 1103,
+      "bytes": 31076,
       "materials": [
         "yr_fabric",
         "yr_keyDark",
@@ -181,7 +181,7 @@
           "t": 0
         }
       ],
-      "sha256": "6aafb3400a75d68ccbd81f8d83606e49e46856cc952b5a8ab15a92b95d4da9b2"
+      "sha256": "c421fad273821321ddcd3d0affa9cbf3d789f88f0d030f2dc923a96699ef5091"
     },
     {
       "kind": "table",
@@ -212,7 +212,7 @@
       "bounds": {
         "min": [
           -1.1,
-          0.0,
+          0,
           -0.55
         ],
         "max": [
@@ -221,8 +221,8 @@
           0.55
         ]
       },
-      "tris": 702,
-      "bytes": 25156,
+      "tris": 726,
+      "bytes": 25204,
       "materials": [
         "yr_laminate",
         "yr_panel",
@@ -262,7 +262,7 @@
           "t": 7
         }
       ],
-      "sha256": "7a88818de481d9c9566112f6b1f4219175f2e2851ac5a0b181cecfee1e13f2e3"
+      "sha256": "14b528193ef1ace1398fe7169b4013593273f99acbb93f1ad6ea6fd61a32d33d"
     },
     {
       "kind": "cabinet",
@@ -293,7 +293,7 @@
       "bounds": {
         "min": [
           -0.475,
-          0.0,
+          0,
           -0.225
         ],
         "max": [
@@ -302,8 +302,8 @@
           0.267
         ]
       },
-      "tris": 424,
-      "bytes": 14732,
+      "tris": 444,
+      "bytes": 14876,
       "materials": [
         "yr_legMetal",
         "yr_cabinetPaint",
@@ -335,7 +335,7 @@
           "t": 0
         }
       ],
-      "sha256": "a77f54470207233a99d2cd0b8a6c8ca24d635efad2e2c607d0c0eb2ced891ed5"
+      "sha256": "c5ff4aef6e42b0a726cd5e70e785ce973ba55b36d19acdba13784b4ef127d434"
     },
     {
       "kind": "copier",
@@ -366,7 +366,7 @@
       "bounds": {
         "min": [
           -0.428,
-          0.0,
+          0,
           -0.35
         ],
         "max": [
@@ -375,8 +375,8 @@
           0.4603
         ]
       },
-      "tris": 538,
-      "bytes": 18712,
+      "tris": 553,
+      "bytes": 18112,
       "materials": [
         "yr_slotDark",
         "yr_copierBody",
@@ -419,7 +419,7 @@
           "t": 0
         }
       ],
-      "sha256": "a7a51ea1aa4717e6e1bdec741293a5730924d6a9f323441ede46ed1c12f2db2a"
+      "sha256": "eedf47a494af2d583d46861336f049535a27cef78a92f94ac18241f488c691e9"
     },
     {
       "kind": "cooler",
@@ -450,7 +450,7 @@
       "bounds": {
         "min": [
           -0.21,
-          0.0,
+          0,
           -0.21
         ],
         "max": [
@@ -459,8 +459,8 @@
           0.285
         ]
       },
-      "tris": 830,
-      "bytes": 26740,
+      "tris": 844,
+      "bytes": 26364,
       "materials": [
         "yr_coolerWhite",
         "yr_slotDark",
@@ -501,7 +501,7 @@
           "t": 0
         }
       ],
-      "sha256": "a65822a719cbac1b9568c4d1f19b0768db170d67264c7dad08951c43a584c5a6"
+      "sha256": "fde5125df3af9be89dd2039099469f06da65fd3dd567f6bfedf08a5a550aefca"
     },
     {
       "kind": "plant",
@@ -532,7 +532,7 @@
       "bounds": {
         "min": [
           -0.2058,
-          0.0,
+          0,
           -0.2019
         ],
         "max": [
@@ -541,8 +541,8 @@
           0.2019
         ]
       },
-      "tris": 746,
-      "bytes": 26956,
+      "tris": 842,
+      "bytes": 30088,
       "materials": [
         "yr_potClay",
         "yr_soil",
@@ -581,7 +581,7 @@
           "t": 3
         }
       ],
-      "sha256": "cf56aa1d7a3efd159381b39d83a4e835f7537f559db3ea36e7020e919345e028"
+      "sha256": "562aa874e6c84e218fe45b096a9d801252eece27844cc7c84867d60d8357efd1"
     },
     {
       "kind": "rack",
@@ -612,7 +612,7 @@
       "bounds": {
         "min": [
           -0.45,
-          0.0,
+          0,
           -0.35
         ],
         "max": [
@@ -621,8 +621,8 @@
           0.39
         ]
       },
-      "tris": 340,
-      "bytes": 18160,
+      "tris": 388,
+      "bytes": 20040,
       "materials": [
         "yr_legMetal",
         "yr_rackDark",
@@ -654,7 +654,7 @@
           "t": 0
         }
       ],
-      "sha256": "bb63b055fe7ceccb0abf5fe43d559d326c85ac9ff63461ce6d8121c11c046a37"
+      "sha256": "e622131f2ae4afe2157815a3b75dd6865eb5974249461184d0317d6f7d9c98c1"
     },
     {
       "kind": "sofa",
@@ -685,17 +685,17 @@
       "bounds": {
         "min": [
           -0.8,
-          0.0,
+          0,
           -0.3956
         ],
         "max": [
           0.8,
           0.9092,
-          0.375
+          0.384
         ]
       },
-      "tris": 936,
-      "bytes": 24552,
+      "tris": 972,
+      "bytes": 23908,
       "materials": [
         "yr_woodDark",
         "yr_sofa",
@@ -735,7 +735,7 @@
           "t": 0
         }
       ],
-      "sha256": "d4e1cf8371b16c92f203cc800bed7de2e41ec6fa63df3cd3c6ae76a4e6f74b7a"
+      "sha256": "41a077713f400cf2fe85117eb9012c1049b02ddb6b4c6e4d813ab9ad2e05d1ab"
     },
     {
       "kind": "bookshelf",
@@ -766,7 +766,7 @@
       "bounds": {
         "min": [
           -0.595,
-          0.0,
+          0,
           -0.19
         ],
         "max": [
@@ -775,8 +775,8 @@
           0.19
         ]
       },
-      "tris": 1354,
-      "bytes": 66276,
+      "tris": 1358,
+      "bytes": 64868,
       "materials": [
         "yr_shelfWood",
         "yr_panel",
@@ -811,7 +811,7 @@
           "t": 0
         }
       ],
-      "sha256": "0f945cb725f1ccf3808b9f666f21efd5e80177bf2cf4a5881ce56b5864dbc88f"
+      "sha256": "79be5216d6c3ab817bf3509000b5cfe073396b48905b3cf53c4b36f47f803597"
     },
     {
       "kind": "whiteboard",
@@ -851,8 +851,8 @@
           0.101
         ]
       },
-      "tris": 658,
-      "bytes": 23944,
+      "tris": 672,
+      "bytes": 22908,
       "materials": [
         "yr_boardWhite",
         "yr_legMetal",
@@ -895,7 +895,7 @@
           "t": 0
         }
       ],
-      "sha256": "fb80a7287a9724a95d040347525df7860a2b0e1e90809ae5c958da57a723009a"
+      "sha256": "4ccef0ecc3819fbfdc373bb4dabb4b711fa2c48becd4969947ba7bed449494b8"
     },
     {
       "kind": "bed",
@@ -926,7 +926,7 @@
       "bounds": {
         "min": [
           -0.7825,
-          0.0,
+          0,
           -1.06
         ],
         "max": [
@@ -935,8 +935,8 @@
           1.0724
         ]
       },
-      "tris": 1260,
-      "bytes": 30376,
+      "tris": 1320,
+      "bytes": 31376,
       "materials": [
         "yr_bedFrame",
         "yr_woodMid",
@@ -977,7 +977,7 @@
           "t": 0
         }
       ],
-      "sha256": "41f566d07b5f09c5adf2a366d59e6b46c2510cb7d55204b5b4c6868c4bffd12f"
+      "sha256": "c26a5edbb1653cac406d4ae03491753c1bb77c6341349a510a185eba82faf994"
     },
     {
       "kind": "nightstand",
@@ -1008,7 +1008,7 @@
       "bounds": {
         "min": [
           -0.25,
-          0.0,
+          0,
           -0.25
         ],
         "max": [
@@ -1017,8 +1017,8 @@
           0.271
         ]
       },
-      "tris": 518,
-      "bytes": 18932,
+      "tris": 558,
+      "bytes": 18828,
       "materials": [
         "yr_woodDark",
         "yr_woodMid",
@@ -1060,7 +1060,7 @@
           "t": 0
         }
       ],
-      "sha256": "e38f84ff8e48616ba6e54f1e7e9e5d23d4ca74921ea68db229d9974cc94780a7"
+      "sha256": "a6488a5ca49f73a938d0734b310f2f84a2d15836a2773f954230b677cc7f24eb"
     },
     {
       "kind": "wardrobe",
@@ -1091,7 +1091,7 @@
       "bounds": {
         "min": [
           -0.655,
-          0.0,
+          0,
           -0.33
         ],
         "max": [
@@ -1100,8 +1100,8 @@
           0.363
         ]
       },
-      "tris": 526,
-      "bytes": 17720,
+      "tris": 574,
+      "bytes": 19032,
       "materials": [
         "yr_woodDark",
         "yr_woodMid",
@@ -1131,7 +1131,7 @@
           "t": 0
         }
       ],
-      "sha256": "d0e318f2d92f299a94c0c67d67ca5f4032eec2ca4f0b22acb258db78290cde16"
+      "sha256": "75ded965886ad397cdc3af430b49ab287a8a066ad925dd8389cc71436ac65d2c"
     },
     {
       "kind": "toilet",
@@ -1162,7 +1162,7 @@
       "bounds": {
         "min": [
           -0.235,
-          0.0,
+          0,
           -0.37
         ],
         "max": [
@@ -1171,8 +1171,8 @@
           0.286
         ]
       },
-      "tris": 982,
-      "bytes": 29036,
+      "tris": 1014,
+      "bytes": 29860,
       "materials": [
         "yr_porcelain",
         "yr_chrome",
@@ -1211,7 +1211,7 @@
           "t": 0
         }
       ],
-      "sha256": "5378b38e6e8219b0de0400714d636c8a79074269790b489413d5ec5400b4a236"
+      "sha256": "aff2eadd5c9632ee96e7aac0ad14034e472cc083f472fd26c503ed2351397b53"
     },
     {
       "kind": "sink",
@@ -1242,17 +1242,17 @@
       "bounds": {
         "min": [
           -0.375,
-          0.0,
+          0,
           -0.255
         ],
         "max": [
           0.4416,
           1.98,
-          0.268
+          0.2979
         ]
       },
-      "tris": 1144,
-      "bytes": 34236,
+      "tris": 1188,
+      "bytes": 32708,
       "materials": [
         "yr_slotDark",
         "yr_woodDark",
@@ -1296,7 +1296,7 @@
           "t": 0
         }
       ],
-      "sha256": "c106c8af6327a1e1303a61ba5c3f7df5bacbc2e51fe4f4da953088f66e4f306a"
+      "sha256": "4fd6e6b5c4b63f664779875e1a8b98cb99d55ca0226d004eeb6934d9b62c30f8"
     },
     {
       "kind": "tub",
@@ -1327,7 +1327,7 @@
       "bounds": {
         "min": [
           -0.825,
-          0.0,
+          0,
           -0.375
         ],
         "max": [
@@ -1336,8 +1336,8 @@
           0.375
         ]
       },
-      "tris": 800,
-      "bytes": 20812,
+      "tris": 884,
+      "bytes": 21496,
       "materials": [
         "yr_porcelain",
         "yr_chrome"
@@ -1365,7 +1365,7 @@
           "t": 0
         }
       ],
-      "sha256": "7b23dbd39a4aaf44cc87d16d62840cfba4dd83f61b6774e71f0ea1f45bcdfbf5"
+      "sha256": "b20429021610a1af1687cf6c7715259d599fa96a1fba19218d455ba6580ecddf"
     },
     {
       "kind": "counter",
@@ -1396,7 +1396,7 @@
       "bounds": {
         "min": [
           -0.645,
-          0.0,
+          0,
           -0.325
         ],
         "max": [
@@ -1405,8 +1405,8 @@
           0.347
         ]
       },
-      "tris": 830,
-      "bytes": 24116,
+      "tris": 836,
+      "bytes": 22052,
       "materials": [
         "yr_slotDark",
         "yr_woodDark",
@@ -1449,7 +1449,7 @@
           "t": 0
         }
       ],
-      "sha256": "a2e2717f3701656c0c4fee17b9e89203e12661d473ec1050a88505ece1745399"
+      "sha256": "4964ed7b27787c0b5c88be105ef4ec2ffc7fc209d418d2e3a9610ae430fd28fd"
     },
     {
       "kind": "stove",
@@ -1480,7 +1480,7 @@
       "bounds": {
         "min": [
           -0.325,
-          0.0,
+          0,
           -0.325
         ],
         "max": [
@@ -1489,8 +1489,8 @@
           0.382
         ]
       },
-      "tris": 918,
-      "bytes": 37460,
+      "tris": 932,
+      "bytes": 36884,
       "materials": [
         "yr_slotDark",
         "yr_applianceWhite",
@@ -1532,7 +1532,7 @@
           "t": 0
         }
       ],
-      "sha256": "8fcf62e28310b4d3c068ce6af646d3646b108340212ff5067d6eb2ae34a13f83"
+      "sha256": "a0f50619e8b4923c4b327732195b4a37732ec6fd5b4349cc526e88870cd7a99b"
     },
     {
       "kind": "fridge",
@@ -1563,7 +1563,7 @@
       "bounds": {
         "min": [
           -0.375,
-          0.0,
+          0,
           -0.36
         ],
         "max": [
@@ -1572,8 +1572,8 @@
           0.418
         ]
       },
-      "tris": 458,
-      "bytes": 18272,
+      "tris": 468,
+      "bytes": 17172,
       "materials": [
         "yr_slotDark",
         "yr_applianceSteel",
@@ -1606,7 +1606,7 @@
           "t": 0
         }
       ],
-      "sha256": "cb73f5e1fd2847361ca611e29536f284aad8f9a82237f9cf48d88fb7dd28b4d4"
+      "sha256": "703d7b4fd4bcf4fcf1a876379578fe6d24f940166ed6e2e91803e5f5c370da6d"
     },
     {
       "kind": "tv",
@@ -1637,7 +1637,7 @@
       "bounds": {
         "min": [
           -0.73,
-          0.0,
+          0,
           -0.23
         ],
         "max": [
@@ -1646,8 +1646,8 @@
           0.2785
         ]
       },
-      "tris": 690,
-      "bytes": 23432,
+      "tris": 712,
+      "bytes": 22784,
       "materials": [
         "yr_legMetal",
         "yr_woodDark",
@@ -1692,7 +1692,7 @@
           "t": 0
         }
       ],
-      "sha256": "32c28ceeaa5c4ace390f08eecc885eb6eda420c096a75859e9b8a787a7c3192d"
+      "sha256": "7b0a7546f363aa42ed68cc7e7e99b0f672406c669f95139f60a61d5482cedf7e"
     },
     {
       "kind": "armchair",
@@ -1723,17 +1723,17 @@
       "bounds": {
         "min": [
           -0.4699,
-          0.0,
+          0,
           -0.4456
         ],
         "max": [
           0.425,
           0.9092,
-          0.425
+          0.434
         ]
       },
-      "tris": 818,
-      "bytes": 21916,
+      "tris": 854,
+      "bytes": 21640,
       "materials": [
         "yr_woodDark",
         "yr_sofa",
@@ -1773,7 +1773,7 @@
           "t": 0
         }
       ],
-      "sha256": "0f39f8844a16b9d5f88401cb852c3c8a7d3da9d81f3c8522be20f25ec0dc21db"
+      "sha256": "ca53e9cb37cbcd751c9bacc65e0483157c35513c7752f48c4d8fcdb3ad39ab3c"
     },
     {
       "kind": "washer",
@@ -1804,7 +1804,7 @@
       "bounds": {
         "min": [
           -0.31,
-          0.0,
+          0,
           -0.31
         ],
         "max": [
@@ -1813,8 +1813,8 @@
           0.355
         ]
       },
-      "tris": 770,
-      "bytes": 27656,
+      "tris": 780,
+      "bytes": 26044,
       "materials": [
         "yr_slotDark",
         "yr_applianceWhite",
@@ -1847,7 +1847,7 @@
           "t": 0
         }
       ],
-      "sha256": "fb610885f844ff74869759d80d2cdc8ad213684c3c9d2ec1f9992256eb350432"
+      "sha256": "75f55079676d1926737e3f295637f1ba295627c53df474b0520d2d91a0c4e7ce"
     }
   ]
 }

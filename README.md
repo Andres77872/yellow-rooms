@@ -107,6 +107,12 @@ not in the initial game module graph. Both performance readouts aggregate all
 passes in the deferred frame rather than reporting only its last fullscreen
 pass.
 
+## Blender assets
+
+Open [Yellow Rooms.blend](assets-src/library/Yellow%20Rooms.blend) in Blender.
+The [library guide](docs/blender-library.md) maps the 65 shipped models and
+138 additional studies to their source scenes, catalogs and render sheets.
+
 ## Rendering and runtime quality
 
 The renderer is a custom multipass deferred toon pipeline with analytic lamps,

@@ -2,18 +2,18 @@
   "schema": 1,
   "pack": "street",
   "generator": {
-    "blender": "5.2.2 LTS",
-    "blenderHash": "d13f752e3b9c",
-    "exporter": "5.2.40",
-    "script": "build_pack.py"
+    "blender": "5.3.1",
+    "blenderHash": "6dba84d904e6",
+    "exporter": "5.3.43",
+    "script": "Blender MCP / native scene"
   },
   "budget": {
     "tris": 20000,
     "bytes": 650000
   },
   "totals": {
-    "tris": 3914,
-    "bytes": 115916
+    "tris": 4092,
+    "bytes": 115888
   },
   "kinds": [
     {
@@ -45,7 +45,7 @@
       "bounds": {
         "min": [
           -0.29,
-          0.0,
+          0,
           -0.486
         ],
         "max": [
@@ -54,8 +54,8 @@
           0.4847
         ]
       },
-      "tris": 772,
-      "bytes": 29940,
+      "tris": 776,
+      "bytes": 29160,
       "materials": [
         "yr_cartMesh",
         "yr_chrome",
@@ -96,7 +96,7 @@
           "t": 0
         }
       ],
-      "sha256": "bf0f172a9b127964a14c283c405a2a5d81b6beb88254339ac46c95ca0813a3b0"
+      "sha256": "97fdbacb78b4ebcffe6bc129df64f26a4fb82e7f50d9378af4f85acaf12f65ae"
     },
     {
       "kind": "wheelie_bin",
@@ -127,7 +127,7 @@
       "bounds": {
         "min": [
           -0.3,
-          0.0,
+          0,
           -0.369
         ],
         "max": [
@@ -136,8 +136,8 @@
           0.3555
         ]
       },
-      "tris": 698,
-      "bytes": 24220,
+      "tris": 780,
+      "bytes": 25048,
       "materials": [
         "yr_binGreen",
         "yr_binLid",
@@ -169,7 +169,7 @@
           "t": 0
         }
       ],
-      "sha256": "0914e21eb925d1f730f8d24c841f98f7f0a0e63c3b27c4f94cf14231fac6d8d2"
+      "sha256": "cab41a49cbb050647384d737331dfc747fbe14729a06a6072c3ea72a999a8625"
     },
     {
       "kind": "dumpster",
@@ -209,8 +209,8 @@
           0.5816
         ]
       },
-      "tris": 1718,
-      "bytes": 42936,
+      "tris": 1778,
+      "bytes": 42368,
       "materials": [
         "yr_dumpsterGreen",
         "yr_keyDark",
@@ -241,7 +241,7 @@
           "t": 0
         }
       ],
-      "sha256": "66443cea7c38c2229b3f2a6011af6858088ede79667655967820302cfe190811"
+      "sha256": "d2bd7c73ae963c0521d5be391cc60f9bfb831685da0944e27daeb7ed15495135"
     },
     {
       "kind": "bench",
@@ -272,7 +272,7 @@
       "bounds": {
         "min": [
           -0.9,
-          0.0,
+          0,
           -0.3122
         ],
         "max": [
@@ -281,8 +281,8 @@
           0.3
         ]
       },
-      "tris": 726,
-      "bytes": 18820,
+      "tris": 758,
+      "bytes": 19312,
       "materials": [
         "yr_keyDark",
         "yr_woodMid"
@@ -320,7 +320,7 @@
           "t": 0
         }
       ],
-      "sha256": "ff03dca2b63da8b7deaef56c8a7edd99c2eb2d9a66cc393d536b728a10e76631"
+      "sha256": "0ba921fe54127dc19315995de32e925c3a65cac0f60eb607c73d0e8d3591bd49"
     }
   ]
 }

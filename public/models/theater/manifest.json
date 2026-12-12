@@ -2,18 +2,18 @@
   "schema": 1,
   "pack": "theater",
   "generator": {
-    "blender": "5.2.2 LTS",
-    "blenderHash": "d13f752e3b9c",
-    "exporter": "5.2.40",
-    "script": "build_pack.py"
+    "blender": "5.3.1",
+    "blenderHash": "6dba84d904e6",
+    "exporter": "5.3.43",
+    "script": "Blender MCP / native scene"
   },
   "budget": {
     "tris": 20000,
     "bytes": 650000
   },
   "totals": {
-    "tris": 5977,
-    "bytes": 197856
+    "tris": 6297,
+    "bytes": 199844
   },
   "kinds": [
     {
@@ -45,7 +45,7 @@
       "bounds": {
         "min": [
           -0.21,
-          0.0,
+          0,
           -0.21
         ],
         "max": [
@@ -54,8 +54,8 @@
           0.21
         ]
       },
-      "tris": 1552,
-      "bytes": 49948,
+      "tris": 1698,
+      "bytes": 51168,
       "materials": [
         "yr_keyDark",
         "yr_legMetal",
@@ -108,7 +108,7 @@
           "t": 0
         }
       ],
-      "sha256": "baf2f7af44eeb5b7116a7e16c7b9907b28d4f7022e20fa7ee9f57434fdfc1a83"
+      "sha256": "815e26997b17081f8dc1ce87c6050d588ae657505afbf78a72b8b0215d40fefd"
     },
     {
       "kind": "prompt_desk",
@@ -139,7 +139,7 @@
       "bounds": {
         "min": [
           -0.55,
-          0.0,
+          0,
           -0.315
         ],
         "max": [
@@ -148,8 +148,8 @@
           0.3014
         ]
       },
-      "tris": 1151,
-      "bytes": 53068,
+      "tris": 1163,
+      "bytes": 51424,
       "materials": [
         "yr_slotDark",
         "yr_keyDark",
@@ -208,7 +208,7 @@
           "t": 0
         }
       ],
-      "sha256": "3b3218294a48cef9b7bb5b3e7628570680605b41ba47d19bad869641327fdd40"
+      "sha256": "9e82c603dfda295993b00c02a623f3dd7fc1008efce1c3f7f9387fdbb9ef2b22"
     },
     {
       "kind": "seat_row",
@@ -239,7 +239,7 @@
       "bounds": {
         "min": [
           -0.9925,
-          0.0,
+          0,
           -0.3982
         ],
         "max": [
@@ -248,8 +248,8 @@
           0.25
         ]
       },
-      "tris": 1818,
-      "bytes": 42688,
+      "tris": 1826,
+      "bytes": 40280,
       "materials": [
         "yr_keyDark",
         "yr_woodMid",
@@ -290,7 +290,7 @@
           "t": 0
         }
       ],
-      "sha256": "9adee65713b1e6581192c7b3c9414237144120fd33a05c88841de0e917329b24"
+      "sha256": "7e55d7e28261835a53603309975a515cfe483ce6140ccc2db0fe16aacff43276"
     },
     {
       "kind": "road_case",
@@ -330,8 +330,8 @@
           0.308
         ]
       },
-      "tris": 1456,
-      "bytes": 52152,
+      "tris": 1610,
+      "bytes": 56972,
       "materials": [
         "yr_tvBlack",
         "yr_legMetal",
@@ -375,7 +375,7 @@
           "t": 0
         }
       ],
-      "sha256": "a54695f4cca0688899909d15b2c1e0e71a0c9e95e24e38e1c533aabe9fc6cb3a"
+      "sha256": "e00fd479ca12a8355a0f3808db2765e776ba2af2f522766fb9d3a2eb07dc233b"
     }
   ]
 }

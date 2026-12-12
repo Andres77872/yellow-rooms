@@ -9,7 +9,7 @@
 # material baseColorFactor, so the part palette stays the single colour source.
 #
 # The game already runs SSAO, so the baked occlusion is deliberately gentle
-# (multiplier ~0.74..1.0): it adds painted form, never crushes to black.
+# (multiplier ~0.60..1.0): it adds painted form, never crushes to black.
 #
 # Import-safe helper module (no bpy side effects at import).
 
@@ -51,7 +51,7 @@ def shaded_material(name, rgb, metallic=0.0, roughness=0.78):
 
     That exact node pattern (Mix/MULTIPLY, factor 1) is what the glTF exporter
     recognizes as `baseColorFactor` + `COLOR_0`, and Cycles/EEVEE show the
-    painted shading in the source .blend and the contact sheet.
+    painted shading on the evaluated delivery mesh.
     """
     m = bpy.data.materials.new(name)
     ensure_nodes(m)
@@ -74,6 +74,19 @@ def shaded_material(name, rgb, metallic=0.0, roughness=0.78):
     links.new(socket(mix.outputs, "Result_Color"), bsdf.inputs["Base Color"])
     m.diffuse_color = (rgb[0], rgb[1], rgb[2], 1.0)
     return m
+
+
+def delivery_material(material, cache):
+    """Read the artist's Principled values and preserve the runtime surface key."""
+    if material not in cache:
+        name = "yr_" + material["yr_surface"]
+        bsdf = next(n for n in material.node_tree.nodes if n.type == "BSDF_PRINCIPLED")
+        cache[material] = shaded_material(
+            name, tuple(bsdf.inputs["Base Color"].default_value)[:3],
+            bsdf.inputs["Metallic"].default_value, bsdf.inputs["Roughness"].default_value)
+        if cache[material].name != name:
+            raise ValueError(f"Duplicate runtime surface {name} on {material.name}")
+    return cache[material]
 
 
 # --- Painted vertex shading ---------------------------------------------------------
@@ -104,8 +117,8 @@ def _smoothstep(e0, e1, x):
     return t * t * (3 - 2 * t)
 
 
-def paint(obj, height=None, ao_dist=0.3, ao_floor=0.74, ao_gamma=1.0,
-          grad_floor=0.84, grad_span=0.85, rim=0.035, rays=48, floor_weight=0.5,
+def paint(obj, height=None, ao_dist=0.26, ao_floor=0.68, ao_gamma=1.18,
+          grad_floor=0.83, grad_span=0.72, rim=0.052, rays=56, floor_weight=0.5,
           min_value=0.64, cool=(0.10, 0.04), warm=(0.012, 0.035), keep_bright=(),
           floor_z=0.0):
     """Bake the painted multiplier into a CORNER float color attribute.
@@ -155,7 +168,7 @@ def paint(obj, height=None, ao_dist=0.3, ao_floor=0.74, ao_gamma=1.0,
     hemi = _hemisphere(rays)
     cache = {}
     colors = np.ones((len(mesh.loops), 4), dtype=np.float32)
-    eps = 0.0025
+    eps = min(0.0025, 0.001 + height * 0.001)
     for li, loop in enumerate(mesh.loops):
         if mesh.polygons[loop_poly[li]].material_index in bright_idx:
             continue
@@ -168,7 +181,24 @@ def paint(obj, height=None, ao_dist=0.3, ao_floor=0.74, ao_gamma=1.0,
                                height, zmin, grad_floor, grad_span, rim, cool, warm,
                                floor_weight, min_value, floor_z is not None)
             cache[key] = rgb
-        colors[li, 0:3] = rgb
+        # A cool bounce in recesses and warm grazing wear on convex edges.
+        # Object space fixes the variation to the part during motion.
+        p = verts[vi]
+        face = mesh.polygons[loop_poly[li]]
+        key_name = mesh.materials[face.material_index].name
+        grain = 0.5 + 0.5 * math.sin(p.x * 7.1 + p.y * 3.7 + p.z * 11.3)
+        if key_name.endswith(('woodMid','shelfWood','woodDark','mahogany','laminate')):
+            tint = (1.0, 0.97 + 0.025 * grain, 0.92 + 0.06 * grain)
+        elif key_name.endswith(('legMetal','applianceSteel','chrome','valveBrass')):
+            tint = (0.935 + 0.06 * max(n.z, 0), 0.965, 1.0)
+        elif key_name.endswith(('sofaCushion','fabric','towel','blanket','seatPlush','moquette')):
+            roll = 0.94 + 0.06 * abs(n.z)
+            tint = (roll, roll, 0.97 + 0.03 * grain)
+        elif key_name.startswith('yr_enemy_'):
+            tint = (0.97 + 0.03 * grain, 0.965 + 0.035 * grain, 1.0)
+        else:
+            tint = (0.97 + 0.03 * grain, 0.985 + 0.015 * grain, 1.0)
+        colors[li, 0:3] = [max(0.60, c * t) for c, t in zip(rgb, tint)]
 
     attr = mesh.color_attributes.get(SHADE_ATTR)
     if attr is not None:
@@ -460,6 +490,14 @@ def compact_glb(path, rename_animation=None):
     repacked = set()
     for mesh in js["meshes"]:
         for prim in mesh["primitives"]:
+            # Small Blender material groups fit in core glTF byte indices.
+            # Preserve the all-ones restart sentinel as required by glTF.
+            ix = prim.get('indices')
+            if ix is not None and accessors[ix]['componentType'] in (5123, 5125):
+                ids = np.frombuffer(data[ix], dtype=_COMP[accessors[ix]['componentType']])
+                if ids.size and int(ids.max()) < 255:
+                    data[ix] = ids.astype(np.uint8).tobytes()
+                    accessors[ix]['componentType'] = 5121
             ai = prim["attributes"].get("COLOR_0")
             acc = accessors[ai] if ai is not None else None
             if acc is not None and ai not in repacked and not (acc["componentType"] == 5121 and acc["type"] == "VEC4"):
@@ -484,7 +522,8 @@ def compact_glb(path, rename_animation=None):
         if rename_animation:
             anim["name"] = rename_animation(anim["name"])
 
-    # Keep only referenced accessors; identical keyframe-time inputs share one.
+    # Identical index patterns, normals, colours and time arrays can share
+    # an accessor within a file. Never alias vertex data with index storage.
     order, remap, seen = [], {}, {}
     for holder, key in _accessor_refs(js):
         old = holder[key]
@@ -493,8 +532,9 @@ def compact_glb(path, rename_animation=None):
             continue
         acc = accessors[old]
         sig = None
-        if key == "input":
-            sig = (acc["componentType"], acc["type"], acc["count"], data[old])
+        if key in ("input", "indices", "NORMAL", "COLOR_0"):
+            sig = (key, acc["componentType"], acc["type"], acc["count"],
+                   acc.get("normalized", False), data[old])
             if sig in seen:
                 remap[old] = seen[sig]
                 holder[key] = seen[sig]
@@ -549,6 +589,7 @@ def export_glb(path, sel_kw, extra=None, rename_animation=None):
         filepath=path,
         export_format="GLB",
         export_apply=True,
+        use_active_scene=True,
         export_animations=False,
         export_cameras=False,
         export_lights=False,

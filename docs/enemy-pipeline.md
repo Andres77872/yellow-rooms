@@ -6,50 +6,35 @@ per entity, under `public/models/enemies/<name>.glb`. They replace the
 procedural capsule silhouettes in `src/render/geometries.js`, which remain the
 fallback while the GLBs load or if a fetch fails.
 
-## Rebuilding the models
+## Editing and exporting
 
-```sh
-npm run build:enemies
-```
+Open [the master](../assets-src/library/Yellow%20Rooms.blend) and select
+`YR · Characters`. Each of the three collections contains its own armature,
+weighted parts and NLA actions. Preserve the bone names and track names
+used by the [game loader](../src/render/enemyAnimator.js). The figures on
+`YR / 14 Cast` are display instances. Additional figures are documented
+in the [library guide](blender-library.md).
 
-runs `scripts/blender/build_enemies.py` in background Blender (tested with
-5.2). The script:
+The existing `npm run build:enemies` command exports the saved native
+collection in a separate session. `YR_ENEMY_SOURCE` can point to an
+edited copy. The optional second positional argument after `--` copies
+the collection to a new file. `YR_SKIP_PREVIEW=1` skips the Cycles sheet.
+The master remains unchanged. The batch export reads vertex groups,
+bone transforms, materials and actions from the file, then checks skin
+weights, dimensions, clip names and budgets.
 
-- builds each figure in the entity local frame (u = width/x, v = front toward
-  +z at `rotation.y = 0`, y = up, origin at the footprint centre on the floor),
-  audits every model against its design budget (footprint, height, feet on the
-  floor), and exports one GLB per entity;
-- skins each figure to its own armature (see *Rig*) and exports its named
-  clips (see *Clips*);
-- saves the editable source scene (rigs, actions stashed on NLA tracks) to
-  `assets-src/enemies.blend` only when asked (`YR_SAVE_BLEND=1` or a
-  `<blendOut>` argument: Blender never writes it byte-identically) and a
-  Cycles contact-sheet render of the rest
-  poses to `/tmp/yr_enemies_preview.png` (`YR_SKIP_PREVIEW=1` skips it while
-  iterating);
-- bakes the same painted `COLOR_0` shading as the furniture
-  (`scripts/blender/yr_shading.py`, see `docs/furniture-pipeline.md`) with a
-  shorter occlusion reach for thin limbs, culls faces sunk inside other parts
-  of the same bone (never soles: a lifted foot shows them), rejects degenerate
-  triangles and bad skin weights, and fails if a figure exceeds 3,200
-  triangles or 150,000 bytes, or if the exported clip names differ from the
-  authored ones.
+The exporter culls surfaces covered by parts attached to the same bone.
+The soles remain visible during a stride. Each figure must stay below
+150,000 bytes and at or below 3,200 triangles.
 
-The palette is authored in the script (linear-converted from sRGB hexes) and
-carries the entity signature tints from `render/gbufferMaterials.js`: Stalker
-near-black ink with a blank pale oval head and hands, Pursuer dark blood-red
-with pinpoint pale eyes, Husk pale ash with a hollow dark face. Three accent
-keys support the new detail without competing with those reads: `shirtGrey`
-(the Stalker's dim shirt V/collar/cuffs), `bloodRidge` (Pursuer ribs,
-vertebrae, joints) and `toothPale` (Pursuer teeth, dimmer than its eyes). The
-eyes stay at a 1.0 shading multiplier.
+The Principled materials preserve the signature colours. Stalker wears a
+near-black suit with a pale head and hands. Pursuer has a dark red body,
+bony ridges and pinpoint eyes. The ash-coloured Husk has a hollow face.
+The export keeps the eye highlights at a multiplier of 1.0.
 
 ## The figures
 
-The figures are continuous smooth-shaded forms built from a small organic
-toolkit — superellipse section lofts (torsos), parallel-transport tapered
-limb sweeps, deformable egg skulls, surface-hugging plates and oriented
-spikes — instead of primitive stacks:
+The smooth forms use tapered limbs, shaped skulls and raised surface details.
 
 - **Stalker** (~2.27 u): tailored black suit with pinched waist, hem, lapels,
   a dim shirt V, tie and button; a forward hunch that carries an elongated
@@ -71,47 +56,31 @@ spikes — instead of primitive stacks:
 The limbs that bend hardest (Stalker knees, Pursuer elbows and knees) carry
 extra sweep rings either side of the joint so a bend keeps its volume.
 
-| Figure | Bones | GLB bytes static → rigged | Triangles static → rigged |
+| Figure | Bones | GLB bytes | Triangles |
 | --- | ---: | ---: | ---: |
-| stalker | 21 | 62,464 → 115,492 | 2,708 → 2,914 |
-| pursuer | 18 | 75,836 → 120,180 | 2,847 → 3,096 |
-| husk | 21 | 60,104 → 101,608 | 2,569 → 2,672 |
+| stalker | 21 | 117,712 | 2,950 |
+| pursuer | 18 | 121,528 | 3,166 |
+| husk | 21 | 105,984 | 2,860 |
 
 ## Rig
 
-`RIGS` in the script defines each armature in the game frame (head, tail,
-parent; roll 0). Limb bones run along the same axes the limb sweeps trace.
+The armatures and bone rolls are stored in the Blender file. Limb bones
+follow the centre of the limb.
 The humanoids share one naming scheme (`hips`, `spine`, `chest`, `neck`,
 `head`, `shoulder_L/R`, `upperarm_*`, `forearm_*`, `hand_*`, `fingers_*`,
 `thigh_*`, `shin_*`, `foot_*`); the Pursuer's root is its mid `spine`, with a
 backward `pelvis`, a `jaw` hinged under the skull, and `upperarm/forearm/hand`
 + `thigh/shin/foot` per side. `_L` is +u.
 
-**Weights are analytic, not heat-diffused.** Automatic weights are unreliable
-on these figures' many overlapping loose parts (fingers, teeth, spikes,
-plates). Instead every part is built inside a `bind(...)` block naming the
-bones it may follow, and each vertex is weighted by an inverse-quartic
-falloff from those bone segments, measured at an **anchor**:
-
-- limbs and lofts anchor on their sweep axis (ring / section centre), so a
-  limb is rigid between joints, splits exactly 50/50 at a joint, and the
-  `blend` radius sets how far the bend spreads;
-- trim that sits on a torso (lapels, tie, ribs, spine ridges) anchors on the
-  torso axis at the same height, so it rides the loft exactly;
-- knobs (eggs, spikes) anchor at their centre/base and move rigidly.
-
-A bone can be limited to anchors below a height: the Stalker's jacket skirt
-also follows the thighs (with anchors spread toward each leg), so a long
-stride swings the hem instead of pushing the trouser leg through it. Every
-vertex ends with 1–4 influences summing to 1 (`audit_skin`).
+The source meshes store one to four influences per vertex. Weights sum to
+one. Keep the lapels and ribs weighted with the underlying torso. The
+Stalker's lower hem follows both thighs so it moves apart on long strides.
+The export checks these weights with `audit_skin`.
 
 ## Clips
 
-`CLIPS` lists each figure's clips as pose functions of the loop phase
-`t ∈ [0, 1]`, in game-frame degrees about u/y/v (the sign reference is in
-`_pose_local`). They are keyed every 2 frames at 30 fps into actions stashed
-on NLA tracks and sampled by the exporter at 15 Hz. All clips animate in
-place: the AI owns the root.
+The NLA tracks contain eight in-place actions at 30 fps. Sampling every
+second frame produces 15 Hz clips. The game owns the movement of the root.
 
 | Figure | Clip | Loop | Used when |
 | --- | --- | ---: | --- |

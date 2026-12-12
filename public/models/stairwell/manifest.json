@@ -2,18 +2,18 @@
   "schema": 1,
   "pack": "stairwell",
   "generator": {
-    "blender": "5.2.2 LTS",
-    "blenderHash": "d13f752e3b9c",
-    "exporter": "5.2.40",
-    "script": "build_pack.py"
+    "blender": "5.3.1",
+    "blenderHash": "6dba84d904e6",
+    "exporter": "5.3.43",
+    "script": "Blender MCP / native scene"
   },
   "budget": {
     "tris": 2500,
     "bytes": 100000
   },
   "totals": {
-    "tris": 894,
-    "bytes": 34360
+    "tris": 928,
+    "bytes": 34884
   },
   "kinds": [
     {
@@ -45,7 +45,7 @@
       "bounds": {
         "min": [
           -0.379,
-          0.0,
+          0,
           -0.21
         ],
         "max": [
@@ -54,8 +54,8 @@
           0.077
         ]
       },
-      "tris": 722,
-      "bytes": 29368,
+      "tris": 726,
+      "bytes": 28616,
       "materials": [
         "yr_chrome",
         "yr_hoseRed",
@@ -96,7 +96,7 @@
           "t": 0
         }
       ],
-      "sha256": "2007fbcf77696effeb97d4c0bd38742d9f43d755b0731e493ea60f94001b205e"
+      "sha256": "ecf26176e12c993bb733fc9d8feee9b01d00c1bdc498904c5d213871e9682ee7"
     },
     {
       "kind": "doorstop",
@@ -127,17 +127,17 @@
       "bounds": {
         "min": [
           -0.06,
-          0.0,
+          0,
           -0.1
         ],
         "max": [
           0.06,
-          0.05,
+          0.052,
           0.1
         ]
       },
-      "tris": 172,
-      "bytes": 4992,
+      "tris": 202,
+      "bytes": 6268,
       "materials": [
         "yr_wedgeRubber"
       ],
@@ -174,7 +174,7 @@
           "t": 0
         }
       ],
-      "sha256": "2e89027c50b5670847fa3836c721ed6b90ecc1752b13f752c6be86f23246a363"
+      "sha256": "84411788af4219ff29fcce2990c07c3de4cb9685e8abd358438ac892ae88c305"
     }
   ]
 }

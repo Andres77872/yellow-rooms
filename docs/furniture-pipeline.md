@@ -6,94 +6,41 @@ binaries, one file per kind, under `public/models/furniture/<name>.glb`.
 The same driver builds the twelve prop packs of the liminal kind-lab maps
 (`public/models/<pack>/`, see [Prop packs](#prop-packs)).
 
-## Rebuilding the models
+## Editing the models
 
-```sh
-npm run build:pack -- furniture     # the generic pack driver
-npm run build:furniture             # legacy entry point, same files
-```
-
-Both run `scripts/blender/build_pack.py` in background Blender
-(`build_furniture.py` is a thin shim that maps its old positional arguments
-`-- <glbOutDir> <blendOut> <previewPng>` onto the driver's flags). The models
-themselves live in the pack spec module `scripts/blender/packs/furniture.py`
-and are built from the shared primitive kit `scripts/blender/yr_kit.py`. The
-build:
-
-- parses dimensions from `src/world/constants.js` and the part palette from
-  `src/world/objects/furniture/palette.js` — those stay the single source of
-  truth, re-running re-syncs the models;
-- builds each piece in the furniture local frame (u = width/x, v = depth
-  front, y = up, origin at the footprint centre on the floor), audits every
-  model against its collision footprint (class B contract below), exports one
-  GLB per kind and writes `public/models/furniture/manifest.json`;
-- renders a contact sheet to `/tmp/yr_furniture_preview.png` (skip it with
-  `YR_SKIP_PREVIEW=1` or `--no-preview` while iterating);
-- gives millimeter-scale details a single chamfer or a sharp edge, retains
-  two bevel segments for upholstered silhouettes, and uses weighted normals
-  to keep large faces flat without outlining every bevel strip;
-- omits UVs (these models use material colors);
-- bakes a painted per-vertex shading pass into `COLOR_0`, culls faces nobody
-  can see, audits degenerate triangles, and fails the build if the set leaves
-  its 20,000-triangle / 650,000-byte budget (see below).
-
-A failed audit exits Blender with status 1, so npm and CI see it.
-
-### The source `.blend` is opt-in
-
-Blender never writes a `.blend` byte-identically (two identical runs differ),
-so a rebuild no longer touches `assets-src/`. Pass `--blend PATH` (or the
-second positional argument of `build_furniture.py`), or set `YR_SAVE_BLEND=1`
-to save `assets-src/furniture.blend`; collision and proxy markers are kept in
-that scene. `build_enemies.py` follows the same rule (`YR_SAVE_BLEND=1` →
-`assets-src/enemies.blend`). Blender's `.blend1` backups and the scripts'
-`__pycache__/` are git-ignored; the scripts set `sys.dont_write_bytecode`.
-Two leftovers remain. `assets-src/furniture.blend1` is still tracked by git,
-because the ignore rule does not untrack it. The tracked `assets-src/*.blend`
-files are stale: a rebuild no longer rewrites them, so they predate the
-current GLBs until someone saves them again (`YR_SAVE_BLEND=1`, or a blend
-path pointing at them).
-
-### Determinism
-
-Two builds with the same Blender and the same sources are byte-identical
-(GLBs and manifest); `git diff --exit-code public/models` after a rebuild is
-the regression check. That rests on three rules:
-
-- `yr_kit.sphere()` builds the UV sphere from explicit vertex/face lists:
-  Blender 5.2's `primitive_uv_sphere_add` (and `bmesh.ops.create_uvsphere`)
-  return a different face/loop order run to run, which reordered the GLB
-  index buffer;
-- `compact_glb()` writes every bufferView as `buffer, byteLength,
-  byteOffset` — the exporter's own key order and a frozen contract (changing
-  it rewrites every GLB's JSON with no content change);
-- randomness goes through `yr_kit.lcg()`, never `random`.
-
-Verified on Blender 5.2.2 (glTF I/O 5.2.40): the WP0 rebuild left 21 of the
-23 furniture GLBs byte-identical to the previous commit; `desk.glb` and
-`washer.glb` changed in their BIN chunk only (the sphere fix; same JSON,
-same 41,344 / 27,656 bytes) and the three enemy GLBs in JSON key order only.
-Totals stay 18,598 triangles / 621,548 bytes.
+Open [the Blender master](../assets-src/library/Yellow%20Rooms.blend) and
+choose a source scene such as `YR · Furniture`. See the
+[scene index](blender-library.md) for the other packs. Floor origins,
+contact points, collision proxies and material keys are stored in the
+collections. The display plinths have their own scale.
 
 ## Pack builder (`build_pack.py`)
 
-```sh
-blender --background --factory-startup --python scripts/blender/build_pack.py -- \
-  <pack> [--out DIR] [--blend PATH] [--preview PATH] [--no-preview] [--no-budget]
-```
+The exporter reads the `YR_<PACK>` collection from the master. The pack
+specs supply identifiers, collision limits, surface names and budgets.
+Missing collections and mismatched identifiers fail the export. The legacy
+primitive functions in the specs are inactive.
 
-One pack per Blender process (materials are named `yr_<key>`; a second pack
-redefining a key would export `yr_<key>.001`, which the runtime's by-name
-surface lookup misses). The default output is `public/models/<pack>/`. The
-spec module format (`scripts/blender/packs/<pack>.py`: `NODE_PREFIX`,
-`PALETTE`, `KEEP_BRIGHT`, `BUDGET`, `MODELS`) and the class audits are
-documented at the top of `build_pack.py`. Classes: **B** prop (≤ 2.1 m,
-half-extents < 1.2 m, centred), **C** large prop (`col_*` boxes inside its
-claimed cells), **D** edge kit (origin at the edge midpoint, may hang below
-the floor via `floor_z`), **E** fixture (at least one `socket_*`). Builders
-place markers with `yr_kit.marker()`: `col_<n>` collision boxes, `occ_A` /
-`occ_B` shadow proxies, `socket_<type>_<n>` points exported as glTF node
-extras.
+For an automated export of a saved pack, the existing commands are
+`npm run build:pack -- furniture` or `npm run build:furniture`. The latter
+maps its positional arguments to `--out`, `--blend` and `--preview`. The
+generic command supports `--source PATH` for a separate edited pack,
+`--out DIR` for staging, `--no-preview` to skip the Cycles sheet, and
+`--blend PATH` to write a pack copy to a **new** file. The export never
+saves over the working scene. The old `YR_SAVE_BLEND` switch has no effect.
+
+The delivery mesh is a copy with modifiers evaluated and each part
+transformed relative to its origin. The game frame has +Y up and +Z
+forward. The default output directory is `public/models/<pack>/`.
+The furniture limit is 20,000 triangles and 650,000 bytes. The current 23
+models use 19,356 triangles and 615,640 bytes.
+
+The four placement classes are **B** for centred props up to 2.1 m high
+and below 1.2 m half-extent, **C** for large props with collision boxes
+inside claimed cells, **D** for edge kits, and **E** for fixtures with a
+socket. Blender empties use the `yr_marker` property to distinguish
+`col_<n>` boxes, `occ_A` and `occ_B` shadow proxies and
+`socket_<type>_<n>` points. Sockets export as glTF node extras.
 
 ### `floor_z`
 
@@ -112,7 +59,7 @@ Written next to the GLBs, deterministic (fixed key order, kinds in spec
 order, floats rounded to 4 decimals, trailing newline):
 
 - `generator`: Blender `version_string`, build hash, glTF exporter version
-  and the script (`build_pack.py`);
+  and the export method (`Blender MCP / native scene` for this delivery);
 - `budget` / `totals`: the pack budget and the sums over its kinds;
 - per kind: `kind`, `kindKey` (`FURN_DESK`, `PROP_X`), `file`, `class`,
   `collision` {w, d} (furniture: `rooms/furnish.js` `PIECE_DIMS`, plus the
@@ -134,34 +81,23 @@ their kind list, counts and budget from the furniture manifest, and
 
 ## Painted vertex shading (`COLOR_0`)
 
-`scripts/blender/yr_shading.py` (shared with the enemy pipeline) fakes the
-anime-background painting pass per vertex instead of with textures:
+The delivery pass in `scripts/blender/yr_shading.py` bakes a vertical
+gradient and soft contact shadows using 56 hemisphere samples with a
+default reach of 0.26 m. Warm edge highlights and a cooler cavity tint
+separate metal, upholstery and wood under dim lighting. The table uses
+a gentler gradient for its broad top. LEDs and designated screen surfaces
+retain a neutral multiplier.
 
-- a soft vertical gradient (≈0.84 at the floor → 1.0 near the top of each
-  piece);
-- gentle cavity/contact occlusion from a deterministic 48-ray hemisphere
-  (`mathutils` BVH, 0.3 m reach, plus a half-weight virtual floor), remapped
-  to 0.74–1.0 — the game's SSAO does the heavy lifting, the bake only paints
-  form;
-- a faint catch-light on convex top edges (bevel strips, cushion shoulders),
-  a slightly cool tint in shadow and slightly warm on the catch-light;
-- the final multiplier is clamped to ≥ 0.64 (never toward black); status
-  LEDs stay at 1.0.
+The editable Blender scenes retain their Principled materials. During
+export, the evaluated copy receives a per-corner colour multiplier. The
+GLB stores the base colour in `baseColorFactor` and the shading in
+normalized `UNSIGNED_BYTE` `COLOR_0`. `bakeFurnitureGeometry` multiplies
+these at load time. The packer shares identical attribute arrays and
+stores indices below 255 in a single byte per index.
 
-Values are keyed per (vertex, corner normal), so the attribute never splits
-extra vertices. Every material is `Base Color = ColorAttribute × part color`
-(Mix/Multiply), which the glTF exporter writes as `baseColorFactor` +
-`COLOR_0`; the source `.blend` and the contact sheet show the same shading.
-After export, `compact_glb()` repacks `COLOR_0` from the exporter's float
-VEC3 to normalized `UNSIGNED_BYTE` VEC4 (4 B/vertex) and rewrites JSON floats
-as their shortest exact float32 literals. At load, GLTFLoader enables
-`material.vertexColors` and `bakeFurnitureGeometry` multiplies the two, so the
-palette in `palette.js` stays the single colour source.
-
-Paper-thin surface details (labels, notes, screens, key fields, whiteboard
-strokes, seams) are single-quad `decal()`s, and `cull_hidden()` deletes faces
-on the floor or sunk inside another part (book bottoms, leg tops) after the
-occlusion bake — both keep the vertex count, and so the byte budget, down.
+Labels, notes, key fields and whiteboard strokes use thin mesh details.
+After the occlusion bake, `cull_hidden()` removes faces against the floor
+or buried inside other parts, such as the undersides of books on a shelf.
 
 ## Runtime path
 
@@ -217,28 +153,26 @@ plus a schema-1 `manifest.json`. The manifest's top level is `schema`,
 `pack`, `generator`, `budget` and `totals`, and its `kinds[]` entries carry
 the fields listed above. The spec module `scripts/blender/packs/<pack>.py`
 sets `NODE_PREFIX = "<pack>_"` and `kind_key = "PROP_X"`, and its dims and
-height equal the registry's. Its palette keys are named `yr_<key>`, any
-variation goes through `yr_kit.lcg()`, and its sockets are markers only:
-nothing consumes them yet. To build a pack, run
-`npm run build:pack -- <pack> [--out DIR] [--blend PATH] [--preview PATH] [--no-preview] [--no-budget]`.
-The default contact sheet goes to `/tmp/yr_<pack>_preview.png`.
+height equal the registry's. The Blender material property `yr_surface`
+identifies the runtime `yr_<key>`. The sockets are markers for future
+interactions. The default contact sheet goes to `/tmp/yr_<pack>_preview.png`.
 
 | pack | ids | kinds (file stems) | tris / budget | bytes / budget |
 | --- | --- | --- | ---: | ---: |
-| stairwell | 24–25 | standpipe, doorstop | 894 / 2,500 | 34,360 / 100,000 |
-| street | 28–31 | cart, wheelie_bin, dumpster, bench | 3,914 / 20,000 | 115,916 / 650,000 |
-| showroom | 36–37 | bag_bin, flatpack | 1,494 / 20,000 | 56,184 / 650,000 |
-| pool | 40–45 | starting_block, lifeguard_chair, lounger, kickboard, lost_bin, bandai | 3,102 / 4,800 | 118,964 / 190,000 |
-| babel | 48–49 | corner_shelf, lectern | 1,822 / 20,000 | 83,932 / 650,000 |
-| suburb | 50–53 | mailbox, kids_bike, gnome, doghouse | 2,348 / 7,500 | 90,376 / 300,000 |
-| terminal | 56–58 | gate_podium, beam_seat, fids | 3,122 / 20,000 | 106,364 / 650,000 |
-| theater | 60–63 | ghost_light, prompt_desk, seat_row, road_case | 5,977 / 20,000 | 197,856 / 650,000 |
-| playplace | 64–68 | child_table, child_chair, arcade, punch_bag, mascot | 3,708 / 7,600 | 114,708 / 305,000 |
-| train | 70–72 | metro_bench, seat_pair, ticket_gate | 2,738 / 20,000 | 82,820 / 650,000 |
-| house | 74–75 | hall_clock, radio | 2,115 / 20,000 | 72,360 / 650,000 |
-| funhouse | 78–79 | cctv, ball_track | 3,093 / 3,500 | 110,368 / 130,000 |
+| stairwell | 24–25 | standpipe, doorstop | 928 / 2,500 | 34,884 / 100,000 |
+| street | 28–31 | cart, wheelie_bin, dumpster, bench | 4,092 / 20,000 | 115,888 / 650,000 |
+| showroom | 36–37 | bag_bin, flatpack | 1,494 / 20,000 | 53,748 / 650,000 |
+| pool | 40–45 | starting_block, lifeguard_chair, lounger, kickboard, lost_bin, bandai | 3,320 / 4,800 | 119,652 / 190,000 |
+| babel | 48–49 | corner_shelf, lectern | 1,926 / 20,000 | 85,340 / 650,000 |
+| suburb | 50–53 | mailbox, kids_bike, gnome, doghouse | 2,472 / 7,500 | 90,860 / 300,000 |
+| terminal | 56–58 | gate_podium, beam_seat, fids | 3,302 / 20,000 | 112,796 / 650,000 |
+| theater | 60–63 | ghost_light, prompt_desk, seat_row, road_case | 6,297 / 20,000 | 199,844 / 650,000 |
+| playplace | 64–68 | child_table, child_chair, arcade, punch_bag, mascot | 4,098 / 7,600 | 124,032 / 305,000 |
+| train | 70–72 | metro_bench, seat_pair, ticket_gate | 2,910 / 20,000 | 78,624 / 650,000 |
+| house | 74–75 | hall_clock, radio | 2,190 / 20,000 | 72,464 / 650,000 |
+| funhouse | 78–79 | cctv, ball_track | 3,203 / 3,500 | 108,040 / 130,000 |
 
-Every manifest records Blender 5.2.2 LTS and glTF exporter 5.2.40. Each
+The current manifests record Blender 5.3.1 and glTF exporter 5.3.43. Each
 pack's budget is its spec's `BUDGET`. Seven packs keep the furniture-sized
 20,000 / 650,000, and five set a tighter one.
 

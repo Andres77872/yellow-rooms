@@ -2,18 +2,18 @@
   "schema": 1,
   "pack": "terminal",
   "generator": {
-    "blender": "5.2.2 LTS",
-    "blenderHash": "d13f752e3b9c",
-    "exporter": "5.2.40",
-    "script": "build_pack.py"
+    "blender": "5.3.1",
+    "blenderHash": "6dba84d904e6",
+    "exporter": "5.3.43",
+    "script": "Blender MCP / native scene"
   },
   "budget": {
     "tris": 20000,
     "bytes": 650000
   },
   "totals": {
-    "tris": 3122,
-    "bytes": 106364
+    "tris": 3302,
+    "bytes": 112796
   },
   "kinds": [
     {
@@ -45,7 +45,7 @@
       "bounds": {
         "min": [
           -0.905,
-          0.0,
+          0,
           -0.39
         ],
         "max": [
@@ -54,8 +54,8 @@
           0.395
         ]
       },
-      "tris": 778,
-      "bytes": 29480,
+      "tris": 784,
+      "bytes": 27552,
       "materials": [
         "yr_slotDark",
         "yr_gateShell",
@@ -99,7 +99,7 @@
           "t": 0
         }
       ],
-      "sha256": "f63e65497abf60b6635b8367ea22e034df4d87ae4dd401cb8b4ebbcc9bf0b078"
+      "sha256": "a876794d301162387655fd0967e5dcfd78788382bbcdc9d2d29b0ec1828ea5c6"
     },
     {
       "kind": "beam_seat",
@@ -130,7 +130,7 @@
       "bounds": {
         "min": [
           -0.96,
-          0.0,
+          0,
           -0.279
         ],
         "max": [
@@ -139,8 +139,8 @@
           0.2835
         ]
       },
-      "tris": 1728,
-      "bytes": 51036,
+      "tris": 1896,
+      "bytes": 60856,
       "materials": [
         "yr_chrome",
         "yr_beamSeatShell",
@@ -181,7 +181,7 @@
           "t": 0
         }
       ],
-      "sha256": "567d9bffea3780109aa00db0ca555fc2c1504dd7c0e731d514f8e0a9149c0f1d"
+      "sha256": "0717c5c499d11f10548770244d81c47f5d13ca54ce6bb818643b4d75e48b25ea"
     },
     {
       "kind": "fids",
@@ -212,17 +212,17 @@
       "bounds": {
         "min": [
           -0.65,
-          0.0,
+          0,
           -0.17
         ],
         "max": [
           0.65,
           2.04,
-          0.1735
+          0.176
         ]
       },
-      "tris": 616,
-      "bytes": 25848,
+      "tris": 622,
+      "bytes": 24388,
       "materials": [
         "yr_slotDark",
         "yr_gateShell",
@@ -267,7 +267,7 @@
           "t": 0
         }
       ],
-      "sha256": "f3c6eb74ce9d76d2c079c239f0349685d2b35c4a9e95cb75dc6f7abb3cf741cb"
+      "sha256": "a5d5b581456887964dd9df6955cf16be066c59a478573dcd9f99632948707343"
     }
   ]
 }

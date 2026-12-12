@@ -2,18 +2,18 @@
   "schema": 1,
   "pack": "funhouse",
   "generator": {
-    "blender": "5.2.2 LTS",
-    "blenderHash": "d13f752e3b9c",
-    "exporter": "5.2.40",
-    "script": "build_pack.py"
+    "blender": "5.3.1",
+    "blenderHash": "6dba84d904e6",
+    "exporter": "5.3.43",
+    "script": "Blender MCP / native scene"
   },
   "budget": {
     "tris": 3500,
     "bytes": 130000
   },
   "totals": {
-    "tris": 3093,
-    "bytes": 110368
+    "tris": 3203,
+    "bytes": 108040
   },
   "kinds": [
     {
@@ -45,7 +45,7 @@
       "bounds": {
         "min": [
           -0.4266,
-          0.0,
+          0,
           -0.2982
         ],
         "max": [
@@ -54,8 +54,8 @@
           0.3002
         ]
       },
-      "tris": 1251,
-      "bytes": 56732,
+      "tris": 1287,
+      "bytes": 53952,
       "materials": [
         "yr_laminate",
         "yr_cabinetPaint",
@@ -119,7 +119,7 @@
           "t": 0
         }
       ],
-      "sha256": "3563a00f6350567e2270e022b2b7a8fee99dc5f6d13a712c3812079109ebe9ae"
+      "sha256": "7c2e7ea9c9ef07ac4e74d628aa08ef192d192f71940ed294e37dc62da92efef5"
     },
     {
       "kind": "ball_track",
@@ -150,17 +150,17 @@
       "bounds": {
         "min": [
           -0.5,
-          0.0,
+          0,
           -0.3
         ],
         "max": [
           0.535,
           1.18,
-          0.3
+          0.302
         ]
       },
-      "tris": 1842,
-      "bytes": 53636,
+      "tris": 1916,
+      "bytes": 54088,
       "materials": [
         "yr_woodMid",
         "yr_funRed",
@@ -205,7 +205,7 @@
           "t": 0
         }
       ],
-      "sha256": "cd44aa489b61da12b0c63c82217f3dfdb9790a6f4f799b4a6d0dcb0abf354180"
+      "sha256": "55ad41a4047d30cc5137b484426fddd764acfdee41b85d1cd6ed815a7948062b"
     }
   ]
 }

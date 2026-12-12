@@ -1,10 +1,11 @@
 """Yellow Rooms — generic Blender pack builder (one pack per Blender process).
 
     blender --background --factory-startup --python scripts/blender/build_pack.py -- \\
-        <pack> [--out DIR] [--blend PATH] [--preview PATH] [--no-preview] [--no-budget]
+        <pack> [--out DIR] [--source PATH] [--blend PATH] [--preview PATH] [--no-preview] [--no-budget]
     npm run build:pack -- <pack> [...]
 
-Builds every kind of `scripts/blender/packs/<pack>.py`, audits it against its
+Exports native collections from assets-src/library/Yellow Rooms.blend using
+scripts/blender/packs/<pack>.py, audits each kind against its
 class contract, exports one GLB per kind into `--out` (default
 `public/models/<pack>/`) and writes `manifest.json` there (schema v1). Run one
 pack per process: materials are named `yr_<key>`, and a second pack defining
@@ -13,16 +14,16 @@ surface lookup (src/render/surfaces.js) would miss.
 
 Options:
   --out DIR       GLB + manifest directory.
-  --blend PATH    also save the source scene (markers kept). YR_SAVE_BLEND=1
-                  saves assets-src/<pack>.blend. Never byte-reproducible, so
-                  it is opt-in and the GLBs are the shipped artefact.
+  --source PATH   read a different master or a single editable pack.
+  --blend PATH    save a copy of the pack to a new .blend file.
   --preview PATH  Cycles contact sheet path (default /tmp/yr_<pack>_preview.png);
                   --no-preview or YR_SKIP_PREVIEW=1 skips the render.
   --no-budget     skip the per-kind and pack budget checks (iterating only).
 
 Pack spec module (`packs/<pack>.py`; import-safe: no bpy operations at import)
 ------------------------------------------------------------------------------
-    from yr_kit import *          # primitives (box, cyl, decal, lathe, ...), R, TAU, lcg, marker
+    Geometry and markers live in the Blender file. This module describes
+    validation limits, surface keys and placement metadata only.
 
     NODE_PREFIX = "<pack>_"       # glTF node = NODE_PREFIX + kind ("furn_" for furniture)
     PALETTE = {"hoseRed": ((0.55, 0.08, 0.06), 0.0, 0.6), ...}
@@ -35,15 +36,8 @@ Pack spec module (`packs/<pack>.py`; import-safe: no bpy operations at import)
                                   # (screens, cue lights, bare bulbs)
     BUDGET = dict(tris=20_000, bytes=650_000)   # optional pack totals (strict <)
 
-    def m_standpipe(p):           # builders append parts to `p`, game frame (u, y, v),
-        box(p, 0, 0.6, 0, 0.7, 1.0, 0.25, "hoseRed", bev=0.012)   # front toward +v
-        marker(p, "col_0", 0, 0.55, 0, 0.7, 1.1, 0.25)            # collision box
-        marker(p, "occ_A", 0, 0.6, 0, 0.7, 1.0, 0.25, t=0)        # shadow proxy (<= 2)
-        marker(p, "socket_use_0", 0, 1.0, 0.2, yrSocket="use")    # point socket (exported)
-
     MODELS = [dict(
         kind="standpipe",         # file stem: <kind>.glb
-        build=m_standpipe,
         kind_key="PROP_STANDPIPE",  # registry key (src/world/props/packs/<pack>.js), FURN_* for furniture
         cls="B",                  # B prop | C large prop | D edge kit | E fixture
         dims=(0.80, 0.30),        # collision footprint (w, d) m; `collision=` is an alias
@@ -58,9 +52,9 @@ Pack spec module (`packs/<pack>.py`; import-safe: no bpy operations at import)
         anchor="center",          # optional: center (default) | edge (default for D) | min_corner
     )]
 
-Markers are EMPTYs from `yr_kit.marker()`; they are never joined into the
+Markers are Blender empties; they are never joined into the
 mesh. `col_<n>` / `occ_<A|B>` boxes (axis-aligned: no rotation) go to the
-manifest's `colliders` / `proxies` and are removed (kept with --blend);
+manifest's `colliders` / `proxies` and stay in the Blender source;
 `socket_<type>_<n>` points need a string `yrSocket` prop, are parented to the
 model and exported as glTF node extras (export_extras turns on only for kinds
 with sockets). Without `col_*` markers a centre-anchored kind gets one
@@ -76,8 +70,7 @@ collider inside its footprint cells. D: anchored at the edge midpoint.
 E: >= 1 socket with a string yrSocket. A material missing from the runtime
 surface table only warns.
 
-Determinism: same Blender + same sources -> byte-identical GLBs and manifest
-(fixed key order, kinds in spec order, floats rounded to 4 decimals, no -0.0).
+The manifest uses spec order and rounds measurements to four decimal places.
 """
 
 import argparse
@@ -127,7 +120,8 @@ def parse_args(argv):
     ap = argparse.ArgumentParser(prog="build_pack.py", description="Build one Blender asset pack.")
     ap.add_argument("pack", help="spec module name under scripts/blender/packs/")
     ap.add_argument("--out", help="output directory (default public/models/<pack>/)")
-    ap.add_argument("--blend", help="also save the source .blend here")
+    ap.add_argument("--blend", help="copy the source pack to a new .blend file")
+    ap.add_argument("--source", help="read this editable .blend instead of the default")
     ap.add_argument("--preview", help="contact sheet path (default /tmp/yr_<pack>_preview.png)")
     ap.add_argument("--no-preview", action="store_true", help="skip the contact sheet")
     ap.add_argument("--no-budget", action="store_true", help="skip budget checks")
@@ -135,8 +129,6 @@ def parse_args(argv):
     args.out = os.path.abspath(args.out) if args.out else os.path.join(REPO, "public", "models", args.pack)
     if args.blend:
         args.blend = os.path.abspath(args.blend)
-    elif os.environ.get("YR_SAVE_BLEND") == "1":
-        args.blend = os.path.join(REPO, "assets-src", args.pack + ".blend")
     if args.no_preview or os.environ.get("YR_SKIP_PREVIEW") == "1":
         args.preview = None
     else:
@@ -157,8 +149,8 @@ def kind_settings(m):
     if unknown:
         raise RuntimeError(f"{name}: unknown spec keys {unknown}")
     dims = m.get("collision", m.get("dims"))
-    if dims is None or "height" not in m or "build" not in m:
-        raise RuntimeError(f"{name}: a kind needs kind, build, dims (or collision) and height")
+    if dims is None or "height" not in m:
+        raise RuntimeError(f"{name}: a kind needs kind, dims (or collision) and height")
     cls = m.get("cls", "B")
     if cls not in CLASSES:
         raise RuntimeError(f"{name}: class {cls!r} is not one of {CLASSES}")
@@ -176,7 +168,7 @@ def kind_settings(m):
         raise RuntimeError(f"{name}: kind_key {key!r} must look like PROP_X / FURN_X")
     if not re.match(r"^[a-z][a-z0-9_]*$", name):
         raise RuntimeError(f"{name!r}: kind must be a lower_snake file stem")
-    return dict(kind=name, kind_key=key, cls=cls, build=m["build"],
+    return dict(kind=name, kind_key=key, cls=cls,
                 collision=(float(dims[0]), float(dims[1])),
                 overhang=tuple(float(x) for x in m.get("overhang", (0.0, 0.0))),
                 height=float(m["height"]), tris=int(tris), bytes=int(nbytes),
@@ -344,14 +336,39 @@ def audit_class(k, colliders, proxies, sockets):
 
 # --- Driver -----------------------------------------------------------------------------------
 
-def build_kind(spec, k, out_dir, sel_kw, keep_markers):
-    name = k["kind"]
+def delivery_parts(collection, materials):
+    """Apply modifiers on copies, preserving artist-editable parts and markers."""
+    pivot, = [o for o in collection.objects if o.get("yr_origin")]
+    inverse = pivot.matrix_world.inverted()
+    graph = bpy.context.evaluated_depsgraph_get()
     parts = []
-    k["build"](parts)
+    for src in sorted(collection.all_objects, key=lambda o: (o.get("yr_order", 10000), o.name)):
+        if "yr_marker" in src:
+            obj = bpy.data.objects.new(src["yr_marker"], None)
+            for key, value in src.items():
+                if key not in ("yr_marker", "yr_order"):
+                    obj[key] = value
+        elif src.type in {"MESH", "CURVE", "FONT"}:
+            mesh = bpy.data.meshes.new_from_object(src.evaluated_get(graph), depsgraph=graph)
+            for i, mat in enumerate(list(mesh.materials)):
+                mesh.materials[i] = yr_shading.delivery_material(mat, materials)
+            obj = bpy.data.objects.new("Part", mesh)
+        else:
+            continue
+        yr_kit.link(obj)
+        obj.matrix_world = inverse @ src.matrix_world
+        parts.append(obj)
+    bpy.context.view_layer.update()
+    return parts
+
+
+def build_kind(spec, k, parts, out_dir, sel_kw):
+    name = k["kind"]
+    bpy.context.scene.name = "Runtime • " + name
     markers = [o for o in parts if o.type == "EMPTY"]
     meshes = [o for o in parts if o.type == "MESH"]
     if not meshes:
-        raise RuntimeError(f"{name}: the builder made no mesh parts")
+        raise RuntimeError(f"{name}: the Blender collection contains no mesh parts")
     for e in markers:
         if not MARKER_RE.match(e.name):
             raise RuntimeError(f"{name}: marker {e.name!r} is not col_<n>, occ_A/occ_B or socket_<type>_<n>")
@@ -388,8 +405,10 @@ def build_kind(spec, k, out_dir, sel_kw, keep_markers):
     # cavity/contact occlusion, warm catch-light on convex top edges.
     # Computed on the closed parts, THEN never-visible faces are culled.
     fz = k["floor_z"]
+    # Keep the table's large flat top above the furniture brightness floor.
+    paint = dict(ao_floor=0.75, grad_floor=0.895, rim=0.033) if name == "table" else {}
     keys = yr_shading.paint(obj, height=max(zs) - fz, keep_bright={"yr_" + b for b in spec.KEEP_BRIGHT},
-                            floor_z=fz)
+                            floor_z=fz, **paint)
     culled = yr_shading.cull_hidden(obj, floor=k["floor_cull"], floor_z=fz)
     yr_shading.audit_triangles(obj, name)
 
@@ -410,11 +429,11 @@ def build_kind(spec, k, out_dir, sel_kw, keep_markers):
     stray = [m for m in st["materials"] if m not in palette_names]
     if stray:
         raise RuntimeError(f"{name}: materials {stray} are not in the pack PALETTE (one pack per process)")
-    # Markers that stay in the scene (sockets, and every marker with --blend)
+    # Sockets that stay in the export scene
     # take a kind-qualified name, so the next kind's "occ_A" / "socket_use_0"
     # keeps its exact name instead of becoming "occ_A.001".
     for e in markers:
-        if e.name.startswith("socket_") or keep_markers:
+        if e.name.startswith("socket_"):
             e.parent = obj
             e.name = f"{name}/{e.name}"
         else:
@@ -465,16 +484,21 @@ def main(argv=None):
     if dupes:
         raise RuntimeError(f"packs/{args.pack}.py: duplicate kinds {dupes}")
 
+    if not bpy.app.background:
+        raise RuntimeError("This legacy batch entry point requires a fresh background session")
     yr_kit.wipe_factory_scene()
-    collection = yr_kit.new_collection("YR_" + args.pack.upper())
-    yr_kit.use(collection, yr_kit.palette_materials(spec.PALETTE))
+    collection = yr_kit.new_collection("Delivery " + args.pack.upper())
+    yr_kit.use(collection, None)
+    root, assets = yr_kit.native_assets(args.source, args.pack, [k["kind"] for k in kinds], args.blend)
+    root.hide_render = True
+    materials = {}
     os.makedirs(args.out, exist_ok=True)
     sel_kw = yr_kit.gltf_selection_kwargs()
     known = surface_names(args.pack)
-
     built, records = [], []
     for k in kinds:
-        obj, rec = build_kind(spec, k, args.out, sel_kw, keep_markers=bool(args.blend))
+        parts = delivery_parts(assets[k["kind"]], materials)
+        obj, rec = build_kind(spec, k, parts, args.out, sel_kw)
         if not args.no_budget and (rec["tris"] > k["tris"] or rec["bytes"] > k["bytes"]):
             raise RuntimeError(f"{k['kind']}: {rec['tris']} tris / {rec['bytes']} B over its budget "
                                f"{k['tris']} / {k['bytes']}")
@@ -509,12 +533,6 @@ def main(argv=None):
     print(f"[yr] manifest -> {os.path.join(args.out, 'manifest.json')}")
 
     yr_kit.layout_grid(built)
-    if args.blend:
-        # Never write .blend1 backups next to the source scene.
-        bpy.context.preferences.filepaths.save_version = 0
-        os.makedirs(os.path.dirname(args.blend), exist_ok=True)
-        bpy.ops.wm.save_as_mainfile(filepath=args.blend, check_existing=False)
-        print(f"[yr] blend -> {args.blend}")
     if args.preview:
         yr_kit.contact_sheet(built, args.preview)
     print("[yr] done")

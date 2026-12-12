@@ -2,18 +2,18 @@
   "schema": 1,
   "pack": "house",
   "generator": {
-    "blender": "5.2.2 LTS",
-    "blenderHash": "d13f752e3b9c",
-    "exporter": "5.2.40",
-    "script": "build_pack.py"
+    "blender": "5.3.1",
+    "blenderHash": "6dba84d904e6",
+    "exporter": "5.3.43",
+    "script": "Blender MCP / native scene"
   },
   "budget": {
     "tris": 20000,
     "bytes": 650000
   },
   "totals": {
-    "tris": 2115,
-    "bytes": 72360
+    "tris": 2190,
+    "bytes": 72464
   },
   "kinds": [
     {
@@ -45,17 +45,17 @@
       "bounds": {
         "min": [
           -0.275,
-          0.0,
+          0,
           -0.18
         ],
         "max": [
           0.275,
           2.05,
-          0.175
+          0.1795
         ]
       },
-      "tris": 1137,
-      "bytes": 39632,
+      "tris": 1190,
+      "bytes": 41332,
       "materials": [
         "yr_mahogany",
         "yr_woodDark",
@@ -97,7 +97,7 @@
           "t": 0
         }
       ],
-      "sha256": "52cf1955fa8d3dbbf0ea903a1644a558effe95896e47976bfaa79410b7870beb"
+      "sha256": "93adb71f86a9e68ab1e184149216311790f4d28bea00ab4bf1e10c8b8a126be2"
     },
     {
       "kind": "radio",
@@ -128,7 +128,7 @@
       "bounds": {
         "min": [
           -0.275,
-          0.0,
+          0,
           -0.2
         ],
         "max": [
@@ -137,8 +137,8 @@
           0.202
         ]
       },
-      "tris": 978,
-      "bytes": 32728,
+      "tris": 1000,
+      "bytes": 31132,
       "materials": [
         "yr_mahogany",
         "yr_valveBrass",
@@ -192,7 +192,7 @@
           "t": 0
         }
       ],
-      "sha256": "dabd4aeccce3e96fb1b2357a94d896000d373511c264006eec488170b19b87c5"
+      "sha256": "d3ba6f5070b57bbce23a67fc8815f53ecf7a9ec30097fab652b4a7833da1a8a7"
     }
   ]
 }

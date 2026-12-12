@@ -2,18 +2,18 @@
   "schema": 1,
   "pack": "pool",
   "generator": {
-    "blender": "5.2.2 LTS",
-    "blenderHash": "d13f752e3b9c",
-    "exporter": "5.2.40",
-    "script": "build_pack.py"
+    "blender": "5.3.1",
+    "blenderHash": "6dba84d904e6",
+    "exporter": "5.3.43",
+    "script": "Blender MCP / native scene"
   },
   "budget": {
     "tris": 4800,
     "bytes": 190000
   },
   "totals": {
-    "tris": 3102,
-    "bytes": 118964
+    "tris": 3320,
+    "bytes": 119652
   },
   "kinds": [
     {
@@ -45,7 +45,7 @@
       "bounds": {
         "min": [
           -0.251,
-          0.0,
+          0,
           -0.3788
         ],
         "max": [
@@ -54,8 +54,8 @@
           0.3788
         ]
       },
-      "tris": 348,
-      "bytes": 15508,
+      "tris": 412,
+      "bytes": 16944,
       "materials": [
         "yr_poolTile",
         "yr_tileGrout",
@@ -96,7 +96,7 @@
           "t": 0
         }
       ],
-      "sha256": "c20f5fff3fcd563c4f04a258c69ba7488ebce8beace717398b470d2f754a62a7"
+      "sha256": "ebb7091b06bd169d8961a902aef0d4e71f14213b379489e664e7a05629815713"
     },
     {
       "kind": "lifeguard_chair",
@@ -127,7 +127,7 @@
       "bounds": {
         "min": [
           -0.448,
-          0.0,
+          0,
           -0.5789
         ],
         "max": [
@@ -136,8 +136,8 @@
           0.55
         ]
       },
-      "tris": 704,
-      "bytes": 25224,
+      "tris": 728,
+      "bytes": 24252,
       "materials": [
         "yr_applianceWhite",
         "yr_rescueRed",
@@ -180,7 +180,7 @@
           "t": 0
         }
       ],
-      "sha256": "cfbb4dec994edb0e9c33bc986300b12118c3c143f1de2c5a6e393c22ee50b8ea"
+      "sha256": "6742388e8827564e3eaf7d4a3b458cb317ce75fbe233d037eb59ac7867d00a2b"
     },
     {
       "kind": "lounger",
@@ -211,7 +211,7 @@
       "bounds": {
         "min": [
           -0.34,
-          0.0,
+          0,
           -0.96
         ],
         "max": [
@@ -220,8 +220,8 @@
           0.96
         ]
       },
-      "tris": 700,
-      "bytes": 28984,
+      "tris": 706,
+      "bytes": 29052,
       "materials": [
         "yr_applianceWhite",
         "yr_tileGrout",
@@ -261,7 +261,7 @@
           "t": 0
         }
       ],
-      "sha256": "7f2135477254d2af53bd0d2d51e366c40eee6d3bc458862e6059da552a65f9c5"
+      "sha256": "5785261c1158d084c45036f5bbb4531a3e740ff67597a69c3d9bd5ab0c3899df"
     },
     {
       "kind": "kickboard",
@@ -292,17 +292,17 @@
       "bounds": {
         "min": [
           -0.15,
-          0.0,
+          0,
           -0.225
         ],
         "max": [
           0.15,
-          0.0305,
+          0.0315,
           0.225
         ]
       },
-      "tris": 146,
-      "bytes": 5552,
+      "tris": 150,
+      "bytes": 5368,
       "materials": [
         "yr_floatYellow",
         "yr_floatBlue"
@@ -330,7 +330,7 @@
           "t": 0
         }
       ],
-      "sha256": "77b9aafe3a313e02c0d9e9d8eadc2b8c688f2c9745111bfbe74790faaacdec7a"
+      "sha256": "57e1ac9f4f7abf65599b731a466bce891df7b8d56ab290f9300bb8525426e2a7"
     },
     {
       "kind": "lost_bin",
@@ -361,17 +361,17 @@
       "bounds": {
         "min": [
           -0.3,
-          0.0,
+          0,
           -0.237
         ],
         "max": [
           0.3,
           0.878,
-          0.223
+          0.2457
         ]
       },
-      "tris": 490,
-      "bytes": 20548,
+      "tris": 542,
+      "bytes": 20124,
       "materials": [
         "yr_crateBlue",
         "yr_paperWhite",
@@ -404,7 +404,7 @@
           "t": 0
         }
       ],
-      "sha256": "fb65d8cf5222e29be62765d25fcad23f6438d5004d24dfee28a0e7d0db9ccdad"
+      "sha256": "32eecf9d532e3255a3fd17b454db8f1ce4724a18e8e794aa73338b2e2e64f9ba"
     },
     {
       "kind": "bandai",
@@ -435,17 +435,17 @@
       "bounds": {
         "min": [
           -0.605,
-          0.0,
+          0,
           -0.45
         ],
         "max": [
           0.605,
           1.58,
-          0.46
+          0.4625
         ]
       },
-      "tris": 714,
-      "bytes": 23148,
+      "tris": 782,
+      "bytes": 23912,
       "materials": [
         "yr_woodDark",
         "yr_woodMid",
@@ -489,7 +489,7 @@
           "t": 0
         }
       ],
-      "sha256": "545f68b0d6ab98fbe3702ed6c4d5184882e1006698bd88106686c01a29a0f737"
+      "sha256": "16c530ecb377c1e23240fc3b9338732c5b215dcfa754dc972fbe9ef261acf2e6"
     }
   ]
 }
