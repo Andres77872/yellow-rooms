@@ -37,8 +37,22 @@ The checked-in performance probes are report-only unless explicit
 
 ```bash
 npm run benchmark:map-families
+npm run benchmark:streaming -- --family office --chunks 1
 npm run benchmark:render-scene -- --family office --profile high
 npm run benchmark:render-scene -- --family office --profile high --models glb
+```
+
+The browser checks run against a production build using a temporary profile.
+Set `CHROME_PATH` to the Chrome executable. The runner defaults to
+`/usr/bin/google-chrome` and writes to `reports/browser-check` unless
+`YR_RESULTS` is set. See [execution evidence](docs/refactor/execution.md)
+for the optional GPU, world comparison, and video trials.
+
+```bash
+npm run build
+npm run check:browser -- --full
+npm run check:browser -- --routes
+node scripts/verify-entry.mjs
 ```
 
 The map-family probe measures headless generation and streaming behavior. The
@@ -84,8 +98,8 @@ under AUDIO sets the level. See
 - `F3` — freeze/unfreeze the sim while the panel is open.
 - `` ` `` (backtick) — cycles the **FPS MONITOR** setting (Settings →
   Graphics): off → fps counter → fps + stats (slowest frame, complete-frame
-  draw calls, memory). Persisted, and it reports frames actually drawn, so a
-  frame limit or the 30 FPS menu cadence reads as what reaches the screen.
+  draw calls, memory). It counts submitted draws. Browser presentation can
+  be slower, for example under GPU or compositor load.
 - `?touch=1` / `?touch=0` — force the touch or desktop UI tier.
 
 The full F2 toolbox and its map/editor dependencies load on the first F2 press,
@@ -103,6 +117,7 @@ color attachment, and the outline reuses the expired lighting target. A
 4K-equivalent backing-pixel ceiling prevents Retina/5K windows from multiplying
 every deferred attachment without bound.
 
+[Graphics presets and looks](docs/graphics-tables.md) are generated from the runtime definitions.
 Graphics presets also select an explicit `worldDetail` profile. The profile
 keeps each streamed chunk and complete tall-structure vista under the existing
 visibility contract, but removes decorative and then silhouette child batches
@@ -114,12 +129,14 @@ submissions to 30 FPS; gameplay, transitions, death effects, and active
 diagnostics remain display-rate. The disposable title world synchronously
 prewarms only its fog-visible radius-2/current-floor seed, then fills the normal
 streaming box within the per-frame count/time budget; playable levels retain
-the full ready-before-control prewarm. Both waits are covered: an inline boot
+the full ready-before-control prewarm. An inline boot
 screen (`index.html`, driven by `src/ui/bootLoader.js`) paints before the
 bundle arrives and lifts off the first drawn title frame once the Blender
 models have settled (capped at 2.5 s), and menu entries into a level cut to
-the NO-CLIP loading card before the synchronous prewarm runs, fading it off
-the level's first frames. See
+the NO-CLIP card while chunk generation and lighting yield between slices.
+The card remains through a first draw. BACK TO TITLE cancels a pending entry.
+Use `?entry=sync` for the synchronous control. Direct calls to `startRun`
+and capture replay also retain synchronous loading. See
 [Lighting & Rendering Pipeline](docs/lighting-pipeline.md) for the exact pass,
 detail-profile, instrumentation, and benchmark contracts.
 
@@ -168,7 +185,7 @@ The world is generated reproducibly from a text seed. The headless generation
 pipeline produces thin-wall `ChunkData`; rendering, collision, AI, minimap, and
 debug tools all consume that same topology.
 
-### Current architecture (world-gen version 27)
+### Current architecture (world-gen version 28)
 
 Office remains the default. All five shipped profiles are enabled and can be
 selected on the title screen or with `?family=<name>`:
@@ -431,7 +448,7 @@ the v14–v15 dressing review is in
 
 Run the standalone editor at `/editor` during Vite development or preview. A
 static host must rewrite `/editor` to `/editor.html`, or expose
-`/editor.html` directly. The editor can bake any map family, author finite
+`/editor.html` directly. The editor can bake the five standard map families, author finite
 thin-wall maps, preview shared chunk meshes, and import/export `.yrmap` files.
 Its structures section loads canonical multilevel structures as complete
 volumes and reviews them storey by storey — plan overlays for the floor below,

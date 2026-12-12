@@ -1,3 +1,7 @@
+import { Settings } from './core/Settings.js'
+import { loadOptionalMaps } from './world/families/optionalMaps.js'
+import { isLiminal } from './world/families/registry.js'
+import { worldConfigForFamilyOrOffice } from './world/mapFamily.js'
 import { Engine } from './core/Engine.js'
 import { BootLoader, painted, settleWithin } from './ui/bootLoader.js'
 
@@ -85,6 +89,9 @@ async function boot() {
   await painted()
   let engine
   try {
+    const requested = new URLSearchParams(location.search).get('family')?.trim().toLowerCase()
+    if (isLiminal(requested) && (new Settings().get('experimentalMaps') ||
+        !worldConfigForFamilyOrOffice(requested).fellBack)) await loadOptionalMaps()
     engine = new Engine(document.getElementById('app'))
     // expose for debugging in the console
     window.__game = engine

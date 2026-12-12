@@ -1498,11 +1498,16 @@ export class DeferredRenderer {
     return this.motionBlurEnabled && this.cameraFx !== false && (this.look?.motion.blur ?? 0) > 0 && tierOk
   }
 
+  setSensor(mode) {
+    this.sensorLimit = { clean: 0, subtle: 0.10, light: 0.15 }[mode] ?? Infinity
+    this._applySignalLook()
+  }
+
   _applySignalLook() {
     const sig = this.look.signal
     const su = this.signalUniforms
     const { noise, fx } = this.signalAccess
-    this.gradeUniforms.sensorNoise.value = noise ? this.look.sensorNoise : 0
+    this.gradeUniforms.sensorNoise.value = noise ? Math.min(this.sensorLimit ?? Infinity, this.look.sensorNoise) : 0
     this.signalActive = !!sig.enabled
     su.uNative.value = sig.native
     su.uLumaLines.value = sig.lumaLines
@@ -1521,11 +1526,11 @@ export class DeferredRenderer {
     this.smearQuad.render(r)
     const su = this.signalUniforms
     su.uTime.value = time % GRADE_TIME_WRAP
-    su.uFrame.value = (su.uFrame.value + 1) % 4096
+    su.uFrame.value = this.captureFrame ?? (su.uFrame.value + 1) % 4096
     // Dropouts: Poisson at <= 0.1/s, one frame each.
     const d = su.uDropout.value
     d.w = 0
-    if (this._dropoutRate > 0 && time >= this._dropoutNext) {
+    if (this.captureFrame == null && this._dropoutRate > 0 && time >= this._dropoutNext) {
       if (this._dropoutNext > 0) d.set(Math.random() * 0.8, Math.random(), 0.02 + Math.random() * 0.05, 1)
       this._dropoutNext = time + -Math.log(1 - Math.random()) / Math.min(this._dropoutRate, 0.1)
     }
@@ -2241,7 +2246,7 @@ export class DeferredRenderer {
     this._updateMotionHistory()
     let graded = this._pass('outline', () => this._renderOutline())
     // Motion blur writes litRT too; its history above still advances.
-    if (graded === this.sceneRT.texture && this.motionBlurActive && this._motionValid && !this._litProbe) {
+    if (this.captureFrame == null && graded === this.sceneRT.texture && this.motionBlurActive && this._motionValid && !this._litProbe) {
       graded = this._pass('motionBlur', () => this._renderMotionBlur())
     }
     this._prevViewProj.copy(this._viewProj)

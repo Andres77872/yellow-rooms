@@ -44,17 +44,19 @@ export class TouchControls {
 
     this._bindStick()
     this._bindLook()
-    // Buttons swallow the pointer so a tap never bleeds into the look zone.
-    this.btnLight.addEventListener('pointerdown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      onFlashlight?.()
-    })
-    this.btnPause.addEventListener('pointerdown', (e) => {
-      e.preventDefault()
-      e.stopPropagation()
-      onPause?.()
-    })
+    // Native activation supports keyboard and assistive input. The look and
+    // stick pads are siblings, so a button press never starts a gesture.
+    for (const [button, action] of [[this.btnLight, onFlashlight], [this.btnPause, onPause]]) {
+      button.addEventListener('click', (event) => {
+        // Implicit touch capture can deliver click even after dragging away.
+        if (event.detail) {
+          const r = button.getBoundingClientRect()
+          if (event.clientX < r.left || event.clientX > r.right ||
+            event.clientY < r.top || event.clientY > r.bottom) return
+        }
+        action?.()
+      })
+    }
   }
 
   _bindStick() {

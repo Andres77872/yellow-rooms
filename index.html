@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#17120a" />
     <meta name="description" content="A liminal descent. Find the exit. Don't let it reach you." />
     <title>THE YELLOW ROOMS</title>
@@ -12,9 +12,9 @@
          double-tap zoom / pull-to-refresh on the game surface. */
       html, body { margin: 0; height: 100%; overflow: hidden; background: #17120a;
         position: fixed; inset: 0; width: 100%;
-        overscroll-behavior: none; touch-action: none; }
+        overscroll-behavior: none; }
       body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-      #app, #app canvas { display: block; }
+      #app, #app canvas { display: block; touch-action: none; }
 
       /* ── boot screen (src/ui/bootLoader.js drives it once the bundle runs) ──
          Inline so it is the first paint, not a flat brown page while ~1.3 MB

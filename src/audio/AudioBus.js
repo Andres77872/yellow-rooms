@@ -516,7 +516,7 @@ export class AudioBus {
     this.setTension(this.tension)
     this._scheduleAmbient()
     this.master.gain.setValueAtTime(0, ctx.currentTime)
-    this.master.gain.linearRampToValueAtTime(this.volume, ctx.currentTime + 1.5)
+    this.master.gain.linearRampToValueAtTime(this._muted ? 0 : this.volume, ctx.currentTime + 1.5)
     this.music.load()
   }
 

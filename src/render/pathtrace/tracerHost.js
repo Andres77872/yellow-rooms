@@ -466,10 +466,11 @@ export class TracerHost {
 
   // One traced frame: apply the job's size, camera and torch pose (each
   // change restarts accumulation), add `samples` samples, read back.
-  _trace({ slot, serial, camera, samples, flash, width, height }) {
+  _trace({ slot, serial, jobId, epoch, camera, samples, flash, width, height }) {
+    const owner = { slot, serial, jobId, epoch }
     const tracer = this.tracer
     if (!this.scene) {
-      this._post({ type: 'skipped', slot })
+      this._post({ type: 'skipped', ...owner })
       return
     }
     const t0 = this._now()
@@ -513,12 +514,12 @@ export class TracerHost {
       .then((data) => {
         if (this._disposed) return
         this._post(
-          { type: 'frame', slot, serial, data, width, height, continued, samples: total, ms: this._now() - t0 },
+          { type: 'frame', ...owner, data, width, height, continued, samples: total, ms: this._now() - t0 },
           [data.buffer]
         )
       })
       .catch(() => {
-        if (!this._disposed) this._post({ type: 'skipped', slot })
+        if (!this._disposed) this._post({ type: 'skipped', ...owner })
       })
   }
 

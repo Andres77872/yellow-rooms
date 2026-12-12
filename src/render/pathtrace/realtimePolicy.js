@@ -13,8 +13,8 @@ export const REBUILD_DISTANCE = 12
 export const GEOMETRY_RADIUS = DEFAULT_GEOMETRY_RADIUS + REBUILD_DISTANCE
 export const MIN_REBUILD_INTERVAL_MS = 1000
 
-export function worldKey(state) {
-  return `${state?.seed ?? ''}|${state?.level ?? ''}|${state?.mapFamily ?? ''}`
+export function worldKey(state, cm) {
+  return JSON.stringify([cm?.seed ?? state?.seed, state?.seedText, state?.level, state?.mapFamily, cm?.worldRevision])
 }
 
 export function needsRebuild({ hasScene, key, sceneKey, floor, sceneFloor, eye, center, sameChunks, now, lastBuildAt }) {

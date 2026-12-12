@@ -130,6 +130,49 @@ function makeManager(seed = 1, config = ordinaryConfig()) {
   return { cm, built }
 }
 
+describe('cooperative prewarm', () => {
+  it.each([1, 8, 30])('matches full resident order at a %i ms budget', async budget => {
+    const full = makeManager()
+    const sliced = makeManager()
+    full.cm.prewarm(0, 0)
+    let time = 0
+    let yields = 0
+    expect(await sliced.cm.prewarmSliced(0, 0, 0, {
+      active: () => true, yieldTask: async () => { yields++ }, onSlice: () => {},
+      budget, now: () => ++time,
+    })).toBe(true)
+    expect(yields).toBeGreaterThan(0)
+    expect(sliced.built.map(r => r.key)).toEqual(full.built.map(r => r.key))
+    expect(sliced.cm.queue).toHaveLength(0)
+    expect(sliced.cm.queued.size).toBe(0)
+  })
+  it('defers only distant sealed slabs and completes to the full resident keys', async () => {
+    const full = makeManager()
+    const { cm } = makeManager()
+    full.cm.prewarm(0, 0)
+    await cm.prewarmSliced(0, 0, 0, {
+      active: () => true, yieldTask: async () => {}, onSlice: () => {}, staged: true,
+    })
+    for (const r of cm.queue) {
+      expect(r.floorPriority).toBe(2)
+      expect(r.structureRequest).toBeFalsy()
+      expect(Math.max(Math.abs(r.cx), Math.abs(r.cz))).toBeGreaterThan(2)
+    }
+    expect(cm.queued.size).toBe(cm.queue.length)
+    cm.prewarm(0, 0)
+    expect(new Set(cm.chunks.keys())).toEqual(new Set(full.cm.chunks.keys()))
+  })
+
+  it('never continues an old build after the world is reset', async () => {
+    const { cm } = makeManager()
+    expect(await cm.prewarmSliced(0, 0, 0, {
+      active: () => true, yieldTask: async () => cm.reset(), onSlice: () => {}, budget: 0,
+    })).toBe(false)
+    expect(cm.chunks.size).toBe(0)
+    expect(cm.queue).toHaveLength(0)
+  })
+})
+
 function scheduledKeys(cm, built, from = 0) {
   return [...built.slice(from), ...cm.queue].map((request) => request.key)
 }
@@ -394,6 +437,20 @@ describe('ChunkManager furniture model upgrade', () => {
 })
 
 describe('ChunkManager streaming queue', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  // Stand-in builds exercise queue order. Host load must not choose the
+  // scheduler branch in tests that assert exact per-frame counts.
+  function buildClock(cm, cost = 0.05) {
+    let time = 100
+    vi.spyOn(performance, 'now').mockImplementation(() => time)
+    const build = cm._buildNext
+    cm._buildNext = function () {
+      build.call(this)
+      time += cost
+    }
+  }
+
   it('validates tall-structure retention only for slabs beyond ordinary Y hysteresis', () => {
     const { cm } = makeManager()
     cm.prewarm(0, 0)
@@ -518,6 +575,7 @@ describe('ChunkManager streaming queue', () => {
 
   it('bounds first-paint work to the near current-floor seed, then fills normally', () => {
     const { cm, built } = makeManager()
+    buildClock(cm)
 
     cm.prewarmTitleBackdrop(
       CHUNK_WORLD * 0.25,
@@ -593,6 +651,7 @@ describe('ChunkManager streaming queue', () => {
 
   it('drops stale requests after a large XZ teleport and rebuilds queued membership', () => {
     const { cm } = makeManager()
+    buildClock(cm)
     cm.update(0, 0, 0)
 
     const staleKey = cm.queue[0].key
@@ -611,6 +670,7 @@ describe('ChunkManager streaming queue', () => {
 
   it('re-centres pending work after rapid floor changes without duplicates', () => {
     const { cm } = makeManager()
+    buildClock(cm)
     cm.update(0, 0, 0)
     cm.update(0, 0, 5)
     cm.update(0, 0, -4)
@@ -623,20 +683,20 @@ describe('ChunkManager streaming queue', () => {
     expect(cm.queue).toHaveLength(LOAD_COUNT - MAX_BUILDS_PER_FRAME * 2)
   })
 
-  it('keeps draining pending builds without replanning an unchanged origin', () => {
+  it.each([[0.05, 1], [0.20, 0]])('drains an unchanged origin at %f ms per build', (cost, immediate) => {
     const { cm, built } = makeManager()
+    buildClock(cm, cost)
     const plan = vi.spyOn(cm, '_planStreamingRequests')
     const unload = vi.spyOn(cm, '_unloadOutsideStreamingBounds')
 
     cm.update(CHUNK_WORLD * 0.1, CHUNK_WORLD * 0.1, 0)
     expect(plan).toHaveBeenCalledTimes(1)
-    expect(unload).toHaveBeenCalledTimes(1)
+    expect(unload).toHaveBeenCalledTimes(immediate)
     expect(built).toHaveLength(MAX_BUILDS_PER_FRAME)
     expect(cm.queue).toHaveLength(LOAD_COUNT - MAX_BUILDS_PER_FRAME)
 
     // Position changed, but the load-box origin did not. Construction must
-    // continue while reconciliation, discovery, load-box fill and unload stay
-    // asleep.
+    // continue without replanning. Any deferred unload now runs once.
     cm.update(CHUNK_WORLD * 0.9, CHUNK_WORLD * 0.75, 0)
     expect(plan).toHaveBeenCalledTimes(1)
     expect(unload).toHaveBeenCalledTimes(1)
@@ -647,6 +707,7 @@ describe('ChunkManager streaming queue', () => {
 
   it('replans on chunk, floor, seed and config transitions', () => {
     const { cm } = makeManager()
+    buildClock(cm)
     const plan = vi.spyOn(cm, '_planStreamingRequests')
     const unload = vi.spyOn(cm, '_unloadOutsideStreamingBounds')
 

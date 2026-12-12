@@ -58,12 +58,13 @@ export function proximitySpeedMul(dist) {
 // floor in with enemy tension (a calm frame is clean), 'off' silences grain
 // entirely — the sanity/stare terms included, so the toggle is a real
 // accessibility escape, not just a floor removal. `out` is reused per frame.
-export function survivalGrade(state, tension, noiseMode, limit, out = {}) {
+export function survivalGrade(state, tension, noiseMode, limit, out = {}, sensor = 'style') {
   const s = state.sanity
   const e = Math.min(1, state.exposure / limit)
   const grainFloor = noiseMode === 'always' ? 0.022 : 0.03 * tension
   out.vignette = 0.16 + (1 - s) * 0.5 + e * 0.12
-  out.grain = noiseMode === 'off' ? 0 : grainFloor + (1 - s) * 0.5 + e * 0.18
+  const distress = grainFloor + (1 - s) * 0.5 + e * 0.18
+  out.grain = noiseMode === 'off' ? 0 : sensor === 'style' ? distress : Math.min(0.055, distress)
   // A calm frame is optically clean (a faint lens fringe only toward the
   // corners); the fringing is a sanity/stare symptom, not a constant filter.
   out.aberration = 0.0008 + (1 - s) * 0.008 + e * 0.006

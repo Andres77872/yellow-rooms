@@ -487,6 +487,47 @@ describe('loading card before a level build', () => {
     vi.stubGlobal('document', { activeElement: null, hidden: false, hasFocus: () => true })
   })
 
+  it('cancels before paint and excludes the stale callback from a new entry', () => {
+    const engine = loadingEngine()
+    const start = vi.spyOn(engine, 'startRun')
+    engine.ui.onStart('old', 'office')
+    engine.ui.onCancelLoad()
+    expect(engine.lastEntry.outcome).toBe('cancelled')
+    engine.ui.onStart('new', 'office')
+    flushFrames()
+    expect(start).toHaveBeenCalledTimes(1)
+    expect(engine.state.seedText).toBe('new')
+  })
+
+  it('freezes through loss, requires a successful redraw and preserves transition intent', () => {
+    const engine = loadingEngine()
+    engine.state.phase = Phase.TRANSITION
+    engine._transT = 1
+    engine._time = 20
+    engine.ui.graphicsRecovery = vi.fn()
+    engine.deferred.render = vi.fn()
+    const event = { preventDefault: vi.fn() }
+    engine._loseGraphics(event)
+    engine._loseGraphics(event)
+    engine.resume()
+    engine._animate(70000)
+    expect(engine.state.phase).toBe(Phase.PAUSED)
+    expect(engine._time).toBe(20)
+    expect(engine._transT).toBe(1)
+    expect(engine.controller.suspended).toBe(true)
+    engine._graphicsState = 'redraw'
+    document.hidden = true
+    engine._animate(80000)
+    expect(engine.deferred.render).not.toHaveBeenCalled()
+    document.hidden = false
+    engine._animate(81000)
+    expect(engine.deferred.render).toHaveBeenCalledOnce()
+    expect(engine.controller.suspended).toBe(false)
+    expect(engine.state.phase).toBe(Phase.PAUSED)
+    engine.resume()
+    expect(engine.state.phase).toBe(Phase.TRANSITION)
+  })
+
   it('claims the gesture in the click and builds after the card is presented', () => {
     const engine = loadingEngine()
     const startRun = vi.spyOn(engine, 'startRun')

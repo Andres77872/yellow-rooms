@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { Preview3D, applyPreviewPanelLook } from '../ui/Preview3D.js'
+import { Preview3D, applyPreviewPanelLook, disposePreviewMaterials } from '../ui/Preview3D.js'
 import { PANEL_GLOW } from '../../world/constants.js'
 import { LOOK_ORDER, LOOK_PROFILES } from '../../render/lookProfile.js'
 import { WebGLGeometries } from 'three/src/renderers/webgl/WebGLGeometries.js'
@@ -69,6 +69,33 @@ describe('editor look preview panel', () => {
 // a 'dispose' listener to a library geometry the first time it draws it, and
 // that listener holds the renderer's GL context and buffers.
 describe('editor preview dispose', () => {
+  it('releases private textures once even when mapped on multiple surfaces', () => {
+    const map = new THREE.Texture()
+    const a = new THREE.MeshBasicMaterial({ map })
+    const b = new THREE.MeshBasicMaterial({ map })
+    let count = 0
+    for (const obj of [map, a, b]) obj.addEventListener('dispose', () => count++)
+    disposePreviewMaterials({ a, b, alias: b })
+    expect(count).toBe(3)
+  })
+
+  it('draws geometry once per change and skips hidden contexts', () => {
+    let frames = 0
+    const p = Object.assign(Object.create(Preview3D.prototype), {
+      orbit: { tx: 0, ty: 0, tz: 0, radius: 12, theta: 0, phi: 1 },
+      camera: new THREE.PerspectiveCamera(), scene: { fog: {} },
+      renderer: { render() { frames++ } }, built: new Map(), _dirty: true,
+    })
+    p.render()
+    p.render()
+    p.setClip('below')
+    p._lost = true
+    p.render()
+    expect(frames).toBe(1)
+    p._lost = false
+    p.render()
+    expect(frames).toBe(2)
+  })
   it("releases the shared models' hold on its renderer", () => {
     const shared = new THREE.BoxGeometry()
     const freed = []

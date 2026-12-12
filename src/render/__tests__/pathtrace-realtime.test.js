@@ -231,7 +231,9 @@ describe('streaming policy', () => {
   })
 
   it('keys the world by seed, level and family', () => {
-    expect(worldKey({ seed: 3, level: 2, mapFamily: 'hotel' })).toBe('3|2|hotel')
+    const state = { seed: 0, level: 2, mapFamily: 'hotel' }
+    expect(worldKey(state, { seed: 3 })).not.toBe(worldKey(state, { seed: 4 }))
+    expect(worldKey(state, { seed: 3 })).not.toBe(worldKey(state, { seed: 3, worldRevision: 2 }))
   })
 })
 
@@ -327,7 +329,7 @@ describe('PathTraceRealtime (page side of the worker)', () => {
     expect(job.camera.m).toEqual(Array.from(t.camera.matrixWorld.elements))
     expect(job.samples).toBeGreaterThanOrEqual(MIN_JOB_SAMPLES)
     expect(job.samples).toBeLessThanOrEqual(MAX_JOB_SAMPLES)
-    t.worker.reply({ type: 'frame', slot: job.slot, serial: job.serial, data: new Float32Array(160 * 90 * 4), width: 160, height: 90, continued: false, samples: 1, ms: 5 })
+    t.worker.reply({ ...job, type: 'frame', data: new Float32Array(160 * 90 * 4), continued: false, samples: 1, ms: 5 })
     expect(t.rt.blend.stats.accepted).toBe(1)
     expect(t.rt.blend.slots[job.slot].state).toBe('current')
   })
@@ -338,7 +340,7 @@ describe('PathTraceRealtime (page side of the worker)', () => {
     frame(t, 0)
     frame(t, 16)
     const [job] = t.worker.of('trace')
-    t.worker.reply({ type: 'frame', slot: job.slot, serial: job.serial, data: new Float32Array(160 * 90 * 4), width: 160, height: 90, continued: true, samples: 512, ms: 5 })
+    t.worker.reply({ ...job, type: 'frame', data: new Float32Array(160 * 90 * 4), continued: true, samples: 512, ms: 5 })
     expect(t.rt.converged).toBe(true)
     const before = t.worker.of('trace').length
     for (let i = 2; i < 6; i++) frame(t, i * 16)
@@ -353,6 +355,47 @@ describe('PathTraceRealtime (page side of the worker)', () => {
     expect(t.worker.of('trace').at(-1).camera.m).toEqual(Array.from(t.camera.matrixWorld.elements))
   })
 
+  it.each(['seed', 'restart', 'resize', 'toggle', 'reset'])('rejects a late frame or skip after %s', async (change) => {
+    const t = setup()
+    await t.rt.init()
+    frame(t, 0)
+    frame(t, 16)
+    const old = t.worker.of('trace')[0]
+    if (change === 'seed') t.engine.cm.seed = 31
+    if (change === 'restart') t.engine.cm.worldRevision = 2
+    if (change === 'resize') {
+      t.deferred.gBuffer.width *= 2
+      frame(t, 24)
+      t.deferred.gBuffer.width /= 2
+    }
+    if (change === 'toggle') { t.rt.setEnabled(false); t.rt.setEnabled(true) }
+    if (change === 'reset') t.rt.blend.resetHistory()
+    frame(t, 32)
+    frame(t, 48)
+    const job = t.worker.of('trace').at(-1)
+    expect(job.slot).toBe(old.slot)
+    expect(job.epoch).not.toBe(old.epoch)
+    const data = new Float32Array(job.width * job.height * 4)
+    t.worker.reply({ ...old, type: 'skipped' })
+    t.worker.reply({ ...old, type: 'frame', data, samples: 512, ms: 5 })
+    expect(t.rt.blend.inFlight).toBe(1)
+    expect(t.rt.stats.frames).toBe(0)
+    t.worker.reply({ ...job, type: 'frame', data, width: 1, samples: 512, ms: 5 })
+    expect(t.rt.converged).toBe(false)
+    expect(t.rt.blend.inFlight).toBe(0)
+  })
+
+  it('keeps the latest of two reversed replies', async () => {
+    const t = setup()
+    await t.rt.init()
+    for (const now of [0, 16, 32]) frame(t, now)
+    for (const job of t.worker.of('trace').reverse()) {
+      t.worker.reply({ ...job, type: 'frame', data: new Float32Array(job.width * job.height * 4), samples: 2, ms: 1 })
+    }
+    expect(t.rt.stats.frames).toBe(1)
+    expect(t.rt.blend.inFlight).toBe(0)
+  })
+
   it('never holds more than two jobs in flight', async () => {
     const t = setup()
     await t.rt.init()
@@ -360,7 +403,7 @@ describe('PathTraceRealtime (page side of the worker)', () => {
     expect(t.worker.of('trace')).toHaveLength(2)
     expect(t.rt.blend.inFlight).toBe(2)
     const [a] = t.worker.of('trace')
-    t.worker.reply({ type: 'skipped', slot: a.slot })
+    t.worker.reply({ ...a, type: 'skipped' })
     expect(t.rt.blend.inFlight).toBe(1)
   })
 

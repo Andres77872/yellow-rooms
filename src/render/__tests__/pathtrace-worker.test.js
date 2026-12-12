@@ -423,8 +423,8 @@ describe('TracerHost (worker side)', () => {
     const h = makeHost()
     h.host.handle({ type: 'init', settings: { maxSamples: 6 } })
     await flush()
-    h.host.handle({ type: 'trace', slot: 0, serial: 1, camera: camera(), samples: 2, flash: null, width: 32, height: 16 })
-    expect(h.of('skipped')).toEqual([{ type: 'skipped', slot: 0 }])
+    h.host.handle({ type: 'trace', slot: 0, serial: 1, jobId: 17, epoch: 4, camera: camera(), samples: 2, flash: null, width: 32, height: 16 })
+    expect(h.of('skipped')).toEqual([{ type: 'skipped', slot: 0, serial: 1, jobId: 17, epoch: 4 }])
     const { keys } = feed(h.host)
     h.host.handle({ type: 'scene', id: 1, chunks: keys, lights: [panelLight], flashlight: null })
     const t = h.tracer()
@@ -472,7 +472,7 @@ describe('TracerHost (worker side)', () => {
     expect(h.of('ready')[0].backend).toBe('wavefront')
     const { keys } = feed(h.host)
     h.host.handle({ type: 'scene', id: 1, chunks: keys, lights: [], flashlight: null })
-    h.host.handle({ type: 'trace', slot: 0, serial: 1, camera: camera(), samples: 2, flash: null, width: 16, height: 8 })
+    h.host.handle({ type: 'trace', slot: 0, serial: 1, jobId: 17, epoch: 4, camera: camera(), samples: 2, flash: null, width: 16, height: 8 })
     expect(h.tracer().count('renderSample')).toBe(10)
   })
 
@@ -493,7 +493,7 @@ describe('TracerHost (worker side)', () => {
     h.host.handle({ type: 'init', settings: {} })
     await flush()
     expect(h.of('error')).toEqual([{ type: 'error', message: 'No WebGPU adapter' }])
-    h.host.handle({ type: 'trace', slot: 0, serial: 1, camera: camera(), samples: 1, flash: null, width: 16, height: 8 })
+    h.host.handle({ type: 'trace', slot: 0, serial: 1, jobId: 17, epoch: 4, camera: camera(), samples: 1, flash: null, width: 16, height: 8 })
     expect(h.posted).toHaveLength(1)
   })
 
@@ -504,8 +504,8 @@ describe('TracerHost (worker side)', () => {
     h.host.handle({ type: 'scene', id: 1, chunks: [], lights: [panelLight], flashlight: null })
     expect(h.tracer().count('setScene')).toBe(0)
     expect(h.of('scene')[0]).toMatchObject({ id: 1, meshes: 0, triangles: 0 })
-    h.host.handle({ type: 'trace', slot: 0, serial: 1, camera: camera(), samples: 1, flash: null, width: 16, height: 8 })
-    expect(h.of('skipped')).toEqual([{ type: 'skipped', slot: 0 }])
+    h.host.handle({ type: 'trace', slot: 0, serial: 1, jobId: 17, epoch: 4, camera: camera(), samples: 1, flash: null, width: 16, height: 8 })
+    expect(h.of('skipped')).toEqual([{ type: 'skipped', slot: 0, serial: 1, jobId: 17, epoch: 4 }])
   })
 
   it('swaps later scenes into the compiled kernel instead of calling setScene', async () => {

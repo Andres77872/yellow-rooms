@@ -59,6 +59,16 @@ export class PathTraceRealtime {
   constructor(engine, { createWorker = createTracerWorker } = {}) {
     this.engine = engine
     this.blend = new PathTraceBlend()
+    this._jobs = new Map()
+    this._jobId = 0
+    this._accepted = 0
+    this._epoch = 0
+    this.blend.onReset = () => {
+      this._epoch++
+      this._serial++
+      this._jobs.clear()
+    }
+    this.blend.beforeBlend = () => this._checkContinuity()
     this.mirror = new SceneMirror((msg, transfer) => this._post(msg, transfer))
     this.worker = null
     this.adapterInfo = null
@@ -142,7 +152,6 @@ export class PathTraceRealtime {
     if (this.blend.enabled === !!on) return
     this.blend.enabled = !!on
     this.blend.resetHistory()
-    this._serial++
   }
 
   // A frame that is not traced (not PLAYING, raster A/B, not ready) must
@@ -150,6 +159,18 @@ export class PathTraceRealtime {
   idle() {
     const captured = this.blend.takeCaptured()
     if (captured) this.blend.cancel(captured.slot)
+  }
+
+  // Check before both presentation and reply handling. A camera move can
+  // reproject a snapshot within an epoch, a different world or size cannot.
+  _checkContinuity() {
+    const { state, cm, controller, deferred } = this.engine
+    const { width, height } = deferred.gBuffer
+    const key = `${worldKey(state, cm)}|${controller?.floor ?? 0}|${width}x${height}`
+    if (key === this._continuity) return
+    this._continuity = key
+    const size = traceSize(width, height)
+    if (!this.blend.setTraceSize(size.width, size.height)) this.blend.resetHistory()
   }
 
   get converged() {
@@ -164,7 +185,7 @@ export class PathTraceRealtime {
     const e = this.engine
     const d = e.deferred
     const size = traceSize(d.gBuffer.width, d.gBuffer.height)
-    if (this.blend.setTraceSize(size.width, size.height)) this._serial++
+    this._checkContinuity()
     this.stats.traceWidth = size.width
     this.stats.traceHeight = size.height
 
@@ -190,10 +211,12 @@ export class PathTraceRealtime {
 
   _dispatch(slot, samples, { width, height }) {
     const cam = this.engine.camera
+    const owner = { jobId: ++this._jobId, epoch: this._epoch, serial: this._serial }
+    this._jobs.set(slot, owner)
     this._post({
       type: 'trace',
       slot,
-      serial: this._serial,
+      ...owner,
       camera: { m: Array.from(cam.matrixWorld.elements), fov: cam.fov, aspect: cam.aspect, near: cam.near, far: cam.far },
       samples,
       flash: this._flashOn ? flashPose(cam) : null,
@@ -236,7 +259,7 @@ export class PathTraceRealtime {
   _stream(now) {
     const e = this.engine
     const floor = e.controller?.floor ?? 0
-    const key = worldKey(e.state)
+    const key = worldKey(e.state, e.cm)
     const chunks = [...e.cm.chunks.values()]
     const hasScene = this._sceneId > 0
     const selected = hasScene ? selectChunks(chunks, this._center.x, this._center.z, this._floor, GEOMETRY_RADIUS) : null
@@ -319,7 +342,6 @@ export class PathTraceRealtime {
     this.mirror.syncMaterials(this.engine.materials.panel)
     this._lights = this._panelLights(floor, selected)
     this._post({ type: 'scene', id: ++this._sceneId, chunks: keys, lights: this._lights, flashlight: this._flashlight() })
-    if (key !== this._key) this.blend.resetHistory()
     this._key = key
     this._floor = floor
     this._center.x = this._lightCenter.x = _eye.x
@@ -349,17 +371,29 @@ export class PathTraceRealtime {
   }
 
   _onMessage(msg) {
-    if (this._disposed) return
+    if (this._disposed || !msg) return
+    if (msg.type === 'frame' || msg.type === 'skipped') {
+      this._checkContinuity()
+      const owner = this._jobs.get(msg.slot)
+      if (!owner || owner.jobId !== msg.jobId || owner.epoch !== msg.epoch || owner.serial !== msg.serial) return
+      this._jobs.delete(msg.slot)
+    }
     switch (msg.type) {
       case 'ready':
         this._ready?.resolve(msg)
         break
       case 'frame': {
+        if (msg.jobId <= this._accepted || !Number.isInteger(msg.samples) || msg.samples < 1 ||
+            msg.samples > MAX_SAMPLES || !Number.isFinite(msg.ms) ||
+            !this.blend.accept(msg.slot, msg.data, msg.width, msg.height, msg)) {
+          this.blend.cancel(msg.slot)
+          break
+        }
+        this._accepted = msg.jobId
         this.stats.frames++
         this.stats.latencyMs = msg.ms
         this.stats.samples = msg.samples
         if (msg.serial >= this._final.serial) this._final = { serial: msg.serial, samples: msg.samples }
-        this.blend.accept(msg.slot, msg.data, msg.width, msg.height, { continued: msg.continued, samples: msg.samples })
         break
       }
       case 'skipped':

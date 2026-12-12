@@ -1,55 +1,23 @@
 import { CELL, CHUNK_WORLD, HUB_CELL, SPAWN_WORLD } from '../constants.js'
 import { generateChunk } from '../generate.js'
 import { resolveMapFamily } from '../mapFamily.js'
-import {
-  MAP_FAMILY_STAIRWELL,
-  MAP_FAMILY_NIGHTLOT,
-  MAP_FAMILY_SHOWROOM,
-  MAP_FAMILY_POOLROOMS,
-  MAP_FAMILY_BABEL,
-  MAP_FAMILY_SUBURB,
-  MAP_FAMILY_TERMINAL,
-  MAP_FAMILY_THEATER,
-  MAP_FAMILY_PLAYPLACE,
-  MAP_FAMILY_TRAIN,
-  MAP_FAMILY_HOUSE,
-  MAP_FAMILY_FUNHOUSE,
-} from './ids.js'
-import * as stairwell from './stairwell/hooks.js'
-import * as nightlot from './nightlot/hooks.js'
-import * as showroom from './showroom/hooks.js'
-import * as poolrooms from './poolrooms/hooks.js'
-import * as babel from './babel/hooks.js'
-import * as suburb from './suburb/hooks.js'
-import * as terminal from './terminal/hooks.js'
-import * as theater from './theater/hooks.js'
-import * as playplace from './playplace/hooks.js'
-import * as train from './train/hooks.js'
-import * as house from './house/hooks.js'
-import * as funhouse from './funhouse/hooks.js'
+import { LIMINAL_FAMILY_IDS } from './ids.js'
 
-// Registration list of the per-family spawn/exit hooks (spec §3.1, §8).
-//
-// It imports generate.js, so NOTHING under tiles/ may import this module
-// (generate → pipeline → familyChunk cycle; import-boundary.test).
-const HOOKS = Object.freeze({
-  [MAP_FAMILY_STAIRWELL]: stairwell,
-  [MAP_FAMILY_NIGHTLOT]: nightlot,
-  [MAP_FAMILY_SHOWROOM]: showroom,
-  [MAP_FAMILY_POOLROOMS]: poolrooms,
-  [MAP_FAMILY_BABEL]: babel,
-  [MAP_FAMILY_SUBURB]: suburb,
-  [MAP_FAMILY_TERMINAL]: terminal,
-  [MAP_FAMILY_THEATER]: theater,
-  [MAP_FAMILY_PLAYPLACE]: playplace,
-  [MAP_FAMILY_TRAIN]: train,
-  [MAP_FAMILY_HOUSE]: house,
-  [MAP_FAMILY_FUNHOUSE]: funhouse,
-})
+// Node tools and tests retain the synchronous lookup API. Production
+// resolves the optional code before entering a world that needs it.
+let HOOKS = null
+export async function loadHooks() {
+  HOOKS ??= (await import('./hookTable.js')).default
+}
+if (!import.meta.env?.PROD) await loadHooks()
 
 // The family's hooks module ({ spawn, exit, exitBounds, proofBox, exitAnchor }),
 // or null for the legacy 5 and unknown ids.
 export function hookOf(id) {
+  if (!HOOKS) {
+    if (LIMINAL_FAMILY_IDS.includes(id)) throw new Error('Optional maps have not loaded')
+    return null
+  }
   return typeof id === 'string' && Object.hasOwn(HOOKS, id) ? HOOKS[id] : null
 }
 

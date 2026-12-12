@@ -46,6 +46,8 @@ export const DEFAULTS = {
   bob: true,
   cameraFx: true,
   noise: 'danger',
+  // Preserve existing looks unless the player requests a cleaner signal.
+  sensor: 'style',
   // Visual style (render/lookProfile.js): the semi-realistic physical look,
   // the liminal-photo and camcorder looks, the classic stylised anime look,
   // or the neutral reference.
@@ -66,6 +68,8 @@ export const DEFAULTS = {
   // flicker under the WCAG 2.3.1 flash limits (world/lampCharacter.js). ON by
   // default — the full ~9 Hz strobe is an opt-in, never a surprise.
   reduceFlicker: true,
+  highContrastHud: false,
+  pursuitCaptions: false,
   // EXPERIMENTAL, OFF by default (PATH_TRACER_MODES). Not a graphics key: no
   // preset turns it on, and while off nothing WebGPU is ever loaded.
   pathTracer: 'off',
@@ -104,12 +108,15 @@ const COERCE = {
   bob: bool,
   cameraFx: bool,
   noise: oneOf(NOISE_MODES),
+  sensor: oneOf(['style', 'clean', 'light', 'subtle']),
   look: oneOf(LOOK_ORDER),
   motionBlur: bool,
   dynamicRes: bool,
   outline: bool,
   minimap: bool,
   reduceFlicker: bool,
+  highContrastHud: bool,
+  pursuitCaptions: bool,
   pathTracer: oneOf(PATH_TRACER_MODES),
   frameLimit: oneOf(FRAME_LIMITS),
   fpsMonitor: oneOf(FPS_MONITOR_MODES),

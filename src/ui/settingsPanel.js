@@ -74,8 +74,6 @@ const pathTracerOpts = PATH_TRACER_MODES
 // prop lives in the collapsed ADVANCED section so both cards stay short —
 // nothing is removed, just one click deeper.
 export const SETTINGS_HTML = `
-  <div class="group">MAPS</div>
-  <label title="${EXPERIMENTAL_MAPS_HINT}">EXPERIMENTAL MAPS <input type="checkbox" data-k="expMaps"></label>
   <div class="group">LOOK</div>
   <label>SENSITIVITY <span class="ctl">
     <input type="range" data-k="sens" min="${SENS_MULT_MIN}" max="${SENS_MULT_MAX}" step="0.05">
@@ -98,6 +96,10 @@ export const SETTINGS_HTML = `
   <div class="group">ACCESSIBILITY</div>
   <label title="Keeps flickering lights under 3 flashes per second and a 10% brightness change">
     REDUCE FLICKER (PHOTOSENSITIVITY) <input type="checkbox" data-k="flicker"></label>
+  <label>HIGH CONTRAST HUD <input type="checkbox" data-k="contrast"></label>
+  <label>FOOTSTEP CAPTIONS <input type="checkbox" data-k="captions"></label>
+  <div class="group">MAPS</div>
+  <label title="${EXPERIMENTAL_MAPS_HINT}">EXPERIMENTAL MAPS <input type="checkbox" data-k="expMaps"></label>
   <button type="button" class="adv-toggle" data-k="advToggle" aria-expanded="false">
     ADVANCED SETTINGS <span class="caret" aria-hidden="true">▾</span>
   </button>
@@ -120,13 +122,18 @@ export const SETTINGS_HTML = `
     <label>DYNAMIC RESOLUTION <input type="checkbox" data-k="dynres"></label>
     <div class="group">DISPLAY</div>
     <label>HEAD BOB <input type="checkbox" data-k="bob"></label>
-    <label>CAMERA FX <input type="checkbox" data-k="camfx"></label>
+    <label title="Includes lens distortion and color fringing">CAMERA FX <input type="checkbox" data-k="camfx"></label>
     <label>MOTION BLUR <input type="checkbox" data-k="mblur"></label>
     <label>NOISE <select data-k="noise">${noiseOpts}</select></label>
+    <label>CAMERA TEXTURE <select data-k="sensor">
+      <option value="style">AS FILMED</option><option value="light">LIGHT</option>
+      <option value="subtle">SUBTLE</option><option value="clean">CLEAN</option>
+    </select></label>
     <label>INK OUTLINE <input type="checkbox" data-k="out"></label>
     <label>MINIMAP <input type="checkbox" data-k="map"></label>
     <div class="group">EXPERIMENTAL</div>
     <label data-k="pathTracerRow">WEBGPU PATH TRACER <select data-k="pathTracer">${pathTracerOpts}</select></label>
+    <p class="effective" data-k="effective" role="status"></p>
     <button type="button" class="ghost adv-reset" data-k="reset">RESET DEFAULTS</button>
   </div>`
 
@@ -161,8 +168,11 @@ const WIRE = [
   ['fxaa', 'change', 'fxaa', (el) => el.checked],
   ['bob', 'change', 'bob', (el) => el.checked],
   ['camfx', 'change', 'cameraFx', (el) => el.checked],
+  ['sensor', 'change', 'sensor', (el) => el.value],
   ['noise', 'change', 'noise', (el) => el.value],
   ['out', 'change', 'outline', (el) => el.checked],
+  ['contrast', 'change', 'highContrastHud', (el) => el.checked],
+  ['captions', 'change', 'pursuitCaptions', (el) => el.checked],
   ['map', 'change', 'minimap', (el) => el.checked],
   ['flicker', 'change', 'reduceFlicker', (el) => el.checked],
   ['expMaps', 'change', 'experimentalMaps', (el) => el.checked],
@@ -229,13 +239,30 @@ export class SettingsBlock {
     this.el.dynres.checked = dynamicResEnabled(s)
     this.el.dynres.disabled = dynresFixed
     this.el.dynres.title = preset === 'auto' ? 'Always on with AUTO' : preset === 'cinematic' ? 'Off with CINEMATIC' : ''
-    this.el.mblur.checked = s.get('motionBlur')
+    this.el.contrast.checked = s.get('highContrastHud')
+    this.el.captions.checked = s.get('pursuitCaptions')
+    const look = LOOK_PROFILES[s.get('look')]
+    const reasons = []
+    const effective = (control, key, why) => {
+      control.disabled = !!why
+      control.checked = !why && s.get(key)
+      control.title = why || ''
+      if (why) reasons.push(why)
+    }
+    const blurReason = !look?.motion.blur ? 'Motion blur needs Camcorder.'
+      : !s.get('cameraFx') ? 'Motion blur needs Camera FX.'
+      : ['low', 'off'].includes(s.get('shadowQuality')) ? 'Motion blur needs Medium or higher lamp shadows.' : ''
+    effective(this.el.mblur, 'motionBlur', blurReason)
+    effective(this.el.fxaa, 'fxaa', look?.signal.enabled && 'Camcorder uses the tape signal instead of FXAA.')
+    effective(this.el.out, 'outline', !look?.outline && 'Ink outline needs Classic.')
+    if (dynresFixed) reasons.push(`Dynamic resolution is ${this.el.dynres.title.toLowerCase()}.`)
     this.el.bloom.checked = s.get('bloom')
-    this.el.fxaa.checked = s.get('fxaa')
     this.el.bob.checked = s.get('bob')
     this.el.camfx.checked = s.get('cameraFx')
     this.el.noise.value = s.get('noise')
-    this.el.out.checked = s.get('outline')
+    this.el.sensor.value = s.get('sensor')
+    this.el.sensor.disabled = s.get('noise') === 'off'
+    if (this.el.sensor.disabled) reasons.push('Noise Off disables camera texture.')
     this.el.map.checked = s.get('minimap')
     this.el.flicker.checked = s.get('reduceFlicker')
     this.el.expMaps.checked = s.get('experimentalMaps')
@@ -245,6 +272,8 @@ export class SettingsBlock {
     const tracerOk = pathTracer?.ok !== false
     this.el.pathTracer.value = tracerOk ? s.get('pathTracer') : 'off'
     this.el.pathTracer.disabled = !tracerOk
+    if (!tracerOk) reasons.push(pathTracer.reason)
+    this.el.effective.textContent = reasons.join(' ')
     this.el.pathTracerRow.title = tracerOk ? PATH_TRACER_HINT : `Unavailable: ${pathTracer.reason}`
   }
 }

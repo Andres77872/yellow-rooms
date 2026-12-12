@@ -92,6 +92,16 @@ describe('survivalGrade', () => {
     expect(fx.aberration).toBeCloseTo(0.0008)
   })
 
+  it('caps distress independently of vignette and preserves the original style', () => {
+    const s = Object.assign(new GameState(), { sanity: 0.2, exposure: 2 })
+    const current = survivalGrade(s, 1, 'danger', 2)
+    const light = survivalGrade(s, 1, 'danger', 2, {}, 'light')
+    expect(light.grain).toBe(0.055)
+    expect(current.grain).toBeGreaterThan(light.grain)
+    expect(light.vignette).toBe(current.vignette)
+    expect(survivalGrade(s, 1, 'off', 2, {}, 'clean').grain).toBe(0)
+  })
+
   it('keeps a grain floor in always mode and silences all grain when off', () => {
     const s = new GameState()
     s.sanity = 0

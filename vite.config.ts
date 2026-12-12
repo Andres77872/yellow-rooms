@@ -37,8 +37,8 @@ export default defineConfig({
     chunkSizeWarningLimit: 650,
     rolldownOptions: {
       input: {
-        main: resolve(__dirname, 'index.html'),
-        editor: resolve(__dirname, 'editor.html'),
+        main: resolve(import.meta.dirname, 'index.html'),
+        editor: resolve(import.meta.dirname, 'editor.html'),
       },
       output: {
         // Three.js is ~half of the shared payload and changes only on a
@@ -61,6 +61,18 @@ export default defineConfig({
               priority: 3,
             },
             { name: 'three-webgpu', test: isThreeWebGPU, priority: 2 },
+            // Keep shared synchronous dependencies together. Optional tables
+            // are dynamic edges and must remain outside Office's graph.
+            {
+              name: 'world',
+              test: /[\\/](world[\\/](ChunkManager|families[\\/](hooks|select))|player[\\/]ground)\.js$/,
+              priority: 2,
+            },
+            {
+              name: 'renderer',
+              test: /[\\/](render[\\/](DeferredRenderer|furnitureModels|pathtrace[\\/]webgpuSupport)|core[\\/]graphics|debug[\\/]capture)\.js$/,
+              priority: 1,
+            },
             { name: 'pathtracer', test: /[\\/]node_modules[\\/](three-gpu-pathtracer|three-mesh-bvh)[\\/]/, priority: 1 },
           ],
         },
@@ -69,6 +81,8 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    // Bound simultaneous generation corpora on many-core machines.
+    maxWorkers: 8,
     include: ['src/**/*.test.js'],
     // Several world-generation suites intentionally audit thousands of seeded
     // chunks. With the multilevel corpus running in parallel, slower CI hosts

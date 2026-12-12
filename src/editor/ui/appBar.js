@@ -21,12 +21,18 @@ export function buildAppBar(app) {
     tip: { title: 'Document name', text: 'Used as the export file name (<name>.yrmap). Press Enter to apply.' },
   })
   name.addEventListener('change', () => {
-    app.map.meta.name = name.value.trim() || 'untitled'
-    app._scheduleAutosave?.()
-    app.panel.refresh()
+    app.renameDocument(name.value)
+    name.value = app.map.meta.name
   })
   name.addEventListener('keydown', (e) => { if (e.key === 'Enter') name.blur() })
-  bar.appendChild(name)
+  const status = h('span', { class: 'edt-save', role: 'status', 'aria-live': 'polite' })
+  bar.append(name, status)
+  const labels = { idle: 'Autosave on', dirty: 'Unsaved', saving: 'Saving…', saved: 'Saved', failed: 'Save failed · Export', recovered: 'Recovered', conflict: 'Conflict · Export' }
+  const showSaveState = state => {
+    status.textContent = labels[state]
+    status.dataset.state = state
+  }
+  showSaveState(app.autosaveState.state)
 
   const mode = h('div', { class: 'edt-modeswitch', role: 'group', 'aria-label': 'Source' })
   const docBtn = h('button', { class: 'edt-mode-btn', type: 'button', text: 'Document',
@@ -53,7 +59,7 @@ export function buildAppBar(app) {
   const version = h('span', { class: 'edt-chip edt-version' })
   bar.appendChild(version)
 
-  const search = h('button', { class: 'edt-search', type: 'button', dataset: { cmd: 'ui.palette' }, 'aria-label': 'Search actions (command palette)', onClick: () => run('ui.palette') },
+  const search = h('button', { class: 'edt-search', type: 'button', dataset: { cmd: 'ui.palette' }, 'aria-label': 'Search actions… (command palette)', onClick: () => run('ui.palette') },
     icon('search'), h('span', { class: 'edt-search-text', text: 'Search actions…' }),
     h('kbd', { text: formatChord('Mod+K', { mac: isMac() }) }))
   bar.appendChild(search)
@@ -89,5 +95,5 @@ export function buildAppBar(app) {
       : `The document and the generator both use worldgen v${WORLD_GEN_VERSION}, so drift reports are meaningful.`
     setPressed(panelBtn, !app.ui?.inspectorHidden)
   }
-  return { el: bar, refresh }
+  return { el: bar, refresh, showSaveState }
 }

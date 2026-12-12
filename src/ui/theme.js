@@ -400,8 +400,7 @@ export const UI_CSS = `
 #hud .topbar { position:absolute; top:14px; left:0; right:0; display:flex;
   justify-content:space-between; padding:0 18px; }
 #hud .compass { position:absolute; left:50%; top:56px; transform:translateX(-50%);
-  text-align:center; font-size:11px; letter-spacing:.22em; opacity:.8;
-  transition:opacity .3s; }
+  text-align:center; font-size:11px; letter-spacing:.22em; }
 #hud .compass .ring { width:38px; height:38px; margin:0 auto 5px;
   border:1px solid var(--line); border-radius:50%; background:var(--ink-70);
   display:flex; align-items:center; justify-content:center; }
@@ -499,6 +498,46 @@ export const UI_CSS = `
 #ui #p-rotate h1 { white-space:normal; }
 #p-rotate .glyph { font-size:44px; animation:tc-rot 2.4s ease-in-out infinite; }
 @keyframes tc-rot { 0%,20% { transform:rotate(0); } 60%,100% { transform:rotate(90deg); } }
+
+#graphics-recovery { max-width:min(400px,90vw); border:1px solid #e8cf7a;
+  padding:24px; color:#f4e9c8; background:#17120a; font:16px/1.5 monospace; }
+#graphics-recovery::backdrop { background:#0a0805eb; }
+#graphics-recovery button { padding:12px; color:#17120a; background:#e8cf7a; }
+#ui #p-pause { padding:max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
+  max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+#ui #p-pause .card { width:min(540px,100%); gap:14px; padding:22px; }
+#p-pause .card > * { flex:none; max-width:100%; }
+#p-pause details { width:min(400px,100%); min-width:0; }
+#p-pause summary { cursor:pointer; color:var(--gold); font-size:14px; padding:14px; letter-spacing:.18em; }
+#ui #p-pause .settings { width:100%; }
+#ui .settings label { flex-wrap:wrap; overflow-wrap:anywhere; }
+#ui .settings .ctl { max-width:100%; }
+#ui .settings input[type=range] { min-width:0; }
+#ui .settings .effective { font-size:12px; line-height:1.6; color:var(--paper); letter-spacing:.03em; }
+#ui .settings label:has(:disabled) { color:#c2b8a4; }
+#ui .settings .group { color:#d4bc70; }
+#ui .settings .adv-reset, #ui .settings .adv-toggle { white-space:normal; max-width:100%; }
+#hud .guidance { position:absolute; bottom:14%; left:50%; transform:translateX(-50%);
+  display:grid; gap:4px; justify-items:center; width:min(38vw,360px); text-align:center; }
+#hud .guidance span:not(:empty), #hud-dist { background:var(--ink-90); padding:5px 8px;
+  font-size:13px; line-height:1.35; color:var(--paper); }
+#hud .topbar { gap:8px; }
+#hud-seed, #hud-fam { white-space:nowrap; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+#ui.contrast #hud .bars, #ui.contrast #hud .chip, #ui.contrast #hud .guidance span:not(:empty) {
+  background:#0a0805; color:white; padding:6px; border-color:var(--gold); }
+#ui.contrast #hud .bar { font-size:12px; }
+@media (max-width:460px) {
+  #p-title .sheet { padding-inline:16px; }
+  #ui .settings label:has(select,input[type=range]) { flex-direction:column; align-items:stretch; }
+  #ui .settings select { width:100%; }
+  #ui .settings .ctl input[type=range] { flex:1; }
+  #ui .settings .adv-toggle, #ui .settings .adv-reset { padding-inline:6px; }
+}
+@media (max-height:430px) {
+  #ui #p-pause .card { padding:14px 20px; gap:8px; }
+  #p-pause .jp-accent { display:none; }
+  #hud .guidance { bottom:4%; }
+}
 
 /* ── reduced motion: kill every animation/transition in the UI ─── */
 @media (prefers-reduced-motion: reduce) {

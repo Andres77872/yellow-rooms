@@ -88,7 +88,7 @@ export const TITLE_HTML = `
       <div class="chips">${CONTROL_CHIPS}</div>
       <div class="build">${footNote} · world-gen v${WORLD_GEN_VERSION}</div>
     </div>
-    <aside class="sheet hidden" id="title-settings" aria-label="Settings">
+    <aside class="sheet hidden" id="title-settings" role="dialog" aria-modal="true" aria-label="Settings">
       <div class="sheet-head">
         <div>
           <div class="jp-accent" aria-hidden="true">「設定」</div>

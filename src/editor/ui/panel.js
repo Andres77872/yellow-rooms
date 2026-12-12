@@ -50,6 +50,7 @@ export function buildPanel(app) {
 
   const root = h('div', { class: 'edt-shell' })
   const appBar = buildAppBar(app)
+  ui.showSaveState = appBar.showSaveState
   const rail = buildToolRail(app)
   const toolBar = buildToolBar(app)
   const status = buildStatusBar(app)
@@ -174,7 +175,7 @@ export function buildPanel(app) {
     if (hasContent() && !(await confirmDialog({
       title: 'Start a new empty document?',
       body: `“${app.map.meta.name}” (${app.map.chunks.size} chunks) will be replaced by an empty document.`,
-      note: 'This cannot be undone: the undo history and the browser autosave are cleared. Export first (Ctrl/⌘+S) to keep a copy.',
+      note: 'This cannot be undone: the undo history is cleared and the new map will autosave. Export first (Ctrl/⌘+S) to keep a copy.',
       confirmLabel: 'Discard and start new',
     }))) return
     app.newMap()

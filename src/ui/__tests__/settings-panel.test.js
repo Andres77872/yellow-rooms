@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { SETTINGS_HTML, SettingsBlock } from '../settingsPanel.js'
+import { starePrompt } from '../hud.js'
 import { DEFAULTS } from '../../core/Settings.js'
 
 // Node-env test on SettingsBlock.prototype.refresh with plain element fakes
@@ -14,6 +15,30 @@ const store = (over) => {
   const data = { ...DEFAULTS, ...over }
   return { get: (k) => data[k] }
 }
+
+it('explains unavailable controls and restores the stored preferences', () => {
+  const { el, refresh } = bareBlock()
+  for (const look of ['camcorder', 'classic', 'liminalPhoto', 'neutral', 'semiRealistic']) {
+    for (const shadowQuality of ['low', 'medium', 'high', 'off', 'ultra']) {
+      const values = { look, shadowQuality, motionBlur: true, cameraFx: true, fxaa: true, outline: true }
+      refresh.call({ el }, store(values))
+      expect(el.out.checked).toBe(look === 'classic')
+      expect(el.fxaa.checked).toBe(look !== 'camcorder')
+      expect(el.mblur.checked).toBe(look === 'camcorder' && !['low', 'off'].includes(shadowQuality))
+      refresh.call({ el }, store({ ...values, cameraFx: false }))
+      expect(el.mblur.disabled).toBe(true)
+    }
+  }
+})
+
+it('guides charging, near failure, failure, recovery and light depletion', () => {
+  expect(starePrompt(0, true, 1)).toBe('')
+  expect(starePrompt(0.4, true, 1)).toContain('briefly')
+  expect(starePrompt(0.9, true, 1)).toContain('Look away')
+  expect(starePrompt(1, true, 1)).toContain('failed')
+  expect(starePrompt(0.4, false, 1)).toContain('fading')
+  expect(starePrompt(0.4, false, 0)).toContain('empty')
+})
 
 describe('DYNAMIC RESOLUTION checkbox', () => {
   it('shows what runs: checked and locked under auto, even with the opt-in off', () => {

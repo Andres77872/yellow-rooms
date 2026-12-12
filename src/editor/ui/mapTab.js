@@ -1,7 +1,7 @@
 import { button, buttonRow, readout, section, slider, textBlock, toggle } from '../../debug/widgets.js'
 import { roomRoleLabel } from '../../debug/mapInspect.js'
 import { LEGACY_FAMILIES } from '../../world/families/registry.js'
-import { WORLD_GEN_VERSION } from '../../world/constants.js'
+import { CHUNK, WORLD_GEN_VERSION } from '../../world/constants.js'
 import { commandById, runCommand } from './keymap.js'
 import { issueList } from './structurePanel.js'
 import { row, selectInput, textInput } from './options.js'
@@ -19,15 +19,10 @@ export function buildMapTab(app) {
   // --- document ---
   const doc = section('Document', sectionOpts('map.document', 'The document being edited: its size, seed and file actions.'))
   root.appendChild(doc.el)
-  const info = readout('contents', { tip: 'Chunks (one per floor per 16×16 cells), rooms and the map family of the document.' })
+  const info = readout('contents', { tip: `Chunks (one per floor per ${CHUNK}×${CHUNK} cells), rooms and the map family of the document.` })
   const seedInfo = readout('generated from', { tip: 'The world seed the document’s generated chunks came from (drift compares against it).' })
   const verInfo = readout('worldgen', { tip: 'Generator version stored in the document vs the current one. A mismatch makes drift report differences everywhere.' })
   doc.body.append(info.el, seedInfo.el, verInfo.el)
-  doc.body.appendChild(buttonRow('', [
-    cmdBtn(app, 'file.new', 'New…'),
-    cmdBtn(app, 'file.import', 'Import…'),
-    cmdBtn(app, 'file.export', 'Export'),
-  ]).el)
   doc.body.appendChild(h('div', { class: 'edt-note', text: 'Tip: drop a .yrmap file on the viewport to import it. The document autosaves in this browser.' }))
 
   // --- explore ---

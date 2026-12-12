@@ -14,6 +14,8 @@ import {
   FLASH_RANGE,
   worldToCell,
 } from '../world/constants.js'
+import { spawnHeading } from './spawnHeading.js'
+import { artBudget } from '../render/resources.js'
 import { applyFamilyMaterials, createGBufferMaterials, disposeGBufferMaterials } from '../render/gbufferMaterials.js'
 import { createGeometries, disposeGeometries } from '../render/geometries.js'
 import {
@@ -79,6 +81,7 @@ import { isEditableFocused } from './input.js'
 import { LazyDebugMode } from './LazyDebugMode.js'
 import { LazyPathTraceView } from '../render/pathtrace/LazyPathTraceView.js'
 import { UI } from '../ui/overlays.js'
+import { PerformanceReport } from '../debug/performanceReport.js'
 import { afterPaint } from '../ui/bootLoader.js'
 import { TouchControls } from '../ui/TouchControls.js'
 import { Minimap } from '../ui/Minimap.js'
@@ -87,6 +90,7 @@ import { hashStr } from '../world/core/hash.js'
 import { worldConfigForFamilyOrOffice } from '../world/mapFamily.js'
 import { MAP_FAMILY_OFFICE } from '../world/mapTypes.js'
 import { createExitPlacement, evaluateExit } from './exitPlacement.js'
+import { loadOptionalMaps, optionalMapsReady } from '../world/families/optionalMaps.js'
 import { familySpawn } from '../world/families/hooks.js'
 import { forcedFamilyConfig } from '../world/families/forced.js'
 import { LIMINAL_FAMILY_IDS } from '../world/families/ids.js'
@@ -259,6 +263,8 @@ export class Engine {
     this.cm.setSpawn?.(this._spawn)
     this.explored = new ExploredMap(this.cm) // player-seen fog state for the minimap
     this.controller = new Controller(camera, renderer.domElement, this.state)
+    this.controller.acceptInput = () => this.state.phase === Phase.PLAYING &&
+      !this._loading && !this._graphicsState && !this.captureFrozen && !this._recording
     // Floor handoff re-gates cross-floor chunk visibility the same frame.
     this._transitStair = null
     this.controller.onFloorChange = (f) => this.cm.updateVisibility(f, this._transitStair)
@@ -476,7 +482,9 @@ export class Engine {
     // GPU-timed, drop the samples of the dead context and restart the
     // benchmark window, so dynamic resolution never waits on null samples.
     if (typeof renderer.domElement?.addEventListener === 'function') {
+      this._listen(renderer.domElement, 'webglcontextlost', (event) => this._loseGraphics(event))
       this._listen(renderer.domElement, 'webglcontextrestored', () => {
+        if (this._graphicsState) this._graphicsState = 'redraw'
         if (!this._drs) return
         const gpu = !!this.deferred.frameTimer?.supported
         if (gpu !== this._drsGpu) {
@@ -614,6 +622,7 @@ export class Engine {
 
   // Title MAP pick: start fetching the family's packs before ENTER.
   prefetchFamilyAssets(family) {
+    if (isLiminal(family)) loadOptionalMaps().catch(() => {}) // retry on selection
     this.ensureFamilyAssets(family)
   }
 
@@ -648,6 +657,7 @@ export class Engine {
   // the title the pick stays the player's own.
   _syncExperimentalMaps() {
     const on = this._experimentalMapsOn()
+    if (on) loadOptionalMaps().catch(() => {}) // no activation until all three tables commit
     for (const id of LIMINAL_FAMILY_IDS) {
       if (on) this.ui.addFamilyOption?.(id, displayNameOf(id), EXPERIMENTAL_MAPS_GROUP)
       else this.ui.removeFamilyOption?.(id, EXPERIMENTAL_MAPS_GROUP)
@@ -670,12 +680,31 @@ export class Engine {
   // frame, or rebuild the world and camera from such a description and hold
   // it frozen for comparison screenshots. resumeFromCapture() lets the
   // simulation run again.
-  capture() {
-    return captureState(this)
+  startMeasurements({ gpu = false } = {}) {
+    if (this._measurements) this.stopMeasurements()
+    this.cm.measureStreaming = true
+    this._measurements = new PerformanceReport(this, gpu)
+  }
+
+  stopMeasurements() {
+    if (!this._measurements) return null
+    const result = this._measurements.finish(this)
+    this._measurements = null
+    this.cm.measureStreaming = false
+    return result
+  }
+
+  capture(options) {
+    return captureState(this, options)
   }
 
   applyCapture(desc, options) {
     return applyCapture(this, desc, options)
+  }
+
+  async withRecording(options, run) {
+    const { withRecording } = await import('../debug/recording.js')
+    return withRecording(this, options, run)
   }
 
   // Float probe readback of a pipeline target (DeferredRenderer.probe).
@@ -701,6 +730,13 @@ export class Engine {
 
   resumeFromCapture() {
     this.captureFrozen = false
+    if (this.deferred.captureFrame != null) {
+      this.deferred.captureFrame = null
+      this.deferred.setSensor(this.settings.get('sensor'))
+      this.deferred.resetAdaptation()
+      this._applyFX(0)
+      this._last = performance.now()
+    }
     // A replay may have pinned the capture's flicker profile (runtime only);
     // live play goes back to the player's setting.
     this._setFlickerProfile(this.settings.get('reduceFlicker'))
@@ -729,6 +765,7 @@ export class Engine {
     }
     this.ui.onFamilyChange = (family) => this.prefetchFamilyAssets(family)
     this.ui.onQuit = () => this.quitToTitle()
+    this.ui.onCancelLoad = () => this.cancelEntry()
     this.ui.onSetting = (k, v) => this._applySetting(k, v)
     this.ui.onResetSettings = () => {
       this.settings.reset()
@@ -772,7 +809,8 @@ export class Engine {
   // per-room floor/wall/ceiling finishes, painted fresh for every level (each
   // level is its own world). Touch devices paint at half resolution.
   _applyFamilyVisuals(family) {
-    const world = { seed: this.cm.seed, size: this.touch ? 256 : 512 }
+    const budget = artBudget(this.touch, globalThis.navigator?.deviceMemory, this.settings.get('preset'))
+    const world = { seed: this.cm.seed, ...budget }
     const pal = applyFamilyMaterials(this.materials, this.renderer, family, world)
     this.deferred.applyPalette(pal)
     this.torchBounce.setAlbedo(this.deferred.familyAlbedo())
@@ -792,6 +830,10 @@ export class Engine {
       this.deferred.setSignalAccess?.({ noise: this.settings.get('noise') !== 'off', fx: v })
     }
     else if (k === 'motionBlur') this.deferred.setMotionBlur?.(v)
+    else if (k === 'sensor') {
+      this.deferred.setSensor?.(v)
+      if (this.state.phase !== Phase.PLAYING) this._applyFX(0)
+    }
     else if (k === 'noise') {
       this._noiseMode = v
       this.deferred.setSignalAccess?.({ noise: v !== 'off', fx: this.settings.get('cameraFx') !== false })
@@ -857,43 +899,124 @@ export class Engine {
     this._invalidateIdleRender()
   }
 
-  // The menu entries into a level (ENTER, TRY AGAIN, RESTART). The level
-  // build is synchronous (_setupLevel's prewarm, 1-2 s for ~300 chunks), and
-  // run straight from the click it froze the pressed button with no sign of
-  // life. Claim what needs the click's user activation now (fullscreen, the
-  // audio unlock, pointer lock), cut to the loading card, and build once that
-  // card has been presented; it fades out over the new level's first frames.
-  //
-  // `family` is the family the build will play: a liminal family's prop packs
-  // get up to PACK_WAIT_MS behind the card (§9.1). The legacy 5 have none and
-  // build inside the afterPaint callback exactly as before.
-  _loadRun(level, sub, build, family = this.state.mapFamily) {
-    if (this._loading || this._disposed) return
-    if (this.touch) enterImmersive()
-    this.audio.start()
-    if (!this.touch) this.controller.lock()
-    this._loading = true
-    this.ui.showLoading?.(level, sub)
-    const run = () => {
-      this._loading = false
-      if (this._disposed) return
-      try {
-        build()
-      } catch (err) {
-        console.error('[yellow-rooms] level build failed:', err)
-        this._restorePhaseUI()
-        return
-      }
-      // Nobody is at the controls if the page lost focus during the build
-      // (the blur/visibility pause had no live run to stop then).
-      const away = globalThis.document?.hidden || (!this.touch && globalThis.document?.hasFocus?.() === false)
-      if (this.state.phase === Phase.PLAYING && away) this.pause()
+  // Only the UI entry path yields. Direct startRun / capture calls retain
+  // synchronous semantics. The card owns the scene until the first lit draw.
+  _loadRun(level, sub, build, family = this.state.mapFamily, advance = false) {
+    if (this._loading || this._graphicsState || this._disposed || this._recording) return
+    if (this.captureFrozen) this.resumeFromCapture()
+    if (!advance) {
+      if (this.touch) enterImmersive()
+      this.audio.start()
+      if (!this.touch) this.controller.lock()
     }
-    afterPaint(() => {
-      const f = typeof family === 'string' ? family.trim().toLowerCase() : ''
-      if (!propPacksOf(f).length) return run()
-      settleWithin(this.ensureFamilyAssets(this._configFor(f).family), PACK_WAIT_MS).then(run)
+    const entry = {
+      level, family, started: performance.now(), phases: {}, interrupted: false,
+      slices: 0, longestSliceMs: 0, longSlices: [], mode: 'full',
+    }
+    this._entry = entry
+    this._loading = true
+    this.controller.suspended = true
+    this.controller.resetInput?.()
+    this.ui.showLoading?.(level, sub)
+    const current = () => !this._disposed && this._entry === entry
+    const run = async () => {
+      if (!current()) return
+      try {
+        const f = typeof family === 'string' ? family.trim().toLowerCase() : ''
+        if (isLiminal(f) && !optionalMapsReady()) {
+          await loadOptionalMaps()
+          if (!current()) return
+        }
+        if (propPacksOf(f).length) await settleWithin(this.ensureFamilyAssets(this._configFor(f).family), PACK_WAIT_MS)
+        if (this._graphicsState) await this._waitForDisplay(entry)
+        if (!current()) return
+        entry.phases.assets = performance.now() - entry.started
+        const pending = build()
+        if (pending?.then) await pending
+        if (!current()) return
+        if (this._graphicsState) await this._waitForDisplay(entry)
+        if (!current()) return
+        this._finishEntry(entry)
+        const away = globalThis.document?.hidden || (!this.touch && globalThis.document?.hasFocus?.() === false)
+        if (entry.interrupted || away) this.pause()
+      } catch (err) {
+        if (!current()) return
+        console.error('[yellow-rooms] level build failed:', err)
+        this._finishEntry(entry, 'failed')
+        this.audio.silence()
+        if (entry.building) {
+          this.cm.reset()
+          this.state.phase = Phase.TITLE
+        }
+        this._restorePhaseUI()
+        if (isLiminal(family) && !optionalMapsReady() && this.ui.el?.familyNote) {
+          this.ui.el.familyNote.textContent = 'Optional map download failed. Try again or reload the page.'
+        }
+      }
+    }
+    afterPaint(run)
+  }
+
+  cancelEntry() {
+    const entry = this._entry
+    if (!entry || this._disposed) return
+    this._finishEntry(entry, 'cancelled')
+    if (entry.building) this.cm.reset()
+    this.state.phase = Phase.PAUSED
+    this.quitToTitle()
+  }
+
+  _finishEntry(entry, outcome = 'ready') {
+    this._entry = null
+    this._loading = false
+    entry.wake?.()
+    delete entry.wake
+    this._last = performance.now()
+    this.lastEntry = { ...entry, outcome, elapsedMs: this._last - entry.started }
+    this.controller.suspended = !!this._graphicsState
+    this.controller.resetInput?.()
+  }
+
+  _waitForDisplay(entry) {
+    return new Promise((resolve) => { entry.wake = resolve })
+  }
+
+  async _prepareEntry(entry, sp, yaw) {
+    const active = () => this._entry === entry && !this._disposed
+    const yieldTask = async () => {
+      if (globalThis.scheduler?.yield) await globalThis.scheduler.yield()
+      else await new Promise(resolve => setTimeout(resolve, 0))
+      if (active() && this._graphicsState) await this._waitForDisplay(entry)
+    }
+    entry.mode = 'sliced'
+    await yieldTask()
+    if (!active()) return
+    entry.phases.setup = performance.now() - entry.started
+    const complete = await this.cm.prewarmSliced(sp.x, sp.z, 0, {
+      active, yieldTask,
+      onSlice: (phase, ms, pending) => {
+        entry.phases[phase] = performance.now() - entry.started
+        entry.slices++
+        entry.longestSliceMs = Math.max(ms, entry.longestSliceMs)
+        if (ms > 50 && entry.longSlices.length < 64) entry.longSlices.push({ phase, ms })
+        if (this.ui.el?.transSub) this.ui.el.transSub.textContent =
+          phase === 'chunks' ? `building rooms · ${pending} left` : `lighting rooms · ${pending} left`
+      },
     })
+    if (!active()) return
+    if (!complete) throw new Error('Level was replaced during preparation')
+    entry.pending = this.cm.queue.length
+    entry.readyChunks = this.cm.chunks.size
+    this._presentLevel(sp, yaw)
+    if (this.ui.el?.transSub) this.ui.el.transSub.textContent = 'adjusting the lights…'
+    await settleWithin(Promise.all([this._precompile(), this.deferred.whenLightingReady?.()]), 750)
+    await yieldTask()
+    if (!active()) return
+    entry.phases.compile = performance.now() - entry.started
+    this.deferred.render(this._time)
+    entry.phases.draw = performance.now() - entry.started
+    await yieldTask()
+    if (active()) this._beginPlay()
   }
 
   // A failed _loadRun build leaves the phase it started from: put its panel back.
@@ -916,6 +1039,11 @@ export class Engine {
   }
 
   startRun(seedText, family = this.state.mapFamily) {
+    if (isLiminal(family) && !optionalMapsReady() && this._experimentalMapsOn()) {
+      return loadOptionalMaps().then(() => {
+        if (!this._disposed) return this.startRun(seedText, family)
+      })
+    }
     seedText = (seedText || '').trim() || Math.random().toString(36).slice(2, 8)
     this.state.seedText = seedText
     this.state.level = 1
@@ -945,21 +1073,27 @@ export class Engine {
     } catch {
       /* ignore */
     }
-    this._setupLevel()
-    // Fullscreen + audio unlock must both start synchronously inside this tap
-    // (a menu entry already claimed both in its click, _loadRun).
-    if (this.touch) enterImmersive()
-    this.audio.start()
+    const pending = this._setupLevel()
+    if (pending) return pending
+    this._beginPlay()
+  }
+
+  _beginPlay() {
+    // The menu click already claimed audio and immersive mode.
+    if (!this._entry) {
+      if (this.touch) enterImmersive()
+      this.audio.start()
+    }
+    this._pausedFrom = null
     this.state.phase = Phase.PLAYING
     this.ui.showHud()
-    // A lock granted to the menu click is kept: a second request would race it.
-    if (!this.touch && !this.controller.isLocked) this.controller.lock()
+    if (!this.touch && !this.controller.isLocked && !this._entry?.interrupted) this.controller.lock()
     this._checkOrientation()
   }
 
   resume() {
     // RESTART from the pause menu is building the run behind its loading card.
-    if (this._loading) return
+    if (this._loading || this._graphicsState || this._disposed || this.state.phase !== Phase.PAUSED) return
     if (this.touch) enterImmersive()
     // The first frames after an unpause are not representative.
     this._resetDynamicResolution()
@@ -968,6 +1102,8 @@ export class Engine {
     // forcing PLAYING here would strand the player at the old level's exit.
     const intoTransition = this._pausedFrom === Phase.TRANSITION
     this._pausedFrom = null
+    this.controller.resetInput?.()
+    this._last = performance.now()
     this._setRelock(false) // a fresh lock attempt replaces the stale error state
     this.audio.start() // re-opens a context suspended while paused (iOS)
     this.state.phase = intoTransition ? Phase.TRANSITION : Phase.PLAYING
@@ -980,6 +1116,7 @@ export class Engine {
   _setupLevel() {
     const { state, cm } = this
     const lvl = state.level
+    if (this._entry) this._entry.building = true
     state.mapFamily = cm.config.mapFamily?.selected ?? 'office'
     cm.setSeed(hashStr(`${state.seedText}#${lvl}`))
     // New world seed -> new surface set, before any chunk of it is meshed.
@@ -1010,10 +1147,18 @@ export class Engine {
     const yaw = sp.yaw ?? Math.atan2(-(this.exitTarget.x - sp.x), -(this.exitTarget.z - sp.z))
     this.controller.teleport(sp.x, sp.z, 0, yaw)
     for (const enemy of this.enemies) enemy.reset(lvl, this.controller.pos)
-    // Synchronous prewarm behind the title/transition overlay: the whole load
-    // ring exists before the player can look, instead of visibly assembling
-    // in the first ~0.7s of play.
+    if (this._entry && cm.prewarmSliced && new URLSearchParams(globalThis.location?.search).get('entry') !== 'sync') {
+      return this._prepareEntry(this._entry, sp, yaw)
+    }
     cm.prewarm(sp.x, sp.z)
+    this._presentLevel(sp, yaw)
+  }
+
+  _presentLevel(sp, yaw) {
+    if (new URLSearchParams(globalThis.location?.search).get('heading') === 'clear') {
+      yaw = spawnHeading(this.cm, this.state.mapFamily, sp, yaw)
+      this.controller.yaw = yaw
+    }
     // Present the new level immediately: a level advance renders in the same
     // RAF callback, before any _tick() has moved the camera off the old exit or
     // gathered a lamp set, which drew one unlit frame from the wrong place.
@@ -1025,10 +1170,54 @@ export class Engine {
     // Level load: the first frames (uploads, compiles) must not drive DRS.
     this._resetDynamicResolution()
     // resetLevel() clears flashlightOn without the toggle callback firing.
-    this.touchControls?.setFlashlight(state.flashlightOn)
+    this.touchControls?.setFlashlight(this.state.flashlightOn)
+  }
+
+  _loseGraphics(event) {
+    event.preventDefault()
+    if (this._disposed || this._graphicsState === 'lost') return
+    if (this.deferred.captureFrame != null) this.resumeFromCapture()
+    this._graphicsState = 'lost'
+    if (this._recording) this._recording.cancelled = true
+    this.stopMeasurements()
+    this.deferred.pathTraceHook?.resetHistory?.()
+    if (this._entry) this._entry.interrupted = true
+    this.pause()
+    this.controller.suspended = true
+    this.controller.resetInput?.()
+    this.touchControls?.reset()
+    if (!this.touch) this.controller.unlock()
+    this.audio.silence()
+    this.pathTrace?.update(Phase.PAUSED)
+    this.ui.graphicsRecovery?.('Graphics interrupted. Waiting for the display to recover…')
+  }
+
+  _recoverGraphics() {
+    if (this._graphicsState !== 'redraw' || globalThis.document?.hidden) return
+    const gl = this.renderer.getContext?.()
+    if (gl?.isContextLost()) return
+    try {
+      this.deferred.resetAdaptation()
+      this.deferred.render(this._time)
+      if (gl?.isContextLost() || this._graphicsState !== 'redraw') return
+    } catch (error) {
+      this._graphicsState = 'failed'
+      this.ui.graphicsRecovery?.('Graphics could not restart. Reload to return to the title.')
+      console.error('[yellow-rooms] graphics recovery failed', error)
+      return
+    }
+    this._last = this._pauseT = performance.now()
+    this._graphicsState = null
+    this.controller.resetInput?.()
+    this.controller.suspended = !!this._loading
+    this.ui.graphicsRecovery?.(null)
+    this._idleRenderInvalidated = true
+    this._entry?.wake?.()
+    this.deferred.pathTraceHook?.resetHistory?.()
   }
 
   _onLock(locked) {
+    if (this._graphicsState && locked) return this.controller.unlock()
     if (this.touch) return // touch mode never locks; pause is the on-screen button
     if (this.debugMode?.active) return // debug owns the cursor; don't auto-pause
     if (locked) {
@@ -1066,11 +1255,16 @@ export class Engine {
   }
 
   pause() {
+    if (this._loading) {
+      this._entry.interrupted = true
+      return
+    }
     if (this.state.phase !== Phase.PLAYING && this.state.phase !== Phase.TRANSITION) return
     this._pausedFrom = this.state.phase // resume() must restore TRANSITION, not force PLAYING
     this._pauseT = performance.now()
     this.state.phase = Phase.PAUSED
     this.ui.showPause(this.state)
+    this.controller.resetInput?.()
     this.touchControls?.reset()
   }
 
@@ -1133,12 +1327,9 @@ export class Engine {
     // same world seed and reuses the selected normalized profile while clearing
     // ChunkManager, visibility, transit, entity, lighting, and Controller state.
     state.resetLevel()
-    this._setupLevel()
-    this.audio.start()
-    state.phase = Phase.PLAYING
-    this.ui.showHud()
-    if (!this.touch && !this.controller.isLocked) this.controller.lock()
-    this._checkOrientation()
+    const pending = this._setupLevel()
+    if (pending) return pending
+    this._beginPlay()
     return true
   }
 
@@ -1155,7 +1346,8 @@ export class Engine {
   _advance() {
     this.state.level++
     this.state.resetLevel()
-    this._setupLevel()
+    const pending = this._setupLevel()
+    if (pending) return pending
     this.state.phase = Phase.PLAYING
     this.ui.showHud()
   }
@@ -1271,6 +1463,7 @@ export class Engine {
       this._thumpT = (this._thumpT ?? 0) - dt
       if (this._thumpT <= 0) {
         this.audio.entityThump(0.05 + 0.04 * (1 - res2.dist / 14), true)
+        this.ui.pursuitCue?.(this.pursuer.cy > controller.floor)
         this._thumpT = 0.55
       }
     } else {
@@ -1377,18 +1570,18 @@ export class Engine {
     return stareLimit(this.state.level)
   }
 
-  _updateFlicker(dt) {
+  _updateFlicker(dt, pinnedDip = null) {
     // Fluorescent hum (lampCharacter.tubeHum): a gentle slow ripple + a faint
     // faster buzz; `f` is the tube's own emissive brightness (feeds the panel
     // albedo + selective bloom). The flicker profile (reduceFlicker setting)
     // scales the ripple and the dead-tube dip depth.
     this._dipT -= dt
-    if (this._dipT <= 0) {
+    if (pinnedDip == null && this._dipT <= 0) {
       this._dipActive = 0.12
       this._dipT = 4 + Math.random() * 9
       this.audio.flickerDrop()
     }
-    const dipping = this._dipActive > 0
+    const dipping = pinnedDip ?? (this._dipActive > 0)
     if (dipping) this._dipActive -= dt
     const f = tubeHum(this._time, dipping, this._flicker)
     // PANEL_GLOW pushes the tube emissive into HDR (>1) so the tone map rolls
@@ -1414,10 +1607,10 @@ export class Engine {
 
   _applyFX(tension = 0) {
     const g = this.deferred.grade
-    const fx = survivalGrade(this.state, tension, this._noiseMode, this._stareLimit(), this._fx)
+    const fx = survivalGrade(this.state, tension, this._noiseMode, this._stareLimit(), this._fx, this.settings.get('sensor'))
     g.vignette.value = fx.vignette
     g.grain.value = fx.grain
-    g.aberration.value = fx.aberration
+    g.aberration.value = this.settings.get('cameraFx') === false ? 0 : fx.aberration
     g.dead.value = this.state.deadAmount
   }
 
@@ -1613,6 +1806,11 @@ export class Engine {
   }
 
   _onResize() {
+    if (this._recording) {
+      this._recording.cancelled = this._recording.resized = true
+      return
+    }
+    if (this.deferred.captureFrame != null) this.resumeFromCapture()
     this.camera.aspect = innerWidth / innerHeight
     this.camera.updateProjectionMatrix()
     // The native line count (and with the pixel budget, the ceiling) moved:
@@ -1703,6 +1901,9 @@ export class Engine {
   _animate(frameTime) {
     if (this._disposed) return
     if (this._running) this._raf = requestAnimationFrame(this._animate)
+    if (this._recording) return
+    if (this._graphicsState) return this._recoverGraphics()
+    if (this._loading) return
     const now = performance.now()
     const stamp = Number.isFinite(frameTime) ? frameTime : now
     // Never negative: the first stamp after start() can precede _last.
@@ -1737,7 +1938,13 @@ export class Engine {
       this._transT -= dt
       this._updateFlicker(dt)
       this._updateCameraMatrices()
-      if (this._transT <= 0) this._advance()
+      if (this._transT <= 0) {
+        if (this._running) {
+          this._loadRun(this.state.level + 1, LOAD_ENTER, () => this._advance(), this.state.mapFamily, true)
+          return
+        }
+        this._advance()
+      }
     } else {
       // TITLE / PAUSED: keep the world rendering behind the overlay.
       if (p === Phase.TITLE) {
@@ -1776,6 +1983,7 @@ export class Engine {
     // frame reads as the rate that actually reached the screen.
     if (!render) {
       this.debug.update(now, false)
+      this._measurements?.frame(this, now, rafMs, false)
       return
     }
 
@@ -1799,11 +2007,13 @@ export class Engine {
     this._sampleDynamicResolution(now, (now - (this._lastRenderAt ?? now)) || 16.7)
     this._lastRenderAt = now
     this.debug.update(now, true, { chunks: this.cm.loadedCount })
+    this._measurements?.frame(this, now, rafMs, true)
   }
 
   dispose() {
     if (this._disposed) return
     this._disposed = true
+    if (this._entry) this._finishEntry(this._entry, 'cancelled')
     this._running = false
     if (this._raf != null) {
       globalThis.cancelAnimationFrame?.(this._raf)
@@ -1813,6 +2023,7 @@ export class Engine {
       target.removeEventListener(type, listener)
     }
     this._eventBindings.length = 0
+    this.stopMeasurements()
     this.debugMode.dispose()
     this.pathTrace?.dispose()
     this.debug.dispose()

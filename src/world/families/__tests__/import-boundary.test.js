@@ -198,6 +198,8 @@ describe('import boundaries', () => {
       return bad
     }
     const bad = []
+    const table = abs('src/world/families/plannerTable.js')
+    bad.push(...check(table, [...SHARED, ...FAMILY_IDS.map((id) => `src/world/families/${id}/structures.js`)]))
     const planners = abs('src/world/families/planners.js')
     if (existsSync(planners)) {
       bad.push(...check(planners, [...SHARED, ...FAMILY_IDS.map((id) => `src/world/families/${id}/structures.js`)]))
@@ -228,7 +230,9 @@ describe('import boundaries', () => {
       'src/world/families/generators.js', 'src/world/families/hooks.js',
       'src/world/families/select.js', 'src/world/families/forced.js',
     ]
-    const hits = FORBIDDEN.filter((p) => c.has(abs(p)))
+    // The lazily loaded planner table has the same import restrictions.
+    const optional = closure(abs('src/world/families/plannerTable.js'))
+    const hits = FORBIDDEN.filter((p) => c.has(abs(p)) || optional.has(abs(p)))
     expect(hits.map((p) => chain(abs('src/world/structures/contract.js'), (f) => f === abs(p)).join(' -> '))).toEqual([])
   })
 

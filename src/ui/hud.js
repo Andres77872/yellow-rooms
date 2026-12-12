@@ -39,6 +39,10 @@ export const HUD_HTML = `
       <div class="ring"><div class="arrow">▲</div></div>
       <div class="chip" id="hud-dist">—</div>
     </div>
+    <div class="guidance">
+      <span id="hud-stare"></span>
+      <span id="hud-caption" role="status"></span>
+    </div>
     <div class="bars">
       ${bar('hud-stam', 'STAMINA', '体')}
       ${bar('hud-batt', 'BATTERY', '電')}
@@ -49,6 +53,14 @@ export const HUD_HTML = `
     <div class="chip relock hidden" id="hud-relock">CLICK TO CAPTURE THE MOUSE</div>
     <div class="mapwrap" id="hud-mapwrap"><canvas id="minimap" width="${MINIMAP_SIZE}" height="${MINIMAP_SIZE}"></canvas></div>
   </div>`
+
+export function starePrompt(charge, on, battery) {
+  if (!(charge > 0.01)) return ''
+  if (charge >= 1) return 'Freeze failed · look away'
+  if (battery <= 0) return 'Light empty · move away'
+  if (!on) return 'Exposure fading'
+  return charge >= 0.75 ? 'Look away before freeze fails' : 'Light holds the Stalker briefly'
+}
 
 // The exit compass's distance chip. On the exit's storey: metres. On
 // another storey: metres plus a ▼/▲ storey count — except in a family whose

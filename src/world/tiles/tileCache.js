@@ -30,6 +30,10 @@ export function recordBake(ms) {
   bakeStats.p95Ms = sorted[Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1)]
 }
 
+export function recentBakes(since) {
+  return recent.slice(Math.max(0, recent.length - (bakeStats.count - since)))
+}
+
 export function recordFallback() {
   bakeStats.fallbacks++
 }
@@ -50,28 +54,48 @@ export function lruCapacityOf(tile) {
   return Math.max(32, Math.ceil(121 / area) * (tile?.backend === 'band' ? 2 : 3))
 }
 
+// A global access order bounds inactive families. Per-family limits still
+// protect the hot tile window. Values are immutable source bakes, never the
+// live chunk copies held by an editor or streaming session.
+const order = new Set()
+const TOTAL_LIMIT = 128
+let hits = 0
+let misses = 0
+let evictions = 0
+
+function evict(entry) {
+  order.delete(entry)
+  entry.owner.map.delete(entry.key)
+  evictions++
+}
+
 class Lru {
   constructor(capacity) {
     this.capacity = capacity
     this.map = new Map()
   }
 
-  has(key) {
-    return this.map.has(key)
-  }
-
   get(key) {
-    const v = this.map.get(key)
-    if (v === undefined) return undefined
+    const entry = this.map.get(key)
+    if (!entry) return undefined
     this.map.delete(key)
-    this.map.set(key, v)
-    return v
+    this.map.set(key, entry)
+    order.delete(entry)
+    order.add(entry)
+    return entry.value
   }
 
   set(key, value, capacity) {
-    this.map.delete(key)
-    this.map.set(key, value)
-    while (this.map.size > capacity) this.map.delete(this.map.keys().next().value)
+    const prev = this.map.get(key)
+    if (prev) {
+      order.delete(prev)
+      this.map.delete(key)
+    }
+    const entry = { key, value, owner: this }
+    order.add(entry)
+    this.map.set(key, entry)
+    while (this.map.size > capacity) evict(this.map.values().next().value)
+    while (order.size > TOTAL_LIMIT) evict(order.values().next().value)
   }
 }
 
@@ -87,10 +111,13 @@ const lruOf = (gen) => {
 export const tileCache = {
   // Peek without refreshing recency (the streaming gate).
   has(gen, key) {
-    return lrus.get(gen)?.has(key) ?? false
+    return lrus.get(gen)?.map.has(key) ?? false
   },
   get(gen, key) {
-    return lrus.get(gen)?.get(key)
+    const result = lrus.get(gen)?.get(key)
+    if (result === undefined) misses++
+    else hits++
+    return result
   },
   set(gen, key, bake) {
     const lru = lruOf(gen)
@@ -99,6 +126,13 @@ export const tileCache = {
   // Drop every cached bake of every generator.
   clear() {
     lrus.clear()
+    order.clear()
+    hits = misses = evictions = 0
+  },
+  stats() {
+    let slices = 0
+    for (const { value } of order) slices += value.chunks?.size ?? 0
+    return { hits, misses, evictions, slices, entries: order.size, capacity: TOTAL_LIMIT }
   },
   // Cached bakes of one generator (diagnostics).
   size(gen) {

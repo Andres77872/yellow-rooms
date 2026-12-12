@@ -92,6 +92,12 @@ export function buildViewTab(app) {
   })
   const clipRow = h('div', { class: 'dbg-row' }, h('span', { class: 'dbg-label', text: '3D floors' }), clipSeg.el)
   p3.body.appendChild(clipRow)
+  const live = toggle({
+    label: 'Animate game looks', value: app.previewLive !== false,
+    onChange: (v) => { app.previewLive = v },
+    tip: { title: 'Animate game looks', text: 'Turn off to redraw game lighting only when the preview changes.' },
+  })
+  p3.body.appendChild(live.el)
   const previewModes = [PREVIEW_GEOMETRY, ...LOOK_ORDER]
   const lookSeg = segmented({
     labels: ['geometry', ...LOOK_ORDER.map((id) => LOOK_PROFILES[id].label.toLowerCase())],

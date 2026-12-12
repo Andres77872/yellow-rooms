@@ -30,7 +30,53 @@ export const CAPTURE_SCHEMA = 2
 const SUPPORTED_SCHEMAS = [1, 2]
 const ENEMY_KINDS = ['stalker', 'pursuer', 'husk']
 
-export function captureState(engine) {
+// A strict record describes a reproducible still. Refuse to substitute
+// another preset, backing size, shader build or rig. Legacy records are poses.
+const GRADE = ['vignette', 'grain', 'aberration', 'dead', 'sensorNoise']
+const actorNodes = enemy => {
+  const nodes = []
+  enemy.mesh?.traverse?.(node => { if (node.isBone) nodes.push(node) })
+  return nodes
+}
+function signature(engine) {
+  const d = engine.deferred
+  return {
+    version: 1, build: import.meta.url.split('/').at(-1), backend: 'webgl2',
+    backing: [d.gBuffer?.width ?? 0, d.gBuffer?.height ?? 0],
+    controls: ['look', 'cameraFx', 'sensor', 'noise', 'motionBlur', 'outline', 'dynamicRes', 'pathTracer']
+      .map(k => engine.settings.get(k) ?? null),
+    models: (engine.enemies ?? []).map(e => [e.modelState ?? null, actorNodes(e).length]),
+    furniture: [...(engine.furnitureModels?.geometries?.keys() ?? [])].sort(),
+  }
+}
+
+function assertReady(engine) {
+  if (engine._disposed || engine._graphicsState || engine._loading || engine.deferred.lightingPending ||
+      engine.deferred.pathTraceHook?.enabled || engine.pathTrace?.active ||
+      engine.deferred.look?.id !== engine.settings.get('look')) {
+    throw new Error('Strict capture requires settled raster rendering')
+  }
+}
+
+function validateStrict(engine, desc) {
+  assertReady(engine)
+  const current = captureState(engine)
+  for (const field of ['versions', 'look', 'lookVersion', 'quality', 'render', 'features', 'tiers', 'variant', 'grid', 'preset']) {
+    if (JSON.stringify(desc[field]) !== JSON.stringify(current[field])) throw new Error('Incompatible capture ' + field)
+  }
+  if (JSON.stringify(desc.strict.signature) !== JSON.stringify(signature(engine))) {
+    throw new Error('Incompatible capture build, backing size, controls or assets')
+  }
+  if (!Number.isInteger(desc.strict.frame) || desc.strict.frame < 0 || !Number.isFinite(desc.time) ||
+      desc.enemies?.length !== (engine.enemies?.length ?? 0) ||
+      desc.strict.bones?.length !== desc.enemies?.length ||
+      desc.strict.bones.some((pose, i) => pose.length !== actorNodes(engine.enemies[i]).length)) {
+    throw new Error('Invalid strict camera or actor state')
+  }
+}
+
+export function captureState(engine, { strict = false, frame = 0 } = {}) {
+  if (strict) assertReady(engine)
   const c = engine.controller
   const cam = engine.camera
   const d = engine.deferred
@@ -40,6 +86,13 @@ export function captureState(engine) {
   for (const k of GRAPHICS_KEYS) quality[k] = engine.settings.get(k)
   return {
     schema: CAPTURE_SCHEMA,
+    ...(strict ? { strict: {
+      signature: signature(engine), frame, dipping: engine._dipActive > 0,
+      camera: [...cam.position.toArray(), ...cam.quaternion.toArray()],
+      grade: GRADE.map(key => d.grade?.[key]?.value ?? null),
+      bones: (engine.enemies ?? []).map(e => actorNodes(e).map(n =>
+        [...n.position.toArray(), ...n.quaternion.toArray(), ...n.scale.toArray()])),
+    } } : {}),
     versions: {
       generator: WORLD_GEN_VERSION,
       grid: GRID_SCHEMA_VERSION,
@@ -94,7 +147,29 @@ export function captureState(engine) {
 
 // Replay a capture. `freeze` (default) stops the simulation and pins the
 // clock so flicker, grain and sensor noise hold still between screenshots.
-export function applyCapture(engine, desc, { freeze = true } = {}) {
+export function applyCapture(engine, desc, options = {}) {
+  if (!desc?.strict) {
+    if (engine.deferred.captureFrame != null) engine.resumeFromCapture()
+    return placeCapture(engine, desc, options)
+  }
+  if (options.freeze === false) throw new Error('Strict stills require freeze')
+  validateStrict(engine, desc)
+  try {
+    const result = placeCapture(engine, desc, options)
+    engine.deferred.captureFrame = desc.strict.frame % 4096
+    engine._updateFlicker?.(0, desc.strict.dipping)
+    GRADE.forEach((key, i) => {
+      const value = desc.strict.grade[i]
+      if (Number.isFinite(value)) engine.deferred.grade[key].value = value
+    })
+    return result
+  } catch (err) {
+    engine.resumeFromCapture()
+    throw err
+  }
+}
+
+function placeCapture(engine, desc, { freeze = true } = {}) {
   if (!desc || !SUPPORTED_SCHEMAS.includes(desc.schema)) throw new Error('unsupported capture schema')
   const { world, camera } = desc
   const state = engine.state
@@ -130,6 +205,10 @@ export function applyCapture(engine, desc, { freeze = true } = {}) {
   engine.camera.updateProjectionMatrix()
   engine.camera.position.set(x, feetY + EYE_H, z)
   engine.camera.rotation.set(camera.pitch, camera.yaw, 0, 'YXZ')
+  if (desc.strict) {
+    engine.camera.position.fromArray(desc.strict.camera)
+    engine.camera.quaternion.fromArray(desc.strict.camera, 3)
+  }
   engine._updateCameraMatrices()
   state.flashlightOn = !!desc.flashlight
   engine.deferred.lightUniforms.uFlashOn.value = state.flashlightOn ? 1 : 0
@@ -141,6 +220,12 @@ export function applyCapture(engine, desc, { freeze = true } = {}) {
       const enemy = engine.enemies?.[i]
       if (!enemy || !e) return
       enemy.active = !!e.active
+      if (desc.strict) actorNodes(enemy).forEach((node, j) => {
+        const pose = desc.strict.bones[i][j]
+        node.position.fromArray(pose)
+        node.quaternion.fromArray(pose, 3)
+        node.scale.fromArray(pose, 7)
+      })
       if (e.pos) enemy.pos?.set?.(e.pos[0], e.pos[1], e.pos[2])
       if (enemy.mesh) {
         if (e.pos) enemy.mesh.position.set(e.pos[0], e.pos[1] + (enemy.meshYOffset ?? 0), e.pos[2])
@@ -163,7 +248,9 @@ export function applyCapture(engine, desc, { freeze = true } = {}) {
   // A look or tier change that needs a new lighting build commits only when
   // that build links; meter again then, so a frozen capture (dt = 0) is
   // exposed for the build it records. Tooling awaits whenLightingReady().
-  engine.deferred.whenLightingReady?.().then(() => engine.deferred.resetAdaptation())
+  if (!desc.strict) engine.deferred.whenLightingReady?.().then(() => {
+    if (!engine._disposed && engine.captureFrozen) engine.deferred.resetAdaptation()
+  })
   engine.captureFrozen = !!freeze
   return desc
 }

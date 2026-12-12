@@ -18,6 +18,7 @@
     "benchmark:render-scene": "node scripts/benchmark-render-scene.mjs",
     "benchmark:light-grid": "node scripts/benchmark-light-grid.mjs",
     "benchmark:streaming": "node scripts/benchmark-streaming-builds.mjs",
+    "check:browser": "node scripts/check-browser.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
@@ -32,6 +33,7 @@
     "@types/node": "^24.13.2",
     "@types/three": "^0.185.0",
     "oxlint": "^1.69.0",
+    "playwright-core": "1.65.1",
     "typescript": "~6.0.2",
     "vite": "^8.1.0",
     "vitest": "^4.0.0"

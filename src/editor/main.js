@@ -1,9 +1,11 @@
+import { loadOptionalMaps } from '../world/families/optionalMaps.js'
 import { EditorApp } from './EditorApp.js'
 
 // /editor entry — a standalone map-creation tool (see docs/map-editor.md).
 const root = document.getElementById('editor')
 
 try {
+  await loadOptionalMaps()
   const app = new EditorApp(root)
   // Console handle for debugging, mirroring the game's window.__game.
   window.__editor = app

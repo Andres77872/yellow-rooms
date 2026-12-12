@@ -1,10 +1,12 @@
 import * as THREE from 'three'
-import { CELL, CHUNK_WORLD, LAYER_H, PANEL_GLOW, WALL_H, layerY } from '../../world/constants.js'
+import { computeEffectivePixelRatio } from '../../core/device.js'
+import { buildSurfaceZoneMap, worldSurfaceSet } from '../../world/surfaceSet.js'
+import { CELL, chunkKey3, CHUNK_WORLD, LAYER_H, PANEL_GLOW, WALL_H, layerY } from '../../world/constants.js'
 import { buildChunkMeshes } from '../../world/mesh.js'
 import { createGeometries, disposeGeometries } from '../../render/geometries.js'
 import { ceilingTexture, floorTexture, wallTexture } from '../../render/textures.js'
 import { familyPalette } from '../../world/familyPalette.js'
-import { createGBufferMaterials, disposeGBufferMaterials } from '../../render/gbufferMaterials.js'
+import { applyFamilyMaterials, createGBufferMaterials, disposeGBufferMaterials } from '../../render/gbufferMaterials.js'
 import { DeferredRenderer } from '../../render/DeferredRenderer.js'
 import { LightGrid } from '../../world/lightGrid/LightGrid.js'
 import { furnitureProxyBoxes } from '../../world/objects/furniture/proxies.js'
@@ -103,6 +105,22 @@ function buildMaterials(renderer, paletteKey) {
   }
 }
 
+// Lambert maps belong to this preview. Game textures have a separate
+// reference-counted owner in gbufferMaterials.
+export function disposePreviewMaterials(materials) {
+  const maps = new Set()
+  for (const m of new Set(Object.values(materials))) {
+    if (m.map) maps.add(m.map)
+    m.dispose()
+  }
+  for (const map of maps) map.dispose()
+}
+
+export function previewZones(map, data, set, out) {
+  return buildSurfaceZoneMap(data, set,
+    (dx, dz) => map.chunks.get(chunkKey3(data.cx + dx, data.cy, data.cz + dz)), out)
+}
+
 export class Preview3D {
   constructor(app, container) {
     this.app = app
@@ -119,6 +137,7 @@ export class Preview3D {
     this.scene.add(dir)
     this.geom = createGeometries()
     this._palette = previewPaletteKey(app.previewSource().meta)
+    this._seed = app.previewSource().meta.seed ?? 0
     this.materials = buildMaterials(this.renderer, this._palette)
     this.mode = PREVIEW_GEOMETRY
     this.game = null // { scene, materials, grid, deferred } while a look is previewed
@@ -147,11 +166,16 @@ export class Preview3D {
     this.sync(null)
   }
 
+  invalidate() {
+    this._dirty = true
+  }
+
   resize() {
+    this.invalidate()
     const rect = this.container.getBoundingClientRect()
     const w = Math.max(1, rect.width)
     const h = Math.max(1, rect.height)
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1))
+    this.renderer.setPixelRatio(computeEffectivePixelRatio(w, h, window.devicePixelRatio, 2))
     this.renderer.setSize(w, h, true)
     this.camera.aspect = w / h
     this.camera.updateProjectionMatrix()
@@ -185,6 +209,8 @@ export class Preview3D {
     grid.proxyBoxes = furnitureProxyBoxes
     const deferred = new DeferredRenderer(this.renderer, scene, this.camera)
     deferred.bindLightGrid(grid)
+    deferred.setGlassMaterial(materials.glass)
+    applyFamilyMaterials(materials, this.renderer, paletteKey, { seed: this._seed, size: 512 })
     deferred.applyPalette(familyPalette(paletteKey))
     deferred.setLook(look)
     const preset = GRAPHICS_PRESETS[PREVIEW_PRESET]
@@ -196,7 +222,7 @@ export class Preview3D {
     )
     deferred.lightUniforms.uFogDensity.value = EDITOR_FOG_DENSITY
     applyPreviewPanelLook(materials, deferred)
-    this.game = { scene, materials, grid, deferred }
+    this.game = { scene, materials, grid, deferred, set: worldSurfaceSet(paletteKey, this._seed) }
     this._applyCeiling()
   }
 
@@ -210,6 +236,7 @@ export class Preview3D {
   }
 
   _applyCeiling() {
+    this._dirty = true
     for (const set of [this.materials, this.game?.materials]) {
       if (!set) continue
       set.ceiling.visible = this._ceiling
@@ -219,6 +246,7 @@ export class Preview3D {
   }
 
   fit() {
+    this._dirty = true
     const b = this.app.previewSource().bounds()
     if (!b) return
     this.orbit.tx = ((b.x0 + b.x1 + 1) / 2) * CHUNK_WORLD
@@ -250,6 +278,7 @@ export class Preview3D {
   // above, while lower storeys keep theirs. The global "ceiling in 3D"
   // toggle still hides every ceiling through the shared materials.
   _applyClip() {
+    this._dirty = true
     const floor = this.app?.floor ?? 0
     for (const built of this.built.values()) this._applyClipTo(built, floor)
   }
@@ -266,6 +295,7 @@ export class Preview3D {
 
   // Outline (geometry mode) and frame a structure volume: bounds × band.
   setHighlight(structure) {
+    this._dirty = true
     if (this._highlight) {
       this._highlight.parent?.remove(this._highlight)
       this._highlight.geometry.dispose()
@@ -285,6 +315,7 @@ export class Preview3D {
   }
 
   frameStructure(structure) {
+    this._dirty = true
     const b = structure?.globalBounds
     if (!b) return
     this.orbit.tx = ((b.x0 + b.x1 + 1) / 2) * CELL
@@ -297,6 +328,11 @@ export class Preview3D {
 
   _bind() {
     const el = this.renderer.domElement
+    el.addEventListener('webglcontextlost', () => { this._lost = true })
+    el.addEventListener('webglcontextrestored', () => {
+      this._lost = false
+      this._dirty = true
+    })
     el.addEventListener('contextmenu', (e) => e.preventDefault())
     let drag = null
     el.addEventListener('pointerdown', (e) => {
@@ -305,6 +341,7 @@ export class Preview3D {
     })
     el.addEventListener('pointermove', (e) => {
       if (!drag) return
+      this._dirty = true
       const dx = e.clientX - drag.x
       const dy = e.clientY - drag.y
       drag.x = e.clientX
@@ -325,17 +362,21 @@ export class Preview3D {
     el.addEventListener('pointercancel', end)
     el.addEventListener('wheel', (e) => {
       e.preventDefault()
+      this._dirty = true
       this.orbit.radius = Math.min(600, Math.max(6, this.orbit.radius * Math.exp(e.deltaY * 0.0012)))
     }, { passive: false })
   }
 
   // Rebuild chunks whose data changed; drop chunks deleted from the document.
   sync(dirtyKeys = null) {
+    this._dirty = true
     const map = this.app.previewSource()
     const paletteKey = previewPaletteKey(map.meta)
-    if (paletteKey !== this._palette) {
+    const seed = map.meta.seed ?? 0
+    if (paletteKey !== this._palette || seed !== this._seed) {
+      this._seed = seed
       this._palette = paletteKey
-      for (const m of Object.values(this.materials)) m.dispose?.()
+      disposePreviewMaterials(this.materials)
       this.materials = buildMaterials(this.renderer, this._palette)
       if (this.game) {
         const look = this.mode
@@ -348,6 +389,16 @@ export class Preview3D {
     const game = this.game
     const scene = game ? game.scene : this.scene
     const materials = game ? game.materials : this.materials
+    const halos = new Set()
+    if (game && dirtyKeys !== null) {
+      for (const key of dirtyKeys) {
+        const d = map.chunks.get(key) ?? this.built.get(key)
+        if (!d) continue
+        for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
+          halos.add(chunkKey3(d.cx + dx, d.cy, d.cz + dz))
+        }
+      }
+    }
     if (dirtyKeys === null) {
       this._modelCount = this.models?.geometries.size ?? 0
       for (const [, built] of this.built) this._drop(built)
@@ -367,7 +418,7 @@ export class Preview3D {
       const built = buildChunkMeshes(
         d, this.geom, materials,
         d.cx * CHUNK_WORLD, layerY(d.cy), d.cz * CHUNK_WORLD,
-        this.models
+        this.models, game ? previewZones(map, d, game.set) : null
       )
       built.cx = d.cx
       built.cy = d.cy
@@ -378,6 +429,12 @@ export class Preview3D {
       if (game) game.grid.addChunk(d)
     }
     if (game) {
+      for (const key of halos) {
+        const texture = this.built.get(key)?.zoneMap
+        if (!texture || dirtyKeys.has(key)) continue
+        previewZones(map, map.chunks.get(key), game.set, texture.image.data)
+        texture.needsUpdate = true
+      }
       // Edits are small; bake the affected light lists and bounce now.
       game.grid.setPlayerFloor(this.app.floor ?? 0)
       game.grid.flush()
@@ -390,6 +447,11 @@ export class Preview3D {
   }
 
   render() {
+    if (this._disposed || this._lost) return
+    const live = this.game && this.app?.previewLive !== false
+    if (!this._dirty && !live) return
+    // Draw once more after a pending shader lands, even in still mode.
+    this._dirty = !!this.game?.deferred.lightingPending
     const o = this.orbit
     const y = o.ty + o.radius * Math.cos(o.phi)
     const r = o.radius * Math.sin(o.phi)
@@ -406,13 +468,14 @@ export class Preview3D {
   }
 
   dispose() {
+    if (this._disposed) return
     this._disposed = true // the shared model library outlives this preview
     this.setHighlight(null)
     for (const [, built] of this.built) this._drop(built)
     this.built.clear()
     this._disposeGame()
     disposeGeometries(this.geom)
-    for (const m of Object.values(this.materials)) m.dispose?.()
+    disposePreviewMaterials(this.materials)
     // Every shared model this renderer drew holds its 'dispose' listener
     // (three's WebGLGeometries), which would keep the closed context and its
     // buffers alive from the module-level library. Firing dispose frees this

@@ -2,7 +2,7 @@ import { Phase } from '../core/GameState.js'
 import { IS_TOUCH } from '../core/device.js'
 import { UI_CSS } from './theme.js'
 import { SETTINGS_HTML, SettingsBlock } from './settingsPanel.js'
-import { CONTROL_CHIPS, HUD_HTML, exitDistText } from './hud.js'
+import { CONTROL_CHIPS, HUD_HTML, exitDistText, starePrompt } from './hud.js'
 import { TITLE_HTML, familyNote, stepMenuIndex } from './titleMenu.js'
 import { displayNameOf } from '../world/families/registry.js'
 
@@ -49,14 +49,17 @@ export class UI {
         <div class="card">
           <div class="jp-accent" aria-hidden="true">「小休止」</div>
           <h1 class="h-sm">PAUSED</h1>
-          <div class="chip dead-run hidden" id="pause-run"></div>
-          <div class="settings">${SETTINGS_HTML}</div>
-          <div class="chips">${CONTROL_CHIPS}</div>
+          <button id="btn-resume" class="primary">RESUME</button>
+          <details class="pause-settings">
+            <summary>SETTINGS</summary>
+            <div class="settings">${SETTINGS_HTML}</div>
+          </details>
           <div class="row">
-            <button id="btn-resume" class="primary">RESUME</button>
             <button class="ghost" id="btn-restart-p">RESTART</button>
             <button class="ghost" id="btn-quit">QUIT TO TITLE</button>
           </div>
+          <div class="chip dead-run hidden" id="pause-run"></div>
+          <div class="chips">${CONTROL_CHIPS}</div>
         </div>
       </div>
 
@@ -76,7 +79,8 @@ export class UI {
           <div class="kicker glitch">NO-CLIP DETECTED</div>
           <h1 id="trans-level">LEVEL 1</h1>
           <div class="tube" aria-hidden="true"><span class="run"><i></i></span></div>
-          <div class="keys" id="trans-sub">descending deeper…</div>
+          <div class="keys" id="trans-sub" aria-live="off">descending deeper…</div>
+          <button class="ghost hidden" id="btn-cancel-load">BACK TO TITLE</button>
         </div>
       </div>
 
@@ -93,11 +97,32 @@ export class UI {
     this.refreshSettings()
   }
 
+  graphicsRecovery(message) {
+    if (!message) {
+      this.recovery?.remove()
+      this.recovery = null
+      this._focusPrimary(this._phase)
+      return
+    }
+    if (!this.recovery) {
+      this.recovery = document.createElement('dialog')
+      this.recovery.id = 'graphics-recovery'
+      this.recovery.innerHTML = '<p role="alert"></p><button>Reload game</button>'
+      this.recovery.addEventListener('cancel', (e) => e.preventDefault())
+      this.recovery.querySelector('button').onclick = () => location.reload()
+      document.body.append(this.recovery)
+      this.recovery.showModal()
+    }
+    this.recovery.querySelector('p').textContent = message
+  }
+
   dispose() {
+    this.recovery?.remove()
+    clearTimeout(this._captionTimer)
     clearTimeout(this._leaveT)
     this.root.remove()
     this.style.remove()
-    this.onStart = this.onResume = this.onRestart = this.onQuit = null
+    this.onStart = this.onResume = this.onRestart = this.onQuit = this.onCancelLoad = null
     this.onSetting = this.onResetSettings = this.onHudHide = null
   }
 
@@ -114,7 +139,9 @@ export class UI {
       expo: $('#hud-expo'),
       expoBar: this.root.querySelector('#hud-expo').closest('.bar'),
       fl: $('#hud-fl'),
-      compass: $('#hud-compass'),
+      compass: this.root.querySelector('#hud-compass .ring'),
+      stare: $('#hud-stare'),
+      caption: $('#hud-caption'),
       compassArrow: this.root.querySelector('#hud-compass .arrow'),
       dist: $('#hud-dist'),
       title: $('#p-title'),
@@ -127,6 +154,7 @@ export class UI {
       trans: $('#p-trans'),
       transLevel: $('#trans-level'),
       transSub: $('#trans-sub'),
+      cancelLoad: $('#btn-cancel-load'),
       rotate: $('#p-rotate'),
       seedInput: $('#seed-input'),
       familySelect: $('#family-select'),
@@ -174,7 +202,20 @@ export class UI {
     // Esc closes the settings sheet. The engine's Esc handler only acts while
     // PAUSED, so the title is free to claim it.
     this.el.title.addEventListener('keydown', (e) => {
-      if (e.key !== 'Escape' || this.el.titleSettings.classList.contains('hidden')) return
+      const sheet = this.el.titleSettings
+      if (sheet.classList.contains('hidden')) return
+      if (e.key === 'Tab') {
+        const nodes = [...sheet.querySelectorAll('button,input,select')].filter(
+          (el) => !el.disabled && el.getClientRects().length
+        )
+        if (e.target === (e.shiftKey ? nodes[0] : nodes.at(-1))) {
+          e.preventDefault()
+          const next = e.shiftKey ? nodes.at(-1) : nodes[0]
+          next.focus()
+        }
+        return
+      }
+      if (e.key !== 'Escape') return
       e.preventDefault()
       this._setTitleSettingsOpen(false, { restoreFocus: true })
     })
@@ -193,6 +234,7 @@ export class UI {
       // Engine prefetches the picked family's prop packs before ENTER (§9.1).
       this.onFamilyChange?.(this.el.familySelect.value)
     })
+    this.el.cancelLoad.addEventListener('click', () => this.onCancelLoad?.())
     this.el.btnResume.addEventListener('click', () => this.onResume?.())
     this.el.btnRetry.addEventListener('click', () => this.onRestart?.())
     this.root.querySelector('#btn-restart-p').addEventListener('click', () => this.onRestart?.())
@@ -211,6 +253,7 @@ export class UI {
     }
     // Photosensitivity: the title wordmark's failing-tube flicker (theme.js)
     // stops with the in-world strobe.
+    this.root.classList.toggle('contrast', this.settings.get('highContrastHud'))
     this.root.classList.toggle('reduce-flicker', this.settings.get('reduceFlicker') !== false)
   }
 
@@ -302,6 +345,9 @@ export class UI {
   _setTitleSettingsOpen(open, { restoreFocus = false } = {}) {
     this.el.titleSettings.classList.toggle('hidden', !open)
     this.el.title.classList.toggle('sheet-open', open)
+    for (const el of this.el.title.children ?? []) {
+      if (el !== this.el.titleSettings) el.inert = open
+    }
     this.el.btnSettings.setAttribute('aria-expanded', String(open))
     if (open) this.el.btnSettingsClose.focus({ preventScroll: true })
     else if (restoreFocus) this.el.btnSettings.focus({ preventScroll: true })
@@ -330,6 +376,11 @@ export class UI {
     // cutting to them. Any other change hides it at once.
     const leaving = phase === Phase.PLAYING && this._phase === Phase.TRANSITION
     this._phase = phase
+    if (phase !== Phase.TRANSITION) this.el.cancelLoad?.classList.add('hidden')
+    if (phase !== Phase.PLAYING && this.el.caption) {
+      clearTimeout(this._captionTimer)
+      this.el.caption.textContent = this.el.stare.textContent = ''
+    }
     this.el.title.classList.toggle('hidden', phase !== Phase.TITLE)
     this.el.pause.classList.toggle('hidden', phase !== Phase.PAUSED)
     this.el.dead.classList.toggle('hidden', phase !== Phase.DEAD)
@@ -394,6 +445,14 @@ export class UI {
     this._syncFamilyNote()
     this._showOnly(Phase.TITLE)
   }
+  pursuitCue(above) {
+    if (!this.settings.get('pursuitCaptions') || this._phase !== Phase.PLAYING) return
+    const text = above ? 'Footsteps above' : 'Footsteps below'
+    if (this.el.caption.textContent !== text) this.el.caption.textContent = text
+    clearTimeout(this._captionTimer)
+    this._captionTimer = setTimeout(() => { this.el.caption.textContent = '' }, 1200)
+  }
+
   showHud() {
     this._showOnly(Phase.PLAYING)
   }
@@ -401,6 +460,11 @@ export class UI {
     const summary = this._runSummary(state)
     this.el.pauseRun.textContent = summary
     this.el.pauseRun.classList.toggle('hidden', !summary)
+    const details = this.el.pause?.querySelector?.('details')
+    if (details) {
+      details.open = false
+      details.parentElement.scrollTop = 0
+    }
     this._showOnly(Phase.PAUSED)
   }
   showDeath(reason, state) {
@@ -418,6 +482,7 @@ export class UI {
     this._showOnly(Phase.DEAD)
   }
   showTransition(level, sub = 'descending deeper…') {
+    this.el.cancelLoad?.classList.add('hidden')
     this.el.trans.classList.remove('cut')
     this._showTransitionCard(level, sub)
   }
@@ -425,6 +490,7 @@ export class UI {
   // main thread: it cuts in (the no-clip) rather than fading, because the
   // build starts as soon as it has been presented.
   showLoading(level, sub) {
+    this.el.cancelLoad?.classList.remove('hidden')
     this.el.trans.classList.add('cut')
     this._showTransitionCard(level, sub)
   }
@@ -484,6 +550,10 @@ export class UI {
     // Exposure only matters while staring; reveal the bar as it charges, redden
     // toward the freeze-failure limit.
     const expo = Math.max(0, Math.min(1, state.stareCharge || 0))
+    if (this.el.stare) {
+      const prompt = starePrompt(expo, state.flashlightOn, state.battery)
+      if (this.el.stare.textContent !== prompt) this.el.stare.textContent = prompt
+    }
     const expoOp = expo > 0.01 ? '1' : '0.18'
     if (c.expoOp !== expoOp) {
       c.expoOp = expoOp

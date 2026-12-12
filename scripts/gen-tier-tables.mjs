@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// Generate the chapter 14 quality-tier and look tables from the code
+// Generate the quality-tier and look tables from the code
 // (engine-improvement P27). The document embeds the output between
 // `<!-- generated:tiers -->` / `<!-- /generated:tiers -->` markers (and the
 // same for `looks`); src/render/__tests__/doc-tables.test.js fails when the
@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { tierTablesMarkdown, lookTableMarkdown } from './tierTables.mjs'
 
-const DOC = fileURLToPath(new URL('../docs/engine-improvement/14-shadows-quality-style.md', import.meta.url))
+const DOC = fileURLToPath(new URL('../docs/graphics-tables.md', import.meta.url))
 
 export function replaceBlock(text, name, body) {
   const open = `<!-- generated:${name} -->`

@@ -122,6 +122,7 @@ export class Controller {
       this._eventBindings.push([target, type, listener])
     }
     listen(globalThis, 'keydown', (e) => {
+      if (this.suspended || this.acceptInput?.() === false) return
       this.keys.add(e.code)
       // Auto-repeat would strobe the beam (and its click voices) while held.
       if (e.code === 'KeyF' && !e.repeat && this.inputEnabled && !isEditableFocused()) {
@@ -129,14 +130,9 @@ export class Controller {
       }
     })
     listen(globalThis, 'keyup', (e) => this.keys.delete(e.code))
-    listen(globalThis, 'blur', () => {
-      this.keys.clear()
-      this.move.x = 0
-      this.move.z = 0
-      this.sprintTouch = false
-    })
+    listen(globalThis, 'blur', () => this.resetInput())
     listen(document, 'mousemove', (e) => {
-      if (!this.isLocked || !this.inputEnabled) return
+      if (this.suspended || !this.isLocked || !this.inputEnabled || this.acceptInput?.() === false) return
       this._look(e.movementX, e.movementY, this.sensitivity)
     })
     listen(document, 'pointerlockchange', () => {
@@ -146,6 +142,11 @@ export class Controller {
     // Rejected/failed lock attempts surface here (see onLockError). Without a
     // listener the rejection is invisible to the engine.
     listen(document, 'pointerlockerror', () => this.onLockError?.())
+  }
+
+  resetInput() {
+    this.keys.clear()
+    this.setMove(0, 0, false)
   }
 
   dispose() {
@@ -188,7 +189,7 @@ export class Controller {
   // Touch look: same integrator as the mousemove handler, minus the pointer-lock
   // gate (touch mode never locks). dx/dy are drag deltas in px.
   lookDelta(dx, dy) {
-    if (!this.inputEnabled) return
+    if (this.suspended || !this.inputEnabled || this.acceptInput?.() === false) return
     this._look(dx, dy, this.sensitivity * TOUCH_LOOK_MULT)
   }
 
@@ -210,7 +211,7 @@ export class Controller {
   }
 
   toggleFlashlight() {
-    this._toggleFlashlight()
+    if (!this.suspended && this.acceptInput?.() !== false) this._toggleFlashlight()
   }
 
   _toggleFlashlight() {

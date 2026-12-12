@@ -1,7 +1,20 @@
 # Documentation
 
-Last verified on 2026-09-26 against `WORLD_GEN_VERSION = 26` and the current
-editor/rendering sources. The map editor, liminal-horror, lighting and
+## Current improvement plan
+
+Start with the [Yellow Rooms refactor plan](refactor/README.md) for the
+11 December 2026 audit of `6a3df65` (world generator 28). It links the
+[research synthesis](refactor/research.md), [proposed architecture](refactor/architecture.md),
+[visual direction](refactor/visual-direction.md), [verification protocol](refactor/verification.md)
+and [YouTrack backlog](refactor/backlog.md). Follow
+[YR-1](https://arz.youtrack.cloud/issue/YR-1) for live progress.
+The [execution report](refactor/execution.md) records the measurements, remaining
+release checks, [world comparisons](../reports/refactor-2026-12-11/gallery.html) and changed files.
+
+## Reference history
+
+The earlier reference review used `WORLD_GEN_VERSION = 26` and the
+editor and rendering sources from 2026-09-26. The map editor, liminal-horror, lighting and
 furniture entries were updated on 2026-10-02 (`WORLD_GEN_VERSION = 28`) for
 the twelve liminal kind-lab prototypes and their prop packs.
 

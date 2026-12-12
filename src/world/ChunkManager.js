@@ -371,6 +371,8 @@ export class ChunkManager {
   }
 
   reset() {
+    // Distinguish even a same-seed restart from the previous residents.
+    this.worldRevision = (this.worldRevision ?? 0) + 1
     for (const c of this.chunks.values()) c.dispose()
     this.chunks.clear()
     this.lightGrid.reset()
@@ -657,7 +659,8 @@ export class ChunkManager {
 
   // Per-frame streaming around the player. `pcy` is the player's floor index;
   // layers within LOAD_RADIUS_Y stream alongside the XZ ring.
-  update(px, pz, pcy = 0) {
+  update(px, pz, pcy = 0, preparing = false) {
+    const updateStart = this.measureStreaming ? performance.now() : 0
     // Tile-bake probe (§9.7), rebuilt whenever the config or seed identity
     // changes (Engine assigns cm.config directly). Null for the legacy 5.
     if (this._probeConfig !== this.config || this._probeSeed !== this.seed) {
@@ -763,8 +766,12 @@ export class ChunkManager {
     // that overran the budget it only keeps its cursor moving; the chunks it
     // bakes are a load radius away, deep in the fog, and the full slice
     // resumes on the first frame that streams nothing heavy.
-    this.lightGrid.update(spent >= buildBudget ? gridBudget * LIGHT_GRID_BUSY_SHARE : gridBudget)
+    // A cold prewarm completes the resident set before solving any row.
+    // Otherwise machine speed decides which partial neighbourhood contributes
+    // to the first GI solve, even with the synchronous loading path.
+    if (!preparing) this.lightGrid.update(spent >= buildBudget ? gridBudget * LIGHT_GRID_BUSY_SHARE : gridBudget)
     this._updateSight(px, pz, pcy)
+    if (this.measureStreaming) this.lastStream = { built, ms: performance.now() - updateStart }
   }
 
   // District planning ahead of a queued build (pipeline.js): whether the
@@ -910,7 +917,7 @@ export class ChunkManager {
   // the player (MAX_BUILDS_PER_FRAME only amortises steady-state walking; a
   // fresh level otherwise streams ~240 chunks over ~1s of gameplay).
   prewarm(px, pz, pcy = 0) {
-    this.update(px, pz, pcy)
+    this.update(px, pz, pcy, true)
     while (this.queue.length) this._buildNext()
     // Nothing is amortised here: an unload update() left for a later frame
     // (a prewarm over a live world, capture replay) happens now.
@@ -924,6 +931,62 @@ export class ChunkManager {
     // prewarm drains outside update()'s per-frame budget; seal the resulting
     // resident set so the first gameplay frame remains a steady-state update.
     this._streamPlanChunkCount = this.chunks.size
+  }
+
+  // The same queue and row-resumable lighting jobs as prewarm. Yield only
+  // between complete units. Never let a superseded job touch new residents.
+  async prewarmSliced(px, pz, pcy, {
+    active, yieldTask, onSlice, staged = false, budget = 8, now = () => performance.now(),
+  }) {
+    const revision = this.worldRevision
+    const valid = () => active() && revision === this.worldRevision
+    if (!valid()) return false
+    let start = now()
+    this.update(px, pz, pcy, true)
+    // Trial only. Keep the entire playable floor, two rings above and
+    // below, every vertical opening, its halo, and all discovered structure
+    // participants. A missing or unknown priority never qualifies for deferral.
+    const openings = new Set()
+    const required = r => r.structureRequest || r.floorPriority !== 2 ||
+      Math.max(Math.abs(r.cx - this._streamPcx), Math.abs(r.cz - this._streamPcz)) <= 2 || openings.has(r.key)
+    if (staged) {
+      for (const r of this.queue) {
+        if (r.floorPriority !== 1) continue
+        for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) {
+          openings.add(chunkKey3(r.cx + x, r.cy, r.cz + z))
+        }
+      }
+    }
+    while (this.queue.length) {
+      if (staged && !required(this.queue[0])) {
+        const next = this.queue.findIndex(required)
+        if (next < 0) break
+        this.queue.unshift(this.queue.splice(next, 1)[0])
+      }
+      const head = this.queue[0]
+      if (this._planPending(head)) this._stepPlan(head)
+      else this._buildNext()
+      if (now() - start >= budget) {
+        onSlice('chunks', now() - start, this.queue.length)
+        await yieldTask()
+        if (!valid()) return false
+        start = now()
+      }
+    }
+    if (this._unloadDeferred) {
+      this._unloadDeferred = false
+      this._unloadOutsideStreamingBounds(this._streamPcx, this._streamPcy, this._streamPcz)
+    }
+    this._streamPlanChunkCount = this.queue.length ? null : this.chunks.size
+    onSlice('chunks', now() - start, 0)
+    while (this.lightGrid.pending) {
+      await yieldTask()
+      if (!valid()) return false
+      start = now()
+      this.lightGrid.update(budget, now)
+      onSlice('lighting', now() - start, this.lightGrid.pending)
+    }
+    return valid()
   }
 
   // --- Cross-floor visibility (v8) ---

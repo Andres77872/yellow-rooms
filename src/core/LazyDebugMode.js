@@ -1,4 +1,9 @@
-const loadDebugMode = () => import('../debug/DebugMode.js')
+import { loadOptionalMaps } from '../world/families/optionalMaps.js'
+
+const loadDebugMode = async () => {
+  await loadOptionalMaps()
+  return import('../debug/DebugMode.js')
+}
 
 // Small production-shell for the developer tools. Keeping the dynamic import
 // here prevents DebugMode (and its world-map/editor dependencies) from joining

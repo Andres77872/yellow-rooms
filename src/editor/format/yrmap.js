@@ -307,6 +307,16 @@ export async function encodeMapFile(map, { compress = true } = {}) {
   const payload = serializeMap(map)
   const useGzip = compress && hasCompression()
   const body = useGzip ? await pipeThrough(payload, CompressionStream) : payload
+  return wrapPayload(body, useGzip)
+}
+
+// Browser shutdown cannot wait for CompressionStream. Use the existing raw
+// container so a checkpoint also opens in older versions of the editor.
+export function encodeRawMapFile(map) {
+  return wrapPayload(serializeMap(map), false)
+}
+
+function wrapPayload(body, useGzip) {
   const w = new ByteWriter(body.length + 8)
   for (const b of MAGIC) w.u8(b)
   w.u8(CONTAINER_VERSION)

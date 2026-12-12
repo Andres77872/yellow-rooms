@@ -63,6 +63,9 @@ export const EDITOR_CSS = `
   .edt-brand-mark { display: grid; place-items: center; width: 28px; height: 28px; border-radius: var(--r-2);
     background: var(--gold); color: var(--ink); font: 700 12px/1 var(--font-data); letter-spacing: .5px; }
   .edt-brand-text { font-size: var(--fs-label); letter-spacing: 1.5px; text-transform: uppercase; color: var(--text-2); }
+  .edt-save { white-space: nowrap; color: var(--text-2); font-size: 12px; }
+  .edt-save:is([data-state=dirty],[data-state=conflict],[data-state=failed]) { color: var(--accent-strong); }
+  .edt-appbar { overflow-x: auto; }
   .edt-docname { flex: 0 1 200px; min-width: 90px; height: 28px; font: var(--fs-label) var(--font-ui); }
   .edt-modeswitch { display: flex; flex: 0 0 auto; border: 1px solid var(--border-strong); border-radius: var(--r-2); overflow: hidden; }
   .edt-mode-btn { background: var(--bg-2); color: var(--text-3); border: 0; padding: 0 var(--s-5); height: 28px;
@@ -163,10 +166,10 @@ export const EDITOR_CSS = `
     background: var(--bg-1); border-left: 1px solid var(--border-strong); }
   .edt-tabs { display: flex; gap: 1px; padding: var(--s-3) var(--s-3) 0; border-bottom: 1px solid var(--border-strong);
     flex: 0 0 auto; overflow-x: auto; scrollbar-width: none; }
-  .edt-tab { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  .edt-tab { flex: 1 0 auto; min-width: max-content; display: flex; flex-direction: column; align-items: center; gap: 2px;
     padding: var(--s-2) 2px var(--s-3); background: transparent; color: var(--text-3); border: 0;
     border-bottom: 2px solid transparent; cursor: pointer; font: 600 11px var(--font-ui); letter-spacing: .2px; }
-  .edt-tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .edt-tab span { white-space: nowrap; }
   .edt-tab:hover { color: var(--text); background: var(--bg-2); }
   .edt-tab.edt-on { color: var(--accent-strong); border-bottom-color: var(--gold); }
   .edt-tabpanels { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }

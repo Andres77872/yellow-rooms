@@ -1,3 +1,5 @@
+import { DocumentStore } from './documentStore.js'
+import { confirmDialog } from './ui/overlay.js'
 import { EditorMap, seedFromText } from './EditorMap.js'
 import { decodeMapFile, encodeMapFile } from './format/yrmap.js'
 import { regenerateRoom, removeRoom } from './roomBuilder.js'
@@ -50,7 +52,6 @@ import {
 import { findNearestInWorld, stampRecipeIntoDocument } from './catalogLab.js'
 
 const FACING_LABEL = ['+z', '−z', '+x', '−x']
-const AUTOSAVE_KEY = 'yr-editor-autosave-v1'
 const NOTICE_MS = 3200
 const REAUDIT_MS = 450
 
@@ -138,6 +139,10 @@ export class EditorApp {
     this._bindDrop()
     this.panel.refresh()
     this._restoreAutosave()
+    window.addEventListener('pagehide', () => this._checkpoint())
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this._checkpoint()
+    })
     requestAnimationFrame(this._frame)
   }
 
@@ -181,8 +186,17 @@ export class EditorApp {
     this._needsDraw = true
   }
 
-  onDocumentChanged() {
+  renameDocument(name) {
+    const value = name.trim() || 'untitled'
+    if (value === this.map.meta.name) return
+    this.map.meta.name = value
+    this.onDocumentChanged()
+  }
+
+  onDocumentChanged({ relight = null } = {}) {
     this.revision++
+    this._retireResults()
+    this.sim.relight = relight
     this.invalidate()
     this.panel.refresh()
     this._scheduleAutosave()
@@ -190,6 +204,12 @@ export class EditorApp {
   }
 
   _documentReplaced() {
+    this._importId = null
+    this.store.reset()
+    this._retireResults()
+    this.mode = 'document'
+    this._previewWindow = null
+    this.inspect = null
     this.revision++
     this.review = { ...this.review, structure: null, doc: null, diff: null }
   }
@@ -210,44 +230,14 @@ export class EditorApp {
     if (seedFromText(this.world.seedText) !== seed >>> 0) this.world.seedText = `#${seed >>> 0}`
   }
 
-  // --- autosave (page reloads must never lose work) --------------------------
-
-  _scheduleAutosave() {
-    clearTimeout(this._autosaveTimer)
-    this._autosaveTimer = setTimeout(() => this._autosave(), 800)
+  get store() {
+    return this._store ??= new DocumentStore(this)
   }
 
-  async _autosave() {
-    this.autosaveState = { state: 'saving', at: Date.now() }
-    try {
-      const bytes = await encodeMapFile(this.map)
-      let bin = ''
-      for (let i = 0; i < bytes.length; i += 0x8000) {
-        bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-      }
-      localStorage.setItem(AUTOSAVE_KEY, btoa(bin))
-      this.autosaveState = { state: 'saved', at: Date.now() }
-    } catch {
-      // Storage quota / private mode — the explicit export path still works.
-      this.autosaveState = { state: 'failed', at: Date.now() }
-    }
-  }
-
-  async _restoreAutosave() {
-    // Decoding is async: an edit or new document made meanwhile wins.
-    const bootMap = this.map
-    const bootRevision = this.revision
-    try {
-      const b64 = localStorage.getItem(AUTOSAVE_KEY)
-      if (!b64) return
-      const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
-      const map = await decodeMapFile(bytes)
-      if (this.map !== bootMap || this.revision !== bootRevision) return
-      this._adoptMap(map)
-    } catch {
-      // Corrupt/old autosave — start fresh rather than blocking boot.
-    }
-  }
+  _scheduleAutosave() { this.store.changed() }
+  _autosave() { return this.store.save() }
+  _checkpoint() { this.store.checkpoint() }
+  _restoreAutosave() { return this.store.restore() }
 
   _adoptMap(map) {
     this.map = map
@@ -320,10 +310,11 @@ export class EditorApp {
     const a = this.autosaveState
     const t = a.at ? new Date(a.at) : null
     const hhmm = t ? `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}` : ''
-    const save = this.readOnly ? 'read-only'
-      : a.state === 'saving' ? 'saving…'
-        : a.state === 'saved' ? `autosaved ${hhmm}`
-          : a.state === 'failed' ? 'autosave failed — export!' : 'autosave on'
+    const save = this.readOnly ? 'read-only' : ({
+      dirty: 'unsaved changes', recovered: 'recovered previous save',
+      conflict: 'changed in another tab — export!', saving: 'saving…',
+      saved: `autosaved ${hhmm}`, failed: 'autosave failed — export!',
+    })[a.state] ?? 'autosave on'
     this.ui?.status.update({
       mode: this.readOnly ? 'EXPLORE' : 'DOCUMENT',
       floor: `cy ${this.floor}`,
@@ -600,6 +591,11 @@ export class EditorApp {
   // Floor navigation is view state: it never dirties the document.
   setFloor(cy) {
     if (!Number.isInteger(cy)) return
+    if (this.floor !== cy && this.sim) {
+      // Keep multi-storey paths and distance fields across navigation.
+      this.sim.light = this.sim.isovist = null
+      if (this.readOnly) this.sim.report = null
+    }
     this.floor = cy
     this.preview?.onFloorChanged()
     this.panel.refresh()
@@ -613,6 +609,7 @@ export class EditorApp {
     if (this.preview && center) {
       this.preview.orbit.tx = (gx + 0.5) * CELL
       this.preview.orbit.tz = (gz + 0.5) * CELL
+      this.preview.invalidate?.()
     }
     this.flash = { gx, gz, cy: this.floor, at: performance.now() }
     this.invalidate()
@@ -1137,10 +1134,8 @@ export class EditorApp {
     }
     const r = relightByCircuits(this.map, this.floor, { seed: (this.revision % 997) + 1, grain })
     if (!r) return
-    this.sim.relight = { grain, ...r, cy: this.floor }
-    this.sim.light = null
     this.notify(`relight (${grain}): dark ${(r.before.darkness * 100).toFixed(0)}%→${(r.after.darkness * 100).toFixed(0)}% · Moran ${r.before.clustering.toFixed(2)}→${r.after.clustering.toFixed(2)} · same ${r.budget} dead fixtures`)
-    this.onDocumentChanged()
+    this.onDocumentChanged({ relight: { grain, ...r, cy: this.floor } })
   }
 
   // --- explore mode (world debugger) -----------------------------------------
@@ -1148,7 +1143,6 @@ export class EditorApp {
   _openWorld(seedText, family) {
     if (!this.explorer || !this.explorer.sameWorld(seedText, family)) {
       this.explorer = new WorldSource({ seedText, family })
-      this.sim = { ...this.sim, distance: null, path: null, a: null, b: null, isovist: null, light: null, report: null }
       this.inspect = null
     }
   }
@@ -1159,6 +1153,7 @@ export class EditorApp {
   enterExplore() {
     this._openWorld(this.world.seedText, this.world.family)
     const wasExplore = this.mode === 'explore'
+    this._retireResults()
     this.mode = 'explore'
     this.select(null)
     if (!wasExplore) this.notify(`exploring ${this.explorer.meta.name} (read-only) — E returns to the document`)
@@ -1172,6 +1167,7 @@ export class EditorApp {
   exitExplore() {
     if (this.mode !== 'explore') return
     this.mode = 'document'
+    this._retireResults()
     this._previewWindow = null
     this.preview?.sync(null)
     this.preview?.fit()
@@ -1307,6 +1303,9 @@ export class EditorApp {
   }
 
   runDistance(p) {
+    this.sim.distance = null
+    this.invalidate()
+    this.panel.refresh()
     const t0 = performance.now()
     const start = { gx: p.gx, gz: p.gz, cy: this.floor }
     const box = this.simBox(start)
@@ -1402,8 +1401,12 @@ export class EditorApp {
     return { x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1, y0: this.floor, y1: this.floor }
   }
 
+  _retireResults() {
+    this.sim = { ...this.sim, distance: null, path: null, a: null, b: null, isovist: null, light: null, report: null, relight: null }
+  }
+
   clearSim() {
-    this.sim = { ...this.sim, distance: null, path: null, a: null, b: null, isovist: null, light: null, report: null }
+    this._retireResults()
     this.panel.refresh()
     this.invalidate()
   }
@@ -1424,7 +1427,6 @@ export class EditorApp {
     this.floor = 0
     this.selectedStructureKey = null
     this.select(null)
-    try { localStorage.removeItem(AUTOSAVE_KEY) } catch { /* ignore */ }
     this.preview?.sync(null)
     this.preview?.setHighlight(null)
     this.onDocumentChanged()
@@ -1478,9 +1480,9 @@ export class EditorApp {
       this.view2d.canvas.style.display = 'none'
       this.preview = new Preview3D(this, this.planEl)
       this.map.takeDirty()
-      if (this.previewMode) this.preview.setMode(this.previewMode)
       if (!this.previewCeiling) this.preview.setCeiling(false)
-      this.preview.sync(null)
+      if (this.previewMode && this.previewMode !== this.preview.mode) this.preview.setMode(this.previewMode)
+      else this.preview.sync(null)
       this.preview.fit()
       const s = this.selectedStructure()
       if (s) {
@@ -1497,8 +1499,8 @@ export class EditorApp {
   }
 
   async exportMap() {
-    const bytes = await encodeMapFile(this.map)
     const name = (this.map.meta.name || 'untitled').replace(/[^\w.-]+/g, '_')
+    const bytes = await encodeMapFile(this.map)
     const blob = new Blob([bytes], { type: 'application/octet-stream' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -1513,10 +1515,24 @@ export class EditorApp {
   }
 
   async _loadFile(file) {
+    const request = this._importId = Symbol()
+    const start = this.revision
     try {
-      this._adoptMap(await decodeMapFile(await file.arrayBuffer()))
+      const map = await decodeMapFile(await file.arrayBuffer())
+      if (request !== this._importId) return
+      if (start !== this.revision) {
+        const before = this.revision
+        const replace = await confirmDialog({
+          title: 'Replace newer edits?',
+          body: 'The current map changed while the file was loading. Importing will discard those changes.',
+          confirmLabel: 'Replace edits', cancelLabel: 'Keep editing',
+        })
+        if (!replace || request !== this._importId || before !== this.revision) return
+      }
+      this._adoptMap(map)
       this._scheduleAutosave()
     } catch (err) {
+      if (request !== this._importId) return
       this.notify(`import failed: ${err.message}`)
       console.error(err)
     }

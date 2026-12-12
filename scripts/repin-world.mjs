@@ -197,7 +197,7 @@ const filled = (digests) => digests != null && Object.values(digests).every((d) 
 function printPins(asVersion = null) {
   const args = [AUDIT_SCRIPT, '--print-pins']
   if (asVersion !== null) args.push('--as-version', String(asVersion))
-  const res = spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 64 << 20 })
+  const res = runChild(args, 64 << 20)
   if (res.status !== 0) {
     throw new Error(`audit-worldgen --print-pins failed (${res.status}):\n${res.stderr}`)
   }
@@ -544,8 +544,12 @@ function rewriteManifest(text, manifest, digests) {
   return `${header.length ? `${header.join('\n')}\n` : ''}export default Object.freeze(${lit(next)})\n`
 }
 
-function runChild(args) {
-  return spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', maxBuffer: 256 << 20 })
+function runChild(args, maxBuffer = 256 << 20) {
+  const result = spawnSync(process.execPath, args, { cwd: ROOT, encoding: 'utf8', maxBuffer })
+  // A blocked spawn can return status 0 and no stdout. Report the original
+  // operating-system error before attempting to parse a missing digest.
+  if (result.error) throw result.error
+  return result
 }
 
 // Step E, second half: the audit's own validateActivationEvidence verdicts.

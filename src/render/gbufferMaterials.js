@@ -687,6 +687,18 @@ function emissiveMaterial(colorLinear, instanced, tinted = false, troffer = fals
 // family switch at the title screen). Each albedo gets a companion detail map
 // derived from the same seeded canvas.
 const TEXTURE_CACHE = new WeakMap()
+
+export function cachedArt(renderer) {
+  const owner = TEXTURE_CACHE.get(renderer)
+  if (!owner) return []
+  const out = [...owner.sets.values()].flatMap(set => Object.values(set))
+  for (const { arrays } of owner.arrays ?? []) {
+    for (const slot of ['floor', 'wall', 'ceiling']) out.push(arrays[slot].map, arrays[slot].detail)
+  }
+  for (const { atlas } of owner.decals ?? []) out.push(atlas.texture)
+  return out
+}
+
 const MATERIAL_OWNERS = new WeakMap()
 
 function familyTextures(renderer, family) {
@@ -766,7 +778,20 @@ export function applyFamilyMaterials(materials, renderer, family, world = null) 
     materials.doorLeaf.uniforms.uLeafFinish.value = leaf.finish
     materials.doorLeaf.uniforms.uLeafRust.value = leaf.rust
   }
-  if (world) applyWorldSurfaces(materials, renderer, family, world)
+  if (world) {
+    applyWorldSurfaces(materials, renderer, family, world)
+    const owner = TEXTURE_CACHE.get(renderer)
+    // Refresh the family LRU. Do not evict from underneath a second material set.
+    owner.sets.delete(family)
+    owner.sets.set(family, tex)
+    if (owner.references === 1) {
+      while (owner.sets.size > Math.max(1, world.capacity ?? ARRAY_CACHE_SIZE)) {
+        const [old, textures] = owner.sets.entries().next().value
+        for (const t of Object.values(textures)) t?.dispose()
+        owner.sets.delete(old)
+      }
+    }
+  }
   return pal
 }
 
@@ -789,7 +814,6 @@ function worldArrays(renderer, family, seed, size) {
   const set = worldSurfaceSet(family, seed)
   const arrays = buildSurfaceArrays(set, { size, aniso: renderer.capabilities.getMaxAnisotropy(), glossOf })
   owner.arrays.push({ key, arrays })
-  while (owner.arrays.length > ARRAY_CACHE_SIZE) disposeSurfaceArrays(owner.arrays.shift().arrays)
   return arrays
 }
 
@@ -806,21 +830,28 @@ function worldDecals(renderer, family, seed, size) {
     owner.decals.push(hit)
     return hit.atlas
   }
-  const atlas = buildDecalAtlas(family, seed, { size: size * 4, aniso: renderer.capabilities.getMaxAnisotropy() })
+  const atlas = buildDecalAtlas(family, seed, { size, aniso: renderer.capabilities.getMaxAnisotropy() })
   owner.decals.push({ key, atlas })
-  while (owner.decals.length > ARRAY_CACHE_SIZE) owner.decals.shift().atlas.texture.dispose()
   return atlas
 }
 
 // Bind one world's surface set to the three architecture materials, and its
 // decal atlas to the decal plates.
-export function applyWorldSurfaces(materials, renderer, family, { seed = 0, size = 256 } = {}) {
+export function applyWorldSurfaces(materials, renderer, family, {
+  seed = 0, size = 256, decalSize = size * 4, capacity = ARRAY_CACHE_SIZE,
+} = {}) {
   if (materials.decal) {
-    const atlas = worldDecals(renderer, family, seed, size)
+    const atlas = worldDecals(renderer, family, seed, decalSize)
     materials.decal.uniforms.tDecal.value = atlas.texture
     materials.decal.userData.decalAverages = atlas.averages
   }
   const arrays = worldArrays(renderer, family, seed, size)
+  const owner = TEXTURE_CACHE.get(renderer)
+  if (owner.references === 1) {
+    const limit = Math.max(1, capacity)
+    while (owner.arrays.length > limit) disposeSurfaceArrays(owner.arrays.shift().arrays)
+    while (owner.decals?.length > limit) owner.decals.shift().atlas.texture.dispose()
+  }
   const slots = [['carpet', 'floor'], ['stairTread', 'floor'], ['wallpaper', 'wall'], ['ceiling', 'ceiling']]
   for (const [name, slot] of slots) {
     if (!materials[name]) continue

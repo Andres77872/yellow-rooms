@@ -48,6 +48,20 @@ describe('deterministic capture descriptor', () => {
     expect(JSON.parse(JSON.stringify(c))).toEqual(c)
   })
 
+  it('pins the strict frame, rejects settings drift before mutation and never persists a look', () => {
+    const e = fakeEngine()
+    const strict = JSON.parse(JSON.stringify(captureState(e, { strict: true, frame: 7 })))
+    const bad = structuredClone(strict)
+    bad.quality.renderScale = 0.5
+    expect(() => applyCapture(e, bad)).toThrow(/quality/)
+    expect(e.controller.teleport).not.toHaveBeenCalled()
+    applyCapture(e, strict)
+    expect(e.deferred.captureFrame).toBe(7)
+    expect(e._applySetting).not.toHaveBeenCalled()
+    e.deferred.lightingPending = true
+    expect(() => applyCapture(e, strict)).toThrow(/settled/)
+  })
+
   it('replays into the same world without rebuilding it and freezes time', () => {
     const e = fakeEngine()
     const desc = captureState(e)

@@ -60,12 +60,12 @@ export function buildSimPanel(app) {
   probeSec.body.appendChild(probeSeg.el)
   const radius = slider({
     label: 'world radius', min: 1, max: 6, step: 1, value: app.sim.radius, fmt: 0,
-    onInput: (v) => { app.sim.radius = v },
+    onInput: (v) => { app.sim.radius = v; app.clearSim() },
     tip: 'Explore mode only: chunks generated around the probe for distance / path (the document is used whole).',
   })
   const floors = slider({
     label: 'floors ±', min: 0, max: 4, step: 1, value: app.sim.floors, fmt: 0,
-    onInput: (v) => { app.sim.floors = v },
+    onInput: (v) => { app.sim.floors = v; app.clearSim() },
     tip: 'Storeys above and below the current floor that the walk field may use (via stairs).',
   })
   probeSec.body.append(radius.el, floors.el)

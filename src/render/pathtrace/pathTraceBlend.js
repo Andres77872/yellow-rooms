@@ -391,6 +391,7 @@ export class PathTraceBlend {
   // traced-frame texture. In-flight frames of the old size are refused.
   setTraceSize(width, height) {
     if (width === this.traceWidth && height === this.traceHeight) return false
+    this.resetHistory()
     this.traceWidth = width
     this.traceHeight = height
     for (const rt of this.snapRTs) rt.dispose()
@@ -449,9 +450,8 @@ export class PathTraceBlend {
   accept(slot, data, width, height, { continued = false, samples = 1 } = {}) {
     const s = this.slots[slot]
     const valid = s && s.state === 'pending' && width === this.traceWidth && height === this.traceHeight
-    if (!valid || data.length < width * height * 4) {
+    if (!valid || !(data instanceof Float32Array) || data.length < width * height * 4) {
       this.stats.rejected++
-      if (s && s.state === 'pending') s.state = 'free'
       return false
     }
     if (this._current >= 0 && this._current !== slot) this.slots[this._current].state = 'free'
@@ -478,7 +478,10 @@ export class PathTraceBlend {
   resetHistory() {
     this.accumUniforms.uHasHist.value = 0
     this.accumUniforms.uHasTrace.value = 0
-    if (this._current >= 0) this.slots[this._current].state = 'free'
+    for (const s of this.slots) s.state = 'free'
+    this._reserved = -1
+    this._captured = null
+    this.onReset?.()
     this._current = -1
     this._pendingFilter = false
   }
@@ -516,6 +519,7 @@ export class PathTraceBlend {
   // DeferredRenderer hook: runs right after the lighting pass, with litRT
   // holding the raster lighting.
   render(deferred) {
+    this.beforeBlend?.()
     const r = deferred.renderer
     const w = deferred.gBuffer.width
     const h = deferred.gBuffer.height
