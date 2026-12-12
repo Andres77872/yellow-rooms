@@ -8,6 +8,7 @@ import {
   SENS_MIN,
   dynamicResEnabled,
 } from '../core/Settings.js'
+import { allowsInk, blurBlock, usesSignal } from '../render/lookAccess.js'
 import { LOOK_ORDER, LOOK_PROFILES } from '../render/lookProfile.js'
 import {
   PRESET_CHOICES,
@@ -94,7 +95,7 @@ export const SETTINGS_HTML = `
   <label title="${FRAME_LIMIT_HINT}">FRAME RATE LIMIT <select data-k="fps">${frameLimitOpts}</select></label>
   <label title="${FPS_MONITOR_HINT}">FPS MONITOR <select data-k="fpsMon">${fpsMonitorOpts}</select></label>
   <div class="group">ACCESSIBILITY</div>
-  <label title="Keeps flickering lights under 3 flashes per second and a 10% brightness change">
+  <label title="Reduces lamp flicker and replaces animated static during transitions and death with a steady fade">
     REDUCE FLICKER (PHOTOSENSITIVITY) <input type="checkbox" data-k="flicker"></label>
   <label>HIGH CONTRAST HUD <input type="checkbox" data-k="contrast"></label>
   <label>FOOTSTEP CAPTIONS <input type="checkbox" data-k="captions"></label>
@@ -113,6 +114,13 @@ export const SETTINGS_HTML = `
       <output class="val" data-k="rscaleVal"></output>
     </span></label>
     <label>WORLD DETAIL <select data-k="worldDetail">${worldDetailOpts}</select></label>
+    <label>ROOM SURFACES <select data-k="surfaces">
+      <option value="auto">AUTO</option><option value="low">256 PX</option><option value="high">512 PX</option>
+    </select></label>
+    <label>SIGNS &amp; DECALS <select data-k="decals">
+      <option value="auto">AUTO</option><option value="low">1024 PX</option><option value="high">2048 PX</option>
+    </select></label>
+    <small class="reason">Surface and sign changes apply on the next level or restart.</small>
     <label>AMBIENT OCCLUSION <select data-k="ao">${tierOpts}</select></label>
     <label>LAMP SHADOWS <select data-k="shadow">${shadowTierOpts}</select></label>
     <label>FLASHLIGHT SHADOWS <select data-k="flashq">${tierOpts}</select></label>
@@ -168,6 +176,8 @@ const WIRE = [
   ['fxaa', 'change', 'fxaa', (el) => el.checked],
   ['bob', 'change', 'bob', (el) => el.checked],
   ['camfx', 'change', 'cameraFx', (el) => el.checked],
+  ['surfaces', 'change', 'surfaceDetail', (el) => el.value],
+  ['decals', 'change', 'decalDetail', (el) => el.value],
   ['sensor', 'change', 'sensor', (el) => el.value],
   ['noise', 'change', 'noise', (el) => el.value],
   ['out', 'change', 'outline', (el) => el.checked],
@@ -242,27 +252,43 @@ export class SettingsBlock {
     this.el.contrast.checked = s.get('highContrastHud')
     this.el.captions.checked = s.get('pursuitCaptions')
     const look = LOOK_PROFILES[s.get('look')]
+    // Keep each constraint next to its control. The live summary announces
+    // state changes to a screen reader even though disabled controls skip Tab.
     const reasons = []
-    const effective = (control, key, why) => {
+    const explain = (control, why) => {
       control.disabled = !!why
-      control.checked = !why && s.get(key)
       control.title = why || ''
       if (why) reasons.push(why)
+      const row = control.closest?.('label')
+      if (!row) return
+      let note = row.nextElementSibling
+      if (!note?.classList.contains('reason')) {
+        note = document.createElement('small')
+        note.className = 'reason'
+        note.id = `${row.closest('.panel').id}-why-${control.dataset.k}`
+        row.after(note)
+      }
+      note.textContent = why || ''
+      note.hidden = !why
+      if (why) control.setAttribute('aria-describedby', note.id)
+      else control.removeAttribute('aria-describedby')
     }
-    const blurReason = !look?.motion.blur ? 'Motion blur needs Camcorder.'
-      : !s.get('cameraFx') ? 'Motion blur needs Camera FX.'
-      : ['low', 'off'].includes(s.get('shadowQuality')) ? 'Motion blur needs Medium or higher lamp shadows.' : ''
-    effective(this.el.mblur, 'motionBlur', blurReason)
-    effective(this.el.fxaa, 'fxaa', look?.signal.enabled && 'Camcorder uses the tape signal instead of FXAA.')
-    effective(this.el.out, 'outline', !look?.outline && 'Ink outline needs Classic.')
-    if (dynresFixed) reasons.push(`Dynamic resolution is ${this.el.dynres.title.toLowerCase()}.`)
+    const effective = (control, key, why) => {
+      explain(control, why)
+      control.checked = !why && s.get(key)
+    }
+    effective(this.el.mblur, 'motionBlur', blurBlock(look, s.get('cameraFx'), s.get('shadowQuality')))
+    effective(this.el.fxaa, 'fxaa', usesSignal(look) && 'Camcorder uses its tape signal in place of FXAA.')
+    effective(this.el.out, 'outline', !allowsInk(look) && 'Ink outline needs Classic.')
+    explain(this.el.dynres, this.el.dynres.title)
     this.el.bloom.checked = s.get('bloom')
     this.el.bob.checked = s.get('bob')
     this.el.camfx.checked = s.get('cameraFx')
     this.el.noise.value = s.get('noise')
     this.el.sensor.value = s.get('sensor')
-    this.el.sensor.disabled = s.get('noise') === 'off'
-    if (this.el.sensor.disabled) reasons.push('Noise Off disables camera texture.')
+    this.el.surfaces.value = s.get('surfaceDetail')
+    this.el.decals.value = s.get('decalDetail')
+    explain(this.el.sensor, s.get('noise') === 'off' && 'Noise Off disables camera texture.')
     this.el.map.checked = s.get('minimap')
     this.el.flicker.checked = s.get('reduceFlicker')
     this.el.expMaps.checked = s.get('experimentalMaps')
@@ -271,9 +297,9 @@ export class SettingsBlock {
     // the stored choice is kept for a browser that has it.
     const tracerOk = pathTracer?.ok !== false
     this.el.pathTracer.value = tracerOk ? s.get('pathTracer') : 'off'
-    this.el.pathTracer.disabled = !tracerOk
-    if (!tracerOk) reasons.push(pathTracer.reason)
-    this.el.effective.textContent = reasons.join(' ')
+    explain(this.el.pathTracer, !tracerOk && pathTracer.reason)
+    const message = reasons.join(' ')
+    if (this.el.effective.textContent !== message) this.el.effective.textContent = message
     this.el.pathTracerRow.title = tracerOk ? PATH_TRACER_HINT : `Unavailable: ${pathTracer.reason}`
   }
 }

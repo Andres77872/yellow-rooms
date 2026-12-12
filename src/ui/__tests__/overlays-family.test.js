@@ -133,9 +133,9 @@ describe('updateHud family chip', () => {
 describe('exit compass distance chip', () => {
   it('counts storeys for every family but the stairwell, which says only below / above (doc 04 §4.5)', () => {
     expect(exitDistText(12.4, 0, 'office')).toBe('12m')
-    expect(exitDistText(12.4, -2, 'office')).toBe('12m ▼2')
-    expect(exitDistText(7, 3, 'hotel')).toBe('7m ▲3')
-    expect(exitDistText(7, -1, 'train')).toBe('7m ▼1')
+    expect(exitDistText(12.4, -2, 'office')).toBe('12m · 2 floors below')
+    expect(exitDistText(7, 3, 'hotel')).toBe('7m · 3 floors above')
+    expect(exitDistText(7, -1, 'train')).toBe('7m · 1 floor below')
     expect(exitDistText(12.4, 0, 'stairwell')).toBe('12m')
     expect(exitDistText(12.4, -5, 'stairwell')).toBe('12m below')
     expect(exitDistText(12.4, 2, 'stairwell')).toBe('12m above')

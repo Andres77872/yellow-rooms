@@ -43,7 +43,8 @@ function signature(engine) {
   return {
     version: 1, build: import.meta.url.split('/').at(-1), backend: 'webgl2',
     backing: [d.gBuffer?.width ?? 0, d.gBuffer?.height ?? 0],
-    controls: ['look', 'cameraFx', 'sensor', 'noise', 'motionBlur', 'outline', 'dynamicRes', 'pathTracer']
+    landmarks: !!engine.materials?.carpet?.defines?.LANDMARK_TRIAL,
+    controls: ['look', 'cameraFx', 'sensor', 'noise', 'motionBlur', 'outline', 'dynamicRes', 'pathTracer', 'surfaceDetail', 'decalDetail']
       .map(k => engine.settings.get(k) ?? null),
     models: (engine.enemies ?? []).map(e => [e.modelState ?? null, actorNodes(e).length]),
     furniture: [...(engine.furnitureModels?.geometries?.keys() ?? [])].sort(),
@@ -67,16 +68,31 @@ function validateStrict(engine, desc) {
   if (JSON.stringify(desc.strict.signature) !== JSON.stringify(signature(engine))) {
     throw new Error('Incompatible capture build, backing size, controls or assets')
   }
-  if (!Number.isInteger(desc.strict.frame) || desc.strict.frame < 0 || !Number.isFinite(desc.time) ||
+  const tuple = (a, n) => Array.isArray(a) && a.length === n && a.every(Number.isFinite)
+  if (desc.schema !== CAPTURE_SCHEMA || typeof desc.strict.dipping !== 'boolean' ||
+      !tuple(desc.strict.camera, 7) || !tuple(desc.camera?.pos, 2) ||
+      ![desc.camera.yaw, desc.camera.pitch, desc.camera.fov].every(Number.isFinite) ||
+      !Number.isInteger(desc.camera.floor) || !Number.isFinite(desc.camera.y) ||
+      typeof desc.world?.seed !== 'string' || !desc.world.seed.trim() || typeof desc.world.family !== 'string' ||
+      !Number.isSafeInteger(desc.world.level) || desc.world.level < 1 || desc.camera.fov <= 0 || desc.camera.fov >= 180 ||
+      !Array.isArray(desc.strict.grade) || desc.strict.grade.length !== GRADE.length ||
+      desc.strict.grade.some(v => v != null && !Number.isFinite(v)) ||
+      !Array.isArray(desc.enemies) || !Array.isArray(desc.strict.bones) ||
+      desc.enemies.some(actor => !actor || !Number.isFinite(actor.yaw) || (actor.pos && !tuple(actor.pos, 3))) ||
+      !Number.isSafeInteger(desc.strict.frame) || desc.strict.frame < 0 || !Number.isFinite(desc.time) ||
       desc.enemies?.length !== (engine.enemies?.length ?? 0) ||
       desc.strict.bones?.length !== desc.enemies?.length ||
-      desc.strict.bones.some((pose, i) => pose.length !== actorNodes(engine.enemies[i]).length)) {
+      desc.strict.bones.some((pose, i) => !Array.isArray(pose) ||
+        pose.length !== actorNodes(engine.enemies[i]).length || pose.some(bone => !tuple(bone, 10)))) {
     throw new Error('Invalid strict camera or actor state')
   }
 }
 
 export function captureState(engine, { strict = false, frame = 0 } = {}) {
-  if (strict) assertReady(engine)
+  if (strict) {
+    assertReady(engine)
+    if (!Number.isSafeInteger(frame) || frame < 0) throw new Error('Invalid strict frame')
+  }
   const c = engine.controller
   const cam = engine.camera
   const d = engine.deferred
@@ -154,6 +170,17 @@ export function applyCapture(engine, desc, options = {}) {
   }
   if (options.freeze === false) throw new Error('Strict stills require freeze')
   validateStrict(engine, desc)
+  // A strict replay must never race an async optional-family import.
+  if (desc.world.family !== engine.state.mapFamily && engine._configFor) {
+    const f = engine._configFor(desc.world.family)
+    if (f.family !== desc.world.family || !engine.canReplayFamily(desc.world.family)) {
+      throw new Error('Incompatible capture family. Load that map before strict replay.')
+    }
+  }
+  engine._captureHistory ??= {
+    frame: engine.deferred.signalUniforms?.uFrame.value,
+    dropout: engine.deferred._dropoutNext, lastTime: engine.deferred._lastTime,
+  }
   try {
     const result = placeCapture(engine, desc, options)
     engine.deferred.captureFrame = desc.strict.frame % 4096

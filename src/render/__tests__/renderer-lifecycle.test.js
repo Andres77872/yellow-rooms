@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
+import { flickerProfile } from '../../world/lampCharacter.js'
 import { DeferredRenderer } from '../DeferredRenderer.js'
 import { GridLightTextures } from '../GridLightTextures.js'
 import { FrameGpuTimer, PassTimer } from '../PassTimer.js'
@@ -305,6 +306,22 @@ describe('skipped passes and the targets other passes still read', () => {
 })
 
 describe('NOISE setting', () => {
+  it('replaces animated death and transition static with a quiet fade for either comfort control', () => {
+    const d = makeDeferred()
+    const fx = d.gradeUniforms.animatedStatic
+    expect(fx.value).toBe(0)
+    d.setFlickerProfile(flickerProfile(false))
+    expect(fx.value).toBe(1)
+    d.setSignalAccess({ noise: false })
+    expect(fx.value).toBe(0)
+    d.setLook('camcorder')
+    expect(fx.value).toBe(0)
+    d.setFlickerProfile(flickerProfile(true))
+    d.setSignalAccess({ noise: true })
+    expect(fx.value).toBe(0)
+    d.dispose()
+  })
+
   it('gates the look sensor noise as well as the tape noise', () => {
     const d = makeDeferred()
     const g = d.gradeUniforms

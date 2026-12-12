@@ -62,6 +62,24 @@ describe('deterministic capture descriptor', () => {
     expect(() => applyCapture(e, strict)).toThrow(/settled/)
   })
 
+  it('rejects malformed strict state and different landmark bindings before moving the camera', () => {
+    const e = fakeEngine()
+    expect(() => captureState(e, { strict: true, frame: -1 })).toThrow(/frame/)
+    const record = captureState(e, { strict: true })
+    for (const change of [
+      r => { r.world.level = 0 }, r => { r.camera.y = Infinity }, r => { r.strict.bones = null },
+      r => { r.enemies = {} }, r => { r.camera.fov = 180 }, r => { r.strict.camera.pop() },
+    ]) {
+      const copy = structuredClone(record)
+      change(copy)
+      expect(() => applyCapture(e, copy)).toThrow(/Invalid strict/)
+    }
+    e.materials = { carpet: { defines: { LANDMARK_TRIAL: 1 } } }
+    expect(() => applyCapture(e, record)).toThrow(/Incompatible/)
+    expect(e.controller.teleport).not.toHaveBeenCalled()
+    expect(e._captureHistory).toBeUndefined()
+  })
+
   it('replays into the same world without rebuilding it and freezes time', () => {
     const e = fakeEngine()
     const desc = captureState(e)

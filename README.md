@@ -140,6 +140,18 @@ and capture replay also retain synchronous loading. See
 [Lighting & Rendering Pipeline](docs/lighting-pipeline.md) for the exact pass,
 detail-profile, instrumentation, and benchmark contracts.
 
+### Camera, readability and performance checks
+
+**Reduce Flicker** softens tube changes and replaces animated transition and death static with a steady fade.
+**Noise Off** also removes that static. For recording, **Camera Texture → Light** limits sensor noise and
+distress grain while preserving the vignette. **Footstep Captions** describes real footsteps above or below
+the player. The STARE prompt warns when keeping the beam on the Stalker will stop freezing it.
+Surface and decal detail can be set separately. They take effect on the next level load.
+
+[Verification results](docs/refactor/verification-results.md) include browser checks, the video comparison,
+measured resource limits and open device tests. In a local test build, `?landmarks=1` previews optional
+material treatments. Remove the parameter to get the normal materials. The trial does not edit saved maps.
+
 ### Experimental: WebGPU path tracer (off by default)
 
 Settings → ADVANCED SETTINGS → EXPERIMENTAL → **WEBGPU PATH TRACER** runs

@@ -16,7 +16,11 @@ import {
 } from '../world/constants.js'
 import { spawnHeading } from './spawnHeading.js'
 import { artBudget } from '../render/resources.js'
-import { applyFamilyMaterials, createGBufferMaterials, disposeGBufferMaterials } from '../render/gbufferMaterials.js'
+import { landmark } from '../world/landmark.js'
+import { activeArt, bindAppearance, setLandmarks } from '../render/worldAppearance.js'
+import { prelink } from '../render/prelink.js'
+import { createEntry, recordSlice, runSteps, uploadArt } from './loadSession.js'
+import { paintWorld, createGBufferMaterials, disposeGBufferMaterials } from '../render/gbufferMaterials.js'
 import { createGeometries, disposeGeometries } from '../render/geometries.js'
 import {
   createFurnitureModelLibrary,
@@ -279,7 +283,6 @@ export class Engine {
 
     this.deferred = new DeferredRenderer(renderer, scene, camera)
     // Window panes draw in the renderer's forward glass pass.
-    this.deferred.setGlassMaterial?.(this.materials.glass)
     // World-grid lighting: the ChunkManager's headless light lists and
     // cell-graph bounce become the renderer's GPU light source.
     this.deferred.bindLightGrid(this.cm.lightGrid)
@@ -592,16 +595,11 @@ export class Engine {
   // Link any program the scene now references before gameplay touches it.
   // Streaming reuses ~16 shared G-buffer materials, but the first GLB
   // furniture / enemy model draws used to compile synchronously mid-frame.
-  // compileAsync polls KHR_parallel_shader_compile where available; failures
-  // are non-fatal (the draw simply compiles on first use as before).
+  // Abort the non-blocking poll when this scene or display is retired.
   _precompile() {
-    const r = this.renderer
-    if (this._disposed || typeof r.compileAsync !== 'function') return
-    try {
-      return r.compileAsync(this.scene, this.camera).catch(() => {})
-    } catch {
-      /* compile on first use */
-    }
+    const entry = this._entry
+    return prelink(this.renderer, this.scene, this.camera,
+      () => !this._disposed && !this._graphicsState && (!entry || entry === this._entry))
   }
 
   // Lazy prop packs (§9.1): load the GLB packs a liminal family's props use,
@@ -694,6 +692,20 @@ export class Engine {
     return result
   }
 
+  // Optional appearance comparison, kept outside map data and settings.
+  setLandmarks(enabled) {
+    setLandmarks(this.materials, !!enabled)
+    this._invalidateIdleRender()
+  }
+
+  landmarkAt(chunk) {
+    return landmark(chunk.data)
+  }
+
+  canReplayFamily(family) {
+    return !isLiminal(family) || optionalMapsReady()
+  }
+
   capture(options) {
     return captureState(this, options)
   }
@@ -730,7 +742,14 @@ export class Engine {
 
   resumeFromCapture() {
     this.captureFrozen = false
-    if (this.deferred.captureFrame != null) {
+    if (this._captureHistory) {
+      const d = this.deferred
+      const previous = this._captureHistory
+      if (d.signalUniforms) d.signalUniforms.uFrame.value = previous.frame
+      d._dropoutNext = previous.dropout
+      d._lastTime = previous.lastTime
+      d._motionValid = false
+      this._captureHistory = null
       this.deferred.captureFrame = null
       this.deferred.setSensor(this.settings.get('sensor'))
       this.deferred.resetAdaptation()
@@ -808,11 +827,13 @@ export class Engine {
   // The world's seed also selects its surface set (world/surfaceSet.js): the
   // per-room floor/wall/ceiling finishes, painted fresh for every level (each
   // level is its own world). Touch devices paint at half resolution.
-  _applyFamilyVisuals(family) {
-    const budget = artBudget(this.touch, globalThis.navigator?.deviceMemory, this.settings.get('preset'))
-    const world = { seed: this.cm.seed, ...budget }
-    const pal = applyFamilyMaterials(this.materials, this.renderer, family, world)
-    this.deferred.applyPalette(pal)
+  _appearanceOptions() {
+    return { seed: this.cm.seed, ...artBudget(this.touch, globalThis.navigator?.deviceMemory,
+      this.settings.get('preset'), this.settings.get('surfaceDetail'), this.settings.get('decalDetail')) }
+  }
+
+  _applyFamilyVisuals(family, options = this._appearanceOptions()) {
+    const { palette: pal } = bindAppearance(this.renderer, this.deferred, this.materials, family, options)
     this.torchBounce.setAlbedo(this.deferred.familyAlbedo())
     this.renderer.setClearColor(pal.fog, 1)
   }
@@ -909,10 +930,8 @@ export class Engine {
       this.audio.start()
       if (!this.touch) this.controller.lock()
     }
-    const entry = {
-      level, family, started: performance.now(), phases: {}, interrupted: false,
-      slices: 0, longestSliceMs: 0, longSlices: [], mode: 'full',
-    }
+    const entry = createEntry(level, family)
+    this._directRequest = null
     this._entry = entry
     this._loading = true
     this.controller.suspended = true
@@ -928,10 +947,13 @@ export class Engine {
           if (!current()) return
         }
         if (propPacksOf(f).length) await settleWithin(this.ensureFamilyAssets(this._configFor(f).family), PACK_WAIT_MS)
+        if (!current()) return
         if (this._graphicsState) await this._waitForDisplay(entry)
         if (!current()) return
         entry.phases.assets = performance.now() - entry.started
-        const pending = build()
+        let pending
+        this._dispatchingEntry = true
+        try { pending = build() } finally { this._dispatchingEntry = false }
         if (pending?.then) await pending
         if (!current()) return
         if (this._graphicsState) await this._waitForDisplay(entry)
@@ -981,7 +1003,7 @@ export class Engine {
     return new Promise((resolve) => { entry.wake = resolve })
   }
 
-  async _prepareEntry(entry, sp, yaw) {
+  async _prepareEntry(entry) {
     const active = () => this._entry === entry && !this._disposed
     const yieldTask = async () => {
       if (globalThis.scheduler?.yield) await globalThis.scheduler.yield()
@@ -989,16 +1011,24 @@ export class Engine {
       if (active() && this._graphicsState) await this._waitForDisplay(entry)
     }
     entry.mode = 'sliced'
+    if (this.cm.retireResidents) {
+      await runSteps(entry, 'retire', this.cm.retireResidents(), { active, yieldTask })
+      if (!active()) return
+    }
+    const options = this._appearanceOptions()
+    const family = this.state.mapFamily
+    const steps = paintWorld(this.renderer, family, options)
+    const prepared = await runSteps(entry, 'art', steps, { active, yieldTask })
+    if (!active()) return
+    const t0 = performance.now()
+    const { sp, yaw } = this._initializeWorld({ ...options, prepared })
+    recordSlice(entry, 'setup', performance.now() - t0)
     await yieldTask()
     if (!active()) return
-    entry.phases.setup = performance.now() - entry.started
     const complete = await this.cm.prewarmSliced(sp.x, sp.z, 0, {
       active, yieldTask,
       onSlice: (phase, ms, pending) => {
-        entry.phases[phase] = performance.now() - entry.started
-        entry.slices++
-        entry.longestSliceMs = Math.max(ms, entry.longestSliceMs)
-        if (ms > 50 && entry.longSlices.length < 64) entry.longSlices.push({ phase, ms })
+        recordSlice(entry, phase, ms)
         if (this.ui.el?.transSub) this.ui.el.transSub.textContent =
           phase === 'chunks' ? `building rooms · ${pending} left` : `lighting rooms · ${pending} left`
       },
@@ -1009,14 +1039,36 @@ export class Engine {
     entry.readyChunks = this.cm.chunks.size
     this._presentLevel(sp, yaw)
     if (this.ui.el?.transSub) this.ui.el.transSub.textContent = 'adjusting the lights…'
-    await settleWithin(Promise.all([this._precompile(), this.deferred.whenLightingReady?.()]), 750)
+    const linkStart = performance.now()
+    const linked = Promise.all([this._precompile(), this.deferred.whenLightingReady?.()])
+      .then(([compiled]) => { if (active()) entry.compiled = compiled === true })
+      .catch(() => { if (active()) entry.compiled = false })
+    await runSteps(entry, 'uploads', uploadArt(this.renderer, activeArt(this.materials)), { active, yieldTask })
+    if (!active()) return
+    await settleWithin(linked, Math.max(0, 750 - (performance.now() - linkStart)))
+    entry.linkWaitMs = performance.now() - linkStart
+    entry.compileFallback = !entry.compiled
     await yieldTask()
     if (!active()) return
     entry.phases.compile = performance.now() - entry.started
+    const drawStart = performance.now()
     this.deferred.render(this._time)
-    entry.phases.draw = performance.now() - entry.started
+    recordSlice(entry, 'draw', performance.now() - drawStart)
+    if (this.deferred.flashShadowEnabled && !this.deferred.variant?.flashAnalytic) {
+      await yieldTask()
+      if (!active()) return
+      const start = performance.now()
+      this.deferred.warmFlashShadow()
+      recordSlice(entry, 'flash', performance.now() - start)
+    }
     await yieldTask()
-    if (active()) this._beginPlay()
+    if (!active()) return
+    if (this.renderer.getContext?.().isContextLost()) {
+      await this._waitForDisplay(entry)
+      if (!active()) return
+    }
+    this._beginPlay()
+    entry.phases.control = performance.now() - entry.started
   }
 
   // A failed _loadRun build leaves the phase it started from: put its panel back.
@@ -1039,9 +1091,14 @@ export class Engine {
   }
 
   startRun(seedText, family = this.state.mapFamily) {
+    if (this._disposed) return
+    if (this._loading && !this._dispatchingEntry) this.cancelEntry()
+    const request = this._directRequest = Symbol()
     if (isLiminal(family) && !optionalMapsReady() && this._experimentalMapsOn()) {
       return loadOptionalMaps().then(() => {
-        if (!this._disposed) return this.startRun(seedText, family)
+        if (!this._disposed && this._directRequest === request && !this._loading && !this._graphicsState) {
+          return this.startRun(seedText, family)
+        }
       })
     }
     seedText = (seedText || '').trim() || Math.random().toString(36).slice(2, 8)
@@ -1119,8 +1176,21 @@ export class Engine {
     if (this._entry) this._entry.building = true
     state.mapFamily = cm.config.mapFamily?.selected ?? 'office'
     cm.setSeed(hashStr(`${state.seedText}#${lvl}`))
-    // New world seed -> new surface set, before any chunk of it is meshed.
-    this._applyFamilyVisuals(state.mapFamily)
+    if (this._entry) {
+      Object.assign(this._entry, { seed: cm.seed, seedText: state.seedText, family: state.mapFamily, generator: cm.config.version })
+      if (cm.prewarmSliced && new URLSearchParams(globalThis.location?.search).get('entry') !== 'sync') {
+        return this._prepareEntry(this._entry)
+      }
+    }
+    const { sp, yaw } = this._initializeWorld()
+    cm.prewarm(sp.x, sp.z)
+    this._presentLevel(sp, yaw)
+  }
+
+  _initializeWorld(options) {
+    const { cm, state } = this
+    const lvl = state.level
+    this._applyFamilyVisuals(state.mapFamily, options)
     // Seed re-paces the ambient fake-outs; the family retargets the reverb
     // space + texture one-shots (sewer drips, tower wind...).
     this.audio.resetLevel(cm.seed, state.mapFamily)
@@ -1147,11 +1217,7 @@ export class Engine {
     const yaw = sp.yaw ?? Math.atan2(-(this.exitTarget.x - sp.x), -(this.exitTarget.z - sp.z))
     this.controller.teleport(sp.x, sp.z, 0, yaw)
     for (const enemy of this.enemies) enemy.reset(lvl, this.controller.pos)
-    if (this._entry && cm.prewarmSliced && new URLSearchParams(globalThis.location?.search).get('entry') !== 'sync') {
-      return this._prepareEntry(this._entry, sp, yaw)
-    }
-    cm.prewarm(sp.x, sp.z)
-    this._presentLevel(sp, yaw)
+    return { sp, yaw }
   }
 
   _presentLevel(sp, yaw) {
@@ -1176,7 +1242,7 @@ export class Engine {
   _loseGraphics(event) {
     event.preventDefault()
     if (this._disposed || this._graphicsState === 'lost') return
-    if (this.deferred.captureFrame != null) this.resumeFromCapture()
+    if (this._captureHistory) this.resumeFromCapture()
     this._graphicsState = 'lost'
     if (this._recording) this._recording.cancelled = true
     this.stopMeasurements()
@@ -1959,6 +2025,7 @@ export class Engine {
       this._updateCameraMatrices()
     }
 
+    const simulation = this._measurements && performance.now() - now
     // Once live, the path tracer draws on its own WebGPU canvas every frame
     // and the deferred frame is not submitted at all (the GPU is the
     // tracer's). Leaving PLAYING closes it first.
@@ -1970,6 +2037,7 @@ export class Engine {
         this._lastRenderAt = now
         this._hitch = true
         this.debug.update(now, true)
+        this._measurements?.frame(this, now, rafMs, true, simulation, performance.now() - now - simulation, 'viewer')
         return
       }
     }
@@ -1983,13 +2051,14 @@ export class Engine {
     // frame reads as the rate that actually reached the screen.
     if (!render) {
       this.debug.update(now, false)
-      this._measurements?.frame(this, now, rafMs, false)
+      this._measurements?.frame(this, now, rafMs, false, simulation)
       return
     }
 
     // DebugMode.update() runs first so PerfTool can sample the last completed
     // frame. Start the new renderer-info interval immediately before its first
     // possible draw; DebugOverlay reads the finished aggregate below.
+    const submitStart = this._measurements && performance.now()
     this.renderer.info.reset()
     this.debugMode.preRender()
     try {
@@ -2007,7 +2076,7 @@ export class Engine {
     this._sampleDynamicResolution(now, (now - (this._lastRenderAt ?? now)) || 16.7)
     this._lastRenderAt = now
     this.debug.update(now, true, { chunks: this.cm.loadedCount })
-    this._measurements?.frame(this, now, rafMs, true)
+    this._measurements?.frame(this, now, rafMs, true, simulation, performance.now() - submitStart)
   }
 
   dispose() {

@@ -67,7 +67,7 @@ function detailSource(c, size) {
 }
 
 // Paint one slot. Returns { map, detail, metal, gloss, count, ms }.
-export function buildSlotArray(slot, layers, { size = 256, aniso = 1, glossOf = () => 0 } = {}) {
+function* paintSlot(slot, layers, { size = 256, aniso = 1, glossOf = () => 0 } = {}) {
   const t0 = typeof performance !== 'undefined' ? performance.now() : 0
   const count = layers.length
   const texels = size * size * 4
@@ -76,7 +76,8 @@ export function buildSlotArray(slot, layers, { size = 256, aniso = 1, glossOf = 
   const albedo = new Uint8Array(texels * count)
   const detail = new Uint8Array(detailTexels * count)
   const row = size * 4
-  layers.forEach((spec, layer) => {
+  for (let layer = 0; layer < count; layer++) {
+    const spec = layers[layer]
     const c = paintSurfaceCanvas(slot, spec, size)
     const px = c.getContext('2d').getImageData(0, 0, size, size).data
     const base = layer * texels
@@ -87,13 +88,35 @@ export function buildSlotArray(slot, layers, { size = 256, aniso = 1, glossOf = 
     const src = detailSource(c, size)
     const d = surfaceDetailData(src.canvas, spec, src.pixels ?? px)
     if (d) detail.set(d, layer * detailTexels)
-  })
+    yield slot
+  }
   return {
     map: arrayTexture(albedo, size, count, true, aniso),
     detail: arrayTexture(detail, detailSize, count, false, aniso),
     ...layerParams(layers, glossOf),
     count,
     ms: (typeof performance !== 'undefined' ? performance.now() : 0) - t0,
+  }
+}
+
+export function buildSlotArray(slot, layers, options) {
+  const steps = paintSlot(slot, layers, options)
+  let next
+  do { next = steps.next() } while (!next.done)
+  return next.value
+}
+
+// A partially painted set is private until the caller takes the return
+// value. Closing the iterator unwinds any completed texture pairs.
+export function* surfaceSteps(set, options) {
+  const out = { family: set.family, seed: set.seed, size: options.size }
+  let complete = false
+  try {
+    for (const slot of SURFACE_SLOTS) out[slot] = yield* paintSlot(slot, set[slot], options)
+    complete = true
+    return out
+  } finally {
+    if (!complete) disposeSurfaceArrays(out)
   }
 }
 

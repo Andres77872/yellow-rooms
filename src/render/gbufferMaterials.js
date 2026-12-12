@@ -5,12 +5,13 @@ import { MAP_FAMILY_OFFICE } from '../world/mapTypes.js'
 import { byFamily } from '../world/families/registry.js'
 import { CELL, LAYER_H, WALL_H } from '../world/constants.js'
 import { SURFACE_MAX_LAYERS, ZONE_MAP_SIZE, worldSurfaceSet } from '../world/surfaceSet.js'
-import { buildSurfaceArrays, disposeSurfaceArrays } from './surfaceArrays.js'
+import { buildSurfaceArrays, disposeSurfaceArrays, surfaceSteps } from './surfaceArrays.js'
 import { createGlassMaterial } from './glassMaterial.js'
-import { blankDecalTexture, buildDecalAtlas } from './decalAtlas.js'
+import { blankDecalTexture, buildDecalAtlas, decalSteps } from './decalAtlas.js'
 import { DECAL_GRID } from '../world/decalKinds.js'
 import { glslFloat } from './shaders/common.js'
 import { MIN_ROUGHNESS, surfaceStyle } from './surfaces.js'
+import { LANDMARK_GLSL } from './shaders/landmark.js'
 import { BEVEL_GLSL } from './bevel.js'
 
 // G-buffer materials for the deferred pipeline — G-buffer v2
@@ -403,6 +404,9 @@ const FRAG = /* glsl */ `
   #endif
   #ifdef USE_ZONES
     ${ZONE_PARS}
+    #ifdef LANDMARK_TRIAL
+      ${LANDMARK_GLSL}
+    #endif
   #endif
   #ifdef USE_LEAF_FINISH
     ${LEAF_PARS}
@@ -504,6 +508,9 @@ const FRAG = /* glsl */ `
       #if defined(USE_ZONES) && defined(USE_WORLD_UV)
         float zPitch = uZoneArray > 0.5 ? uLayerTile[int(zLayer)] : 0.0;
         zoneWear(albedo, rough, matAO, vWorldPos, an, uvw.x * ${glslFloat(CELL)}, yl, zWear, zLamp, zPitch);
+        #ifdef LANDMARK_TRIAL
+          applyLandmark(albedo, rough, vWorldPos, yl, aa);
+        #endif
         if (zStrip > 0.0) {
           // Transition strip: a flat brushed-metal reducer, dulled by wear.
           albedo = mix(albedo, vec3(0.55, 0.51, 0.44) * (1.0 - 0.35 * zWear), zStrip);
@@ -625,6 +632,8 @@ function surfaceMaterial(map, detail, instanced, slot) {
     tDetailArray: { value: null },
     tZoneMap: { value: defaultSurfaceZoneMap() },
     uZoneOrigin: { value: new THREE.Vector3() },
+    uCue: { value: new THREE.Vector4() },
+    uCueTint: { value: new THREE.Vector4(0, 0, 0, 0) },
     uZoneSlot: { value: slot },
     uZoneArray: { value: 0 },
     uWear: { value: 1 },
@@ -682,10 +691,8 @@ function emissiveMaterial(colorLinear, instanced, tinted = false, troffer = fals
   return bevel ? withBevel(m) : m
 }
 
-// One canvas-texture set per family, built lazily and kept for the renderer's
-// lifetime (a handful of 256² canvases — cheaper than regenerating on every
-// family switch at the title screen). Each albedo gets a companion detail map
-// derived from the same seeded canvas.
+// Renderer-owned, bounded family cache. Each albedo gets a companion
+// detail map derived from the same seeded canvas.
 const TEXTURE_CACHE = new WeakMap()
 
 export function cachedArt(renderer) {
@@ -701,26 +708,41 @@ export function cachedArt(renderer) {
 
 const MATERIAL_OWNERS = new WeakMap()
 
-function familyTextures(renderer, family) {
-  const aniso = renderer.capabilities.getMaxAnisotropy()
+function* baseTextureSteps(family, aniso) {
+  const pal = familyPalette(family)
+  const textures = {}
+  let complete = false
+  try {
+    for (const [slot, paint] of [['floor', floorTexture], ['wall', wallTexture], ['ceiling', ceilingTexture]]) {
+      textures[slot] = paint(aniso, pal[slot])
+      yield
+      textures[slot + 'Detail'] = surfaceDetailTexture(textures[slot], pal[slot])
+      yield
+    }
+    complete = true
+    return textures
+  } finally {
+    if (!complete) for (const texture of Object.values(textures)) texture?.dispose?.()
+  }
+}
+
+function familyTextures(renderer, family, prepared = null) {
   let owner = TEXTURE_CACHE.get(renderer)
   if (!owner) {
-    owner = { sets: new Map(), references: 0 }
+    owner = { sets: new Map(), active: new Set(), references: 0, hits: 0, misses: 0 }
     TEXTURE_CACHE.set(renderer, owner)
   }
   let set = owner.sets.get(family)
+  if (set && prepared) {
+    for (const texture of Object.values(prepared)) texture?.dispose?.()
+  }
   if (!set) {
-    const pal = familyPalette(family)
-    const floor = floorTexture(aniso, pal.floor)
-    const wall = wallTexture(aniso, pal.wall)
-    const ceiling = ceilingTexture(aniso, pal.ceiling)
-    set = {
-      floor,
-      wall,
-      ceiling,
-      floorDetail: surfaceDetailTexture(floor, pal.floor),
-      wallDetail: surfaceDetailTexture(wall, pal.wall),
-      ceilingDetail: surfaceDetailTexture(ceiling, pal.ceiling),
+    set = prepared
+    if (!set) {
+      const steps = baseTextureSteps(family, renderer.capabilities.getMaxAnisotropy())
+      let step = steps.next()
+      while (!step.done) step = steps.next()
+      set = step.value
     }
     owner.sets.set(family, set)
   }
@@ -764,7 +786,7 @@ export const LEAF_FINISH = Object.freeze({
 // it the arrays stay off and every room shows the family's base surfaces.
 export function applyFamilyMaterials(materials, renderer, family, world = null) {
   const pal = familyPalette(family)
-  const tex = familyTextures(renderer, family)
+  const tex = familyTextures(renderer, family, world?.prepared?.base)
   applySurface(materials.carpet, tex.floor, tex.floorDetail, pal.floor)
   if (materials.stairTread) applySurface(materials.stairTread, tex.floor, tex.floorDetail, pal.floor)
   applySurface(materials.ceiling, tex.ceiling, tex.ceilingDetail, pal.ceiling, 0.5)
@@ -784,12 +806,12 @@ export function applyFamilyMaterials(materials, renderer, family, world = null) 
     // Refresh the family LRU. Do not evict from underneath a second material set.
     owner.sets.delete(family)
     owner.sets.set(family, tex)
-    if (owner.references === 1) {
-      while (owner.sets.size > Math.max(1, world.capacity ?? ARRAY_CACHE_SIZE)) {
-        const [old, textures] = owner.sets.entries().next().value
-        for (const t of Object.values(textures)) t?.dispose()
-        owner.sets.delete(old)
-      }
+    const used = new Set([...owner.active].map(m => m.carpet.uniforms.map.value))
+    for (const [old, textures] of owner.sets) {
+      if (owner.sets.size <= Math.max(1, world.capacity ?? ARRAY_CACHE_SIZE)) break
+      if (used.has(textures.floor)) continue
+      for (const t of Object.values(textures)) t?.dispose()
+      owner.sets.delete(old)
     }
   }
   return pal
@@ -800,37 +822,70 @@ export function applyFamilyMaterials(materials, renderer, family, world = null) 
 // previous two makes a retry or a title round-trip free.
 const ARRAY_CACHE_SIZE = 3
 
-function worldArrays(renderer, family, seed, size) {
+export function artStats(renderer) {
+  const owner = TEXTURE_CACHE.get(renderer)
+  if (!owner) return null
+  return { families: owner.sets.size, surfaces: owner.arrays?.length ?? 0, decals: owner.decals?.length ?? 0,
+    hits: owner.hits, misses: owner.misses, bindings: owner.active.size }
+}
+
+export function* paintWorld(renderer, family, { seed, size, decalSize }) {
+  const owner = TEXTURE_CACHE.get(renderer)
+  const key = `${family}|${seed >>> 0}|`
+  const aniso = renderer.capabilities.getMaxAnisotropy()
+  // Paint the decal canvas first. No live texture exists during its yields.
+  const canvas = owner?.decals?.some(d => d.key === key + decalSize)
+    ? null : yield* decalSteps(family, seed, decalSize)
+  // Base maps can account for a whole frame on a first family switch.
+  // No partial set is published to a renderer while the entry can yield.
+  const base = owner?.sets.has(family) ? null : yield* baseTextureSteps(family, aniso)
+  let complete = false
+  try {
+    const arrays = owner?.arrays?.some(a => a.key === key + size)
+      ? null : yield* surfaceSteps(worldSurfaceSet(family, seed), { size, aniso, glossOf })
+    complete = true
+    return { base, arrays, canvas }
+  } finally {
+    if (!complete && base) for (const texture of Object.values(base)) texture?.dispose?.()
+  }
+}
+
+function worldArrays(renderer, family, seed, size, prepared) {
   familyTextures(renderer, family) // creates the renderer's cache owner
   const owner = TEXTURE_CACHE.get(renderer)
   owner.arrays ??= []
   const key = `${family}|${seed >>> 0}|${size}`
   const at = owner.arrays.findIndex((a) => a.key === key)
   if (at >= 0) {
+    owner.hits++
+    if (prepared) disposeSurfaceArrays(prepared)
     const [hit] = owner.arrays.splice(at, 1)
     owner.arrays.push(hit)
     return hit.arrays
   }
   const set = worldSurfaceSet(family, seed)
-  const arrays = buildSurfaceArrays(set, { size, aniso: renderer.capabilities.getMaxAnisotropy(), glossOf })
+  owner.misses++
+  const arrays = prepared ?? buildSurfaceArrays(set, { size, aniso: renderer.capabilities.getMaxAnisotropy(), glossOf })
   owner.arrays.push({ key, arrays })
   return arrays
 }
 
 // The world's decal atlas, cached beside its surface arrays (same key, same
 // eviction). Atlas resolution follows the surface size: 4 x 4 cells' worth.
-function worldDecals(renderer, family, seed, size) {
+function worldDecals(renderer, family, seed, size, canvas) {
   familyTextures(renderer, family)
   const owner = TEXTURE_CACHE.get(renderer)
   owner.decals ??= []
   const key = `${family}|${seed >>> 0}|${size}`
   const at = owner.decals.findIndex((a) => a.key === key)
   if (at >= 0) {
+    owner.hits++
     const [hit] = owner.decals.splice(at, 1)
     owner.decals.push(hit)
     return hit.atlas
   }
-  const atlas = buildDecalAtlas(family, seed, { size, aniso: renderer.capabilities.getMaxAnisotropy() })
+  owner.misses++
+  const atlas = buildDecalAtlas(family, seed, { size, canvas, aniso: renderer.capabilities.getMaxAnisotropy() })
   owner.decals.push({ key, atlas })
   return atlas
 }
@@ -838,20 +893,15 @@ function worldDecals(renderer, family, seed, size) {
 // Bind one world's surface set to the three architecture materials, and its
 // decal atlas to the decal plates.
 export function applyWorldSurfaces(materials, renderer, family, {
-  seed = 0, size = 256, decalSize = size * 4, capacity = ARRAY_CACHE_SIZE,
+  seed = 0, size = 256, decalSize = size * 4, capacity = ARRAY_CACHE_SIZE, prepared,
 } = {}) {
   if (materials.decal) {
-    const atlas = worldDecals(renderer, family, seed, decalSize)
+    const atlas = worldDecals(renderer, family, seed, decalSize, prepared?.canvas)
     materials.decal.uniforms.tDecal.value = atlas.texture
     materials.decal.userData.decalAverages = atlas.averages
   }
-  const arrays = worldArrays(renderer, family, seed, size)
+  const arrays = worldArrays(renderer, family, seed, size, prepared?.arrays)
   const owner = TEXTURE_CACHE.get(renderer)
-  if (owner.references === 1) {
-    const limit = Math.max(1, capacity)
-    while (owner.arrays.length > limit) disposeSurfaceArrays(owner.arrays.shift().arrays)
-    while (owner.decals?.length > limit) owner.decals.shift().atlas.texture.dispose()
-  }
   const slots = [['carpet', 'floor'], ['stairTread', 'floor'], ['wallpaper', 'wall'], ['ceiling', 'ceiling']]
   for (const [name, slot] of slots) {
     if (!materials[name]) continue
@@ -864,6 +914,20 @@ export function applyWorldSurfaces(materials, renderer, family, {
     // Ceilings carry half the gloss of their style, like the base surface.
     u.uLayerGloss.value = slot === 'ceiling' ? a.gloss.map((g) => g * 0.5) : a.gloss
     u.uZoneArray.value = 1
+  }
+  // Snapshot active references after rebinding. An editor and another
+  // material set can share a renderer without making eviction unbounded.
+  const limit = Math.max(1, capacity)
+  const active = [...owner.active]
+  while (owner.arrays.length > limit) {
+    const unused = owner.arrays.findIndex(e => !active.some(m => m.carpet.uniforms.tMapArray.value === e.arrays.floor.map))
+    if (unused < 0) break
+    disposeSurfaceArrays(owner.arrays.splice(unused, 1)[0].arrays)
+  }
+  while (owner.decals?.length > limit) {
+    const unused = owner.decals.findIndex(e => !active.some(m => m.decal.uniforms.tDecal.value === e.atlas.texture))
+    if (unused < 0) break
+    owner.decals.splice(unused, 1)[0].atlas.texture.dispose()
   }
   return arrays
 }
@@ -943,6 +1007,7 @@ export function createGBufferMaterials(renderer, family = MAP_FAMILY_OFFICE) {
   const materials = { carpet, stairTread, ceiling, wallpaper, panel, panelDead, entity, pursuer, husk, entityModel, entityModelSkinned, exit, doorFrame, doorLeaf, doorVeneer, doorHardware, prop, decal, signGlow, furniture, furnitureModel, glass }
   const owner = TEXTURE_CACHE.get(renderer)
   owner.references++
+  owner.active.add(materials)
   MATERIAL_OWNERS.set(materials, owner)
   return materials
 }
@@ -954,6 +1019,7 @@ export function disposeGBufferMaterials(mats) {
   const owner = MATERIAL_OWNERS.get(mats)
   if (owner) {
     MATERIAL_OWNERS.delete(mats)
+    owner.active.delete(mats)
     if (--owner.references === 0) {
       for (const set of owner.sets.values()) {
         for (const tex of Object.values(set)) tex?.dispose?.()

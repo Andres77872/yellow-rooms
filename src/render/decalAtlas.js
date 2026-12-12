@@ -728,6 +728,13 @@ function houseStyle(family, seed) {
 
 // Paint the full atlas canvas for (family, seed). Returns the canvas.
 export function paintDecalAtlas(family, seed, size = 1024) {
+  const steps = decalSteps(family, seed, size)
+  let next
+  do { next = steps.next() } while (!next.done)
+  return next.value
+}
+
+export function* decalSteps(family, seed, size) {
   const c = document.createElement('canvas')
   c.width = c.height = size
   const ctx = c.getContext('2d')
@@ -752,6 +759,7 @@ export function paintDecalAtlas(family, seed, size = 1024) {
       const p = painter(ctx, lw, lh, hashStr(`decal|${family}|${seed}|${index}`), i, offset, house)
       PAINTERS[kind](p, family)
       ctx.restore()
+      yield kind
     }
   }
   return c
@@ -778,8 +786,8 @@ export function decalCellAverages(c) {
   return out
 }
 
-export function buildDecalAtlas(family, seed, { size = 1024, aniso = 1 } = {}) {
-  const c = paintDecalAtlas(family, seed, size)
+export function buildDecalAtlas(family, seed, { size = 1024, aniso = 1, canvas = null } = {}) {
+  const c = canvas ?? paintDecalAtlas(family, seed, size)
   const tex = new THREE.CanvasTexture(c)
   tex.colorSpace = THREE.SRGBColorSpace
   tex.anisotropy = aniso

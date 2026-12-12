@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three'
-import { artBudget, resourceEstimate, textureBytes } from '../resources.js'
+import { artBudget, geometryBytes, resourceEstimate, textureBytes, TargetHistory } from '../resources.js'
 import { tileCache } from '../../world/tiles/tileCache.js'
 import { distribution, PerformanceReport } from '../../debug/performanceReport.js'
 
@@ -18,6 +18,25 @@ describe('logical backing allocation and cache limits', () => {
     expect(resourceEstimate(d, [map, map]).artBytes).toBe(textureBytes(map))
     gBuffer.dispose()
     map.dispose()
+  })
+
+  it('observes real allocation changes, scratch aliases and shared instance data', () => {
+    const a = new THREE.WebGLRenderTarget(16, 8)
+    const history = new TargetHistory()
+    const initial = resourceEstimate({ aRT: a, bRT: a })
+    expect(initial.allocations[0].aliases).toEqual(['bRT'])
+    history.observe(initial, 0)
+    a.setSize(8, 8)
+    history.observe(resourceEstimate({ aRT: a }), 60)
+    history.observe(resourceEstimate({}), 120)
+    expect(history.changes.map(e => e.change)).toEqual(['firstSeen', 'resize', 'retired'])
+    const root = new THREE.Group()
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial(), 2)
+    root.add(mesh)
+    const one = geometryBytes(root)
+    root.add(mesh.clone())
+    expect(geometryBytes(root).bytes).toEqual(one.bytes + 2 * 16 * 4)
+    a.dispose()
   })
 
   it('keeps sign detail independent of the low desktop surface budget', () => {

@@ -302,7 +302,7 @@ export const UI_CSS = `
 #p-title .field input[type=text], #p-title .field select { width:100%; padding:7px 2px;
   text-align:left; font-size:13px; letter-spacing:.12em; }
 #p-title .world-note { grid-column:1 / -1; min-height:1.7em; padding-top:6px;
-  font-size:11px; letter-spacing:.02em; color:var(--paper-dim); opacity:.85; }
+  font-size:12px; line-height:1.5; letter-spacing:.02em; color:#e2d8ba; }
 
 /* vertical kanji running down the right edge, anime title-card style */
 #p-title .jp-vert { position:absolute; top:50%; right:clamp(16px,4.5vw,72px);
@@ -318,7 +318,7 @@ export const UI_CSS = `
   padding:0 max(clamp(20px,7vw,120px), env(safe-area-inset-right))
           max(18px, env(safe-area-inset-bottom)) max(clamp(20px,7vw,120px), env(safe-area-inset-left)); }
 #p-title .title-foot .chips { justify-content:flex-start; max-width:min(560px,62vw); }
-#p-title .title-foot .chip { padding:3px 8px; font-size:10px; background:rgba(23,18,10,.5); }
+#p-title .title-foot .chip { padding:3px 8px; font-size:11px; background:var(--ink-90); }
 #p-title .build { font-size:10px; letter-spacing:.22em; color:var(--paper-dim);
   opacity:.7; text-align:right; text-transform:uppercase; }
 
@@ -513,13 +513,20 @@ export const UI_CSS = `
 #ui .settings label { flex-wrap:wrap; overflow-wrap:anywhere; }
 #ui .settings .ctl { max-width:100%; }
 #ui .settings input[type=range] { min-width:0; }
-#ui .settings .effective { font-size:12px; line-height:1.6; color:var(--paper); letter-spacing:.03em; }
+#ui .settings .reason { font-size:12px; line-height:1.5; color:#ddcfac;
+  letter-spacing:.025em; margin:4px 0 8px; }
+#ui .settings .effective { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
+#p-pause .pause-settings .settings { max-height:min(48dvh,460px); overflow:auto; overscroll-behavior:contain;
+  padding:0 10px 10px; scrollbar-color:var(--gold) var(--ink); }
+#p-pause summary:focus-visible { outline:2px solid var(--gold); outline-offset:-2px; }
 #ui .settings label:has(:disabled) { color:#c2b8a4; }
 #ui .settings .group { color:#d4bc70; }
 #ui .settings .adv-reset, #ui .settings .adv-toggle { white-space:normal; max-width:100%; }
 #hud .guidance { position:absolute; bottom:14%; left:50%; transform:translateX(-50%);
   display:grid; gap:4px; justify-items:center; width:min(38vw,360px); text-align:center; }
-#hud .guidance span:not(:empty), #hud-dist { background:var(--ink-90); padding:5px 8px;
+#hud .bars { background:rgba(16,13,8,.84); padding:7px; border-radius:4px; }
+#hud #hud-dist { white-space:nowrap; letter-spacing:.04em; }
+#hud .guidance span:not(:empty), #hud #hud-dist { background:var(--ink-90); padding:5px 8px;
   font-size:13px; line-height:1.35; color:var(--paper); }
 #hud .topbar { gap:8px; }
 #hud-seed, #hud-fam { white-space:nowrap; min-width:0; overflow:hidden; text-overflow:ellipsis; }
@@ -537,6 +544,12 @@ export const UI_CSS = `
   #ui #p-pause .card { padding:14px 20px; gap:8px; }
   #p-pause .jp-accent { display:none; }
   #hud .guidance { bottom:4%; }
+  #hud .mapwrap { top:50px; width:min(23vw,134px); height:min(23vw,134px); }
+  #hud #minimap { width:100%; height:100%; }
+  #hud #hud-dist { font-size:12px; letter-spacing:0; }
+  #hud .topbar { top:max(9px, env(safe-area-inset-top)); }
+  #hud .bars { bottom:max(9px, env(safe-area-inset-bottom)); }
+  #hud .guidance span:not(:empty) { font-size:12px; padding:3px 5px; }
 }
 
 /* ── reduced motion: kill every animation/transition in the UI ─── */

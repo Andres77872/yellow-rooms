@@ -40,14 +40,14 @@ export const HUD_HTML = `
       <div class="chip" id="hud-dist">—</div>
     </div>
     <div class="guidance">
-      <span id="hud-stare"></span>
+      <span id="hud-stare" role="status"></span>
       <span id="hud-caption" role="status"></span>
     </div>
     <div class="bars">
       ${bar('hud-stam', 'STAMINA', '体')}
       ${bar('hud-batt', 'BATTERY', '電')}
       ${bar('hud-san', 'SANITY', '心')}
-      ${bar('hud-expo', 'EXPOSURE', '曝')}
+      ${bar('hud-expo', 'STARE', '曝')}
     </div>
     <div class="fl chip" id="hud-fl">[F] LIGHT</div>
     <div class="chip relock hidden" id="hud-relock">CLICK TO CAPTURE THE MOUSE</div>
@@ -58,7 +58,7 @@ export function starePrompt(charge, on, battery) {
   if (!(charge > 0.01)) return ''
   if (charge >= 1) return 'Freeze failed · look away'
   if (battery <= 0) return 'Light empty · move away'
-  if (!on) return 'Exposure fading'
+  if (!on) return 'Stare fading'
   return charge >= 0.75 ? 'Look away before freeze fails' : 'Light holds the Stalker briefly'
 }
 
@@ -73,5 +73,6 @@ export function exitDistText(dist, floorDelta = 0, family = null) {
   const m = `${Math.round(dist)}m`
   if (!floorDelta) return m
   if (COMPASS_DIRECTION_ONLY.includes(family)) return `${m} ${floorDelta < 0 ? 'below' : 'above'}`
-  return `${m} ${floorDelta < 0 ? '▼' : '▲'}${Math.abs(floorDelta)}`
+  const count = Math.abs(floorDelta)
+  return `${m} · ${count} floor${count === 1 ? '' : 's'} ${floorDelta < 0 ? 'below' : 'above'}`
 }

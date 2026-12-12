@@ -253,6 +253,10 @@ export class UI {
     }
     // Photosensitivity: the title wordmark's failing-tube flicker (theme.js)
     // stops with the in-world strobe.
+    if (!this.settings.get('pursuitCaptions') && this.el?.caption) {
+      clearTimeout(this._captionTimer)
+      this.el.caption.textContent = ''
+    }
     this.root.classList.toggle('contrast', this.settings.get('highContrastHud'))
     this.root.classList.toggle('reduce-flicker', this.settings.get('reduceFlicker') !== false)
   }
@@ -565,8 +569,8 @@ export class UI {
     this.el.fl.classList.toggle('on', state.flashlightOn)
     if (exit) {
       // When the exit is on another floor, say so — "2m" at an unreachable
-      // spot a slab away reads as a bug. The dimmed compass + a ▼/▲ floor
-      // count tell the player to find stairs.
+      // spot a slab away reads as a bug. Keep the distance opaque and dim
+      // only the arrow, since the route still requires finding stairs.
       const df = exit.floorDelta ?? 0
       setStyle('compassOp', this.el.compass, 'opacity', df === 0 ? '0.85' : '0.45')
       // relAngle is CCW-positive in world space (left of the view is +), but

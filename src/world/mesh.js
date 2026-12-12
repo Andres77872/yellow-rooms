@@ -1,3 +1,4 @@
+import { landmark } from './landmark.js'
 import { catalogVoidAt, isCatalogKind } from './structures/catalog/engine.js'
 import * as THREE from 'three'
 import {
@@ -491,13 +492,21 @@ function zoneTexture(bytes) {
   return tex
 }
 
-function zoneBinder(zoneMap, ox, oy, oz) {
+function zoneBinder(zoneMap, ox, oy, oz, data = null) {
+  let cue
   const map = zoneMap ?? (emptyZoneMap ??= zoneTexture(new Uint8Array(ZONE_MAP_SIZE * ZONE_MAP_SIZE * 4)))
   return (_renderer, _scene, _camera, _geometry, material) => {
     const u = material?.uniforms
     if (!u?.tZoneMap) return
     u.tZoneMap.value = map
     u.uZoneOrigin.value.set(ox, oy, oz)
+    if (material.defines?.LANDMARK_TRIAL !== undefined) {
+      if (cue === undefined) cue = landmark(data)
+      if (cue) {
+        u.uCue.value.set(cue.x, cue.z, cue.dx, cue.dz)
+        u.uCueTint.value.set(...cue.tint, cue.pattern)
+      } else u.uCueTint.value.w = 0
+    }
     material.uniformsNeedUpdate = true
   }
 }
@@ -545,7 +554,7 @@ export function buildChunkMeshes(data, geom, materials, ox, oy, oz, models = nul
   const group = new THREE.Group()
   group.position.set(ox, oy, oz)
   const zoneMap = zoneBytes ? zoneTexture(zoneBytes) : null
-  const bindZone = zoneBinder(zoneMap, ox, oy, oz)
+  const bindZone = zoneBinder(zoneMap, ox, oy, oz, data)
 
   // Floor + ceiling. The shared full-chunk planes cover the common (no-hole)
   // case with zero per-chunk geometry; stair chunks build hole-punched merged

@@ -48,6 +48,8 @@ export const DEFAULTS = {
   noise: 'danger',
   // Preserve existing looks unless the player requests a cleaner signal.
   sensor: 'style',
+  surfaceDetail: 'auto',
+  decalDetail: 'auto',
   // Visual style (render/lookProfile.js): the semi-realistic physical look,
   // the liminal-photo and camcorder looks, the classic stylised anime look,
   // or the neutral reference.
@@ -108,6 +110,8 @@ const COERCE = {
   bob: bool,
   cameraFx: bool,
   noise: oneOf(NOISE_MODES),
+  surfaceDetail: oneOf(['auto', 'low', 'high']),
+  decalDetail: oneOf(['auto', 'low', 'high']),
   sensor: oneOf(['style', 'clean', 'light', 'subtle']),
   look: oneOf(LOOK_ORDER),
   motionBlur: bool,

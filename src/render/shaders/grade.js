@@ -34,6 +34,7 @@ export const GRADE_FRAG = /* glsl */ `
   uniform sampler2D tExposure;   // AutoExposure 2x1: texel 0 r = exposure, texel 1 rgb = AWB gains
   uniform float time, levels, vignette, grain, grainK, aberration, dead, exposure, sat, lift;
   uniform float autoExposure;    // 1 = read tExposure, 0 = fixed exposure uniform
+  uniform float animatedStatic;
   uniform float sensorNoise;     // exposure-scaled camera noise (0 = off)
   uniform float exposureRef;     // family exposure: the gain sensor noise is relative to
   uniform int toneMapper;        // 0 filmic (custom), 1 AgX, 2 Khronos PBR Neutral, 3 video
@@ -138,8 +139,12 @@ export const GRADE_FRAG = /* glsl */ `
     float optic = 1.0 / pow(1.0 + 1.2 * r2, 2.0);
     col *= mix(1.0, vig, vignette) * mix(1.0, optic, vigBase);
     col += (hash(uv * vec2(1280.0, 720.0) + time) - 0.5) * grain * grainK;
-    float st = hash(uv * vec2(640.0, 480.0) + time * 57.0);
-    col = mix(col, vec3(st), dead);
+    // Retain the fade timing and panel silhouette without full-screen
+    // animated static when Reduce Flicker is on or Noise is off.
+    if (dead > 0.0) {
+      float st = animatedStatic > 0.5 ? hash(uv * vec2(640.0, 480.0) + time * 57.0) : 0.018;
+      col = mix(col, vec3(st), dead);
+    }
     vec3 srgb = linearToSRGB(col);
     // Display pedestal: the black level a cheap sensor/monitor chain lifts.
     srgb = blackLevel + (1.0 - blackLevel) * srgb;

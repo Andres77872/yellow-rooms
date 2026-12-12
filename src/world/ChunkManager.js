@@ -370,6 +370,17 @@ export class ChunkManager {
     return true
   }
 
+  // Only run under the loading card. Remove each retired entry before
+  // yielding, so a cancellation/reset can synchronously drain the remainder
+  // without disposing an instance twice or touching the next world.
+  *retireResidents() {
+    for (const [key, chunk] of this.chunks) {
+      this.chunks.delete(key)
+      chunk.dispose()
+      yield
+    }
+  }
+
   reset() {
     // Distinguish even a same-seed restart from the previous residents.
     this.worldRevision = (this.worldRevision ?? 0) + 1
@@ -661,6 +672,7 @@ export class ChunkManager {
   // layers within LOAD_RADIUS_Y stream alongside the XZ ring.
   update(px, pz, pcy = 0, preparing = false) {
     const updateStart = this.measureStreaming ? performance.now() : 0
+    const timing = this.measureStreaming ? { planning: 0, build: 0, mount: 0, halo: 0, unload: 0, grid: 0, idle: 0 } : null
     // Tile-bake probe (§9.7), rebuilt whenever the config or seed identity
     // changes (Engine assigns cm.config directly). Null for the legacy 5.
     if (this._probeConfig !== this.config || this._probeSeed !== this.seed) {
@@ -702,6 +714,7 @@ export class ChunkManager {
     const buildBudget = STREAM_BUILD_BUDGET_MS * this._budgetScale
     const gridBudget = LIGHT_GRID_BUDGET_MS * this._budgetScale
     const buildStart = performance.now()
+    if (timing) timing.planning = buildStart - updateStart
     let last = buildStart
     let spent = 0
     let built = 0
@@ -712,6 +725,7 @@ export class ChunkManager {
       this._unloadOutsideStreamingBounds(pcx, pcy, pcz)
       last = performance.now()
       spent = last - buildStart
+      if (timing) timing.unload += spent
     }
     for (let i = 0; i < MAX_BUILDS_PER_FRAME && this.queue.length; i++) {
       // A cold tile bake gets a frame of its own (§9.7).
@@ -726,7 +740,9 @@ export class ChunkManager {
       // cached.
       if (this._planPending(this.queue[0])) {
         if (i === 0 && spent <= STREAM_FREE_MS) {
+          const before = timing && performance.now()
           this._stepPlan(this.queue[0])
+          if (timing) timing.planning += performance.now() - before
           spent = performance.now() - buildStart
         }
         break
@@ -737,7 +753,7 @@ export class ChunkManager {
       // that has spent next to nothing always builds, so the queue drains
       // however slow one build is on this device.
       if (spent > STREAM_FREE_MS && spent + this._buildCostMs > buildBudget) break
-      this._buildNext()
+      this._buildNext(timing)
       built++
       const now = performance.now()
       this._buildCostMs += (now - last - this._buildCostMs) * BUILD_COST_SMOOTHING
@@ -747,7 +763,11 @@ export class ChunkManager {
     }
     // Idle prebake only on a frame that built nothing: a build (possibly a
     // cold bake) already spent this frame's budget.
-    if (this._tileProbe && !built && !this.queue.length) this._idlePrebake(pcx, pcy, pcz)
+    if (this._tileProbe && !built && !this.queue.length) {
+      const before = timing && performance.now()
+      this._idlePrebake(pcx, pcy, pcz)
+      if (timing) timing.idle = performance.now() - before
+    }
 
     // Chunks that left the unload bounds: disposing a row of them (and
     // clearing their light-grid cells) costs milliseconds, and it used to
@@ -757,8 +777,11 @@ export class ChunkManager {
     // light grid already tolerates a leaving chunk that still holds its slot
     // (LightGrid.addChunk).
     if (planDirty) {
-      if (spent <= STREAM_FREE_MS) this._unloadOutsideStreamingBounds(pcx, pcy, pcz)
-      else this._unloadDeferred = true
+      if (spent <= STREAM_FREE_MS) {
+        const before = timing && performance.now()
+        this._unloadOutsideStreamingBounds(pcx, pcy, pcz)
+        if (timing) timing.unload += performance.now() - before
+      } else this._unloadDeferred = true
     }
     if (this._furnitureStale) this._refreshStaleFurniture(pcx, pcy, pcz, buildStart, buildBudget)
     this._streamPlanChunkCount = this.chunks.size
@@ -769,9 +792,11 @@ export class ChunkManager {
     // A cold prewarm completes the resident set before solving any row.
     // Otherwise machine speed decides which partial neighbourhood contributes
     // to the first GI solve, even with the synchronous loading path.
+    const gridStart = timing && performance.now()
     if (!preparing) this.lightGrid.update(spent >= buildBudget ? gridBudget * LIGHT_GRID_BUSY_SHARE : gridBudget)
+    if (timing) timing.grid = performance.now() - gridStart
     this._updateSight(px, pz, pcy)
-    if (this.measureStreaming) this.lastStream = { built, ms: performance.now() - updateStart }
+    if (timing) this.lastStream = { ...timing, built, ms: performance.now() - updateStart }
   }
 
   // District planning ahead of a queued build (pipeline.js): whether the
@@ -823,7 +848,8 @@ export class ChunkManager {
     if (sc.update(ex, ez, this._visCy ?? pcy)) this.updateVisibility(this._visCy, this._visStair)
   }
 
-  _buildNext() {
+  _buildNext(timing = null) {
+    let mark = timing && performance.now()
     const { cx, cy, cz, key } = this.queue.shift()
     this.queued.delete(key)
     if (this.chunks.has(key)) return
@@ -848,8 +874,16 @@ export class ChunkManager {
       this.furnitureModels,
       neighbourOf(cx, cz)
     )
+    if (timing) {
+      timing.build += performance.now() - mark
+      mark = performance.now()
+    }
     chunk.mount(this.root)
     this.chunks.set(key, chunk)
+    if (timing) {
+      timing.mount += performance.now() - mark
+      mark = performance.now()
+    }
     // Loaded neighbours built before this chunk had no data for their halo
     // on this side: refresh it now (a 16x16 byte rewrite each).
     for (let dz = -1; dz <= 1; dz++) {
@@ -858,6 +892,7 @@ export class ChunkManager {
         this.chunks.get(chunkKey3(cx + dx, cy, cz + dz))?.refreshZoneHalo?.(neighbourOf(cx + dx, cz + dz))
       }
     }
+    if (timing) timing.halo += performance.now() - mark
     this.meshRevision++
     this.lightGrid.addChunk(chunk.data)
     this._applyRenderDetail(chunk)
@@ -936,7 +971,7 @@ export class ChunkManager {
   // The same queue and row-resumable lighting jobs as prewarm. Yield only
   // between complete units. Never let a superseded job touch new residents.
   async prewarmSliced(px, pz, pcy, {
-    active, yieldTask, onSlice, staged = false, budget = 8, now = () => performance.now(),
+    active, yieldTask, onSlice, staged = false, budget = 5, now = () => performance.now(),
   }) {
     const revision = this.worldRevision
     const valid = () => active() && revision === this.worldRevision

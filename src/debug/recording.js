@@ -8,7 +8,7 @@ export async function withRecording(engine, {
   const g = engine
   if (g._recording || g.captureFrozen || g._loading || g._graphicsState || g._disposed ||
       g.pathTrace?.active || g.deferred.pathTraceHook?.enabled) throw new Error('Recording unavailable')
-  if (![width, height].every(v => Number.isInteger(v) && v > 0) ||
+  if (!Number.isFinite(startTime) || !Number.isFinite(sensor) || ![width, height].every(v => Number.isInteger(v) && v > 0) ||
       width * height > 3840 * 2160 || width > 4096 || height > 4096 ||
       ![24, 30, 60].includes(fps) || !(sensor >= 0 && sensor <= 1)) {
     throw new Error('Invalid recording settings')
@@ -20,7 +20,7 @@ export async function withRecording(engine, {
   const size = renderer.getSize(new THREE.Vector2())
   const ratio = renderer.getPixelRatio()
   const visibility = ui.root.style.visibility
-  const saved = { time: g._time, rotation: camera.rotation.clone(), aspect: camera.aspect,
+  const saved = { time: g._time, dropouts: d._dropoutNext, lastTime: d._lastTime, rotation: camera.rotation.clone(), aspect: camera.aspect,
     frame: d.signalUniforms.uFrame.value, sensor: d.grade.sensorNoise.value, input: controller.suspended }
   const session = {}
   g._recording = session
@@ -35,6 +35,7 @@ export async function withRecording(engine, {
     camera.updateProjectionMatrix()
     d.resetAdaptation()
     g.torchBounce.reset()
+    d._lastTime = null
     const frame = ({ yaw = saved.rotation.y, pitch = saved.rotation.x } = {}) => {
       if (g._recording !== session || session.cancelled || g._graphicsState || g._disposed) {
         throw new Error('Recording interrupted')
@@ -45,7 +46,7 @@ export async function withRecording(engine, {
       g._updateFlicker(0, false)
       g._updateTorch(index ? 1 / fps : 0)
       d.captureFrame = index++ % 4096
-      d.grade.sensorNoise.value = sensor
+      d.grade.sensorNoise.value = g.settings.get('noise') === 'off' ? 0 : sensor
       d.render(g._time)
       return renderer.domElement
     }
@@ -62,6 +63,9 @@ export async function withRecording(engine, {
     g._updateCameraMatrices()
     d.captureFrame = null
     d.signalUniforms.uFrame.value = saved.frame
+    d._lastTime = saved.lastTime
+    d._dropoutNext = saved.dropouts
+    d._motionValid = false
     d.grade.sensorNoise.value = saved.sensor
     if (!g._disposed) {
       renderer.setPixelRatio(ratio)

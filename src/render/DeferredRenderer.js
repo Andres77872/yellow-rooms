@@ -14,8 +14,10 @@ import { OCC_RESOLVE_FRAG } from './shaders/occResolve.js'
 import { VOL_BLUR_FRAG, volFrag } from './shaders/volumetric.js'
 import { BLOOM_PREFILTER_FRAG, BLOOM_BLUR_FRAG } from './shaders/bloom.js'
 import { COMPOSITE_FRAG } from './shaders/composite.js'
+import { allowsInk, blurBlock, usesSignal } from './lookAccess.js'
 import { OUTLINE_FRAG } from './shaders/outline.js'
 import { GRADE_FRAG } from './shaders/grade.js'
+import { prelink } from './prelink.js'
 import { FXAA_FRAG } from './shaders/fxaa.js'
 import { DEBUG_VIEW_FRAG } from './shaders/debugView.js'
 import { PROBE_FRAG, PROBE_MAX } from './shaders/probe.js'
@@ -532,7 +534,7 @@ export class DeferredRenderer {
           const scene = new THREE.Scene()
           scene.add(new THREE.Mesh(this.lightQuad._mesh.geometry, m))
           Promise.resolve()
-            .then(() => r.compileAsync(scene, this._fsCamera))
+            .then(() => prelink(r, scene, this._fsCamera, () => !this._disposed))
             .then(settle, settle)
         } else {
           this._installLighting(m)
@@ -782,6 +784,14 @@ export class DeferredRenderer {
   // CPU, so a grid pixel and a fallback-lamp pixel never disagree.
   setFlickerProfile(profile) {
     this.gridUniforms.uBadStrobe.value.set(profile.badRate, profile.badLo)
+    this.reduceFlicker = profile === FLICKER_SAFE
+    this._syncStatic()
+  }
+
+  _syncStatic() {
+    if (this.gradeUniforms?.animatedStatic) {
+      this.gradeUniforms.animatedStatic.value = this.signalAccess?.noise && this.reduceFlicker === false ? 1 : 0
+    }
   }
 
   // Settings 'cameraFx': the look's lens distortion and CA follow it.
@@ -1390,6 +1400,7 @@ export class DeferredRenderer {
       autoExposure: { value: 0 },
       toneMapper: { value: 0 },
       sensorNoise: { value: 0 },
+      animatedStatic: { value: 0 },
       sat: { value: GRADE_SAT }, // post-tonemap saturation
       tint: { value: new THREE.Vector3(GRADE_TINT[0], GRADE_TINT[1], GRADE_TINT[2]) },
       wb: { value: new THREE.Vector3(1, 1, 1) },
@@ -1480,6 +1491,7 @@ export class DeferredRenderer {
   // head switching; CAMERA FX off removes head switching and dropouts.
   setSignalAccess({ noise = true, fx = true } = {}) {
     this.signalAccess = { noise, fx }
+    this._syncStatic()
     if (this.look) this._applySignalLook()
   }
 
@@ -1494,8 +1506,7 @@ export class DeferredRenderer {
   }
 
   get motionBlurActive() {
-    const tierOk = this.quality ? this.quality.shadow.tier !== 'low' && this.quality.shadow.tier !== 'off' : true
-    return this.motionBlurEnabled && this.cameraFx !== false && (this.look?.motion.blur ?? 0) > 0 && tierOk
+    return !!this.motionBlurEnabled && !blurBlock(this.look, this.cameraFx, this.quality?.shadow?.tier)
   }
 
   setSensor(mode) {
@@ -1508,7 +1519,7 @@ export class DeferredRenderer {
     const su = this.signalUniforms
     const { noise, fx } = this.signalAccess
     this.gradeUniforms.sensorNoise.value = noise ? Math.min(this.sensorLimit ?? Infinity, this.look.sensorNoise) : 0
-    this.signalActive = !!sig.enabled
+    this.signalActive = usesSignal(this.look)
     su.uNative.value = sig.native
     su.uLumaLines.value = sig.lumaLines
     su.uChromaLines.value = sig.chromaLines
@@ -1689,7 +1700,7 @@ export class DeferredRenderer {
   }
 
   get outlineActive() {
-    return this.outlineEnabled && this.look.outline !== false
+    return this.outlineEnabled && allowsInk(this.look)
   }
 
   // No args: dimensions come from the renderer (size * pixelRatio) via _dims(),
@@ -1807,7 +1818,9 @@ export class DeferredRenderer {
 
     const gridOn = this.gridActive
     this.gridUniforms.uGridOn.value = gridOn ? 1 : 0
+    const syncStart = this.measureCpu && performance.now()
     if (gridOn) this.grid.sync()
+    if (this.measureCpu) this.syncMs = performance.now() - syncStart
     // Capsules shade grid and legacy pixels alike (v1: grid only).
     this.lightUniforms.uCapGroups.value = this._capGroups
   }
@@ -1826,6 +1839,16 @@ export class DeferredRenderer {
   }
 
   // Flashlight spot shadow map (only while the torch is on).
+  warmFlashShadow() {
+    const previous = this.renderer.getRenderTarget()
+    try {
+      this._renderFlashShadow()
+    } finally {
+      this.renderer.setRenderTarget(previous)
+      this.flashShadow.invalidate()
+    }
+  }
+
   _renderFlashShadow() {
     this.flashShadow.update(this.renderer, this.scene, this.camera, this.casterRevision)
   }
@@ -2142,7 +2165,7 @@ export class DeferredRenderer {
       this._precompiling = null
     }
     this._precompiling = Promise.resolve()
-      .then(() => r.compileAsync(scene, this._fsCamera))
+      .then(() => prelink(r, scene, this._fsCamera, () => !this._disposed))
       .then(done, done)
   }
 

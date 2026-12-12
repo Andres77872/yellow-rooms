@@ -1,12 +1,13 @@
 import * as THREE from 'three'
 import { computeEffectivePixelRatio } from '../../core/device.js'
-import { buildSurfaceZoneMap, worldSurfaceSet } from '../../world/surfaceSet.js'
+import { buildSurfaceZoneMap } from '../../world/surfaceSet.js'
 import { CELL, chunkKey3, CHUNK_WORLD, LAYER_H, PANEL_GLOW, WALL_H, layerY } from '../../world/constants.js'
 import { buildChunkMeshes } from '../../world/mesh.js'
 import { createGeometries, disposeGeometries } from '../../render/geometries.js'
 import { ceilingTexture, floorTexture, wallTexture } from '../../render/textures.js'
 import { familyPalette } from '../../world/familyPalette.js'
-import { applyFamilyMaterials, createGBufferMaterials, disposeGBufferMaterials } from '../../render/gbufferMaterials.js'
+import { bindAppearance } from '../../render/worldAppearance.js'
+import { createGBufferMaterials, disposeGBufferMaterials } from '../../render/gbufferMaterials.js'
 import { DeferredRenderer } from '../../render/DeferredRenderer.js'
 import { LightGrid } from '../../world/lightGrid/LightGrid.js'
 import { furnitureProxyBoxes } from '../../world/objects/furniture/proxies.js'
@@ -209,9 +210,9 @@ export class Preview3D {
     grid.proxyBoxes = furnitureProxyBoxes
     const deferred = new DeferredRenderer(this.renderer, scene, this.camera)
     deferred.bindLightGrid(grid)
-    deferred.setGlassMaterial(materials.glass)
-    applyFamilyMaterials(materials, this.renderer, paletteKey, { seed: this._seed, size: 512 })
-    deferred.applyPalette(familyPalette(paletteKey))
+    const { set } = bindAppearance(this.renderer, deferred, materials, paletteKey, {
+      seed: this._seed, size: 512, capacity: 2,
+    })
     deferred.setLook(look)
     const preset = GRAPHICS_PRESETS[PREVIEW_PRESET]
     deferred.applyQuality(
@@ -222,7 +223,7 @@ export class Preview3D {
     )
     deferred.lightUniforms.uFogDensity.value = EDITOR_FOG_DENSITY
     applyPreviewPanelLook(materials, deferred)
-    this.game = { scene, materials, grid, deferred, set: worldSurfaceSet(paletteKey, this._seed) }
+    this.game = { scene, materials, grid, deferred, set }
     this._applyCeiling()
   }
 
