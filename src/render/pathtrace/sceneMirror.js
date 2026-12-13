@@ -1,6 +1,6 @@
 import { PANEL_GLOW } from '../../world/constants.js'
 
-// Main-thread half of the realtime tracer's scene mirror. The tracer runs in
+// Main-thread half of the tracer's scene mirror. The tracer runs in
 // a worker (tracerWorker.js), so nothing three.js draws can be handed over:
 // chunks, materials and textures cross as plain, transferable records and
 // the worker rebuilds its own proxies (chunkMerge.js, tracerHost.js).
@@ -28,7 +28,8 @@ function visibleBelow(node, root) {
 // Signature of what a chunk's record was built from: the detail tier and the
 // furniture batch both swap child meshes in place.
 export function chunkSignature(chunk) {
-  return `${chunk.renderDetail ?? ''}|${chunk.furnitureModelCount ?? 0}|${chunk.group.children.length}`
+  return [chunk.group.id, chunk.renderDetail, chunk.bevelDetail, chunk.furnitureModelCount,
+    chunk.renderParts?.furniture?.id, chunk.group.children.length].join('|')
 }
 
 // A geometry attribute as a tightly packed Float32Array of `itemSize`
@@ -196,7 +197,7 @@ export class SceneMirror {
     // material -> id; texture -> { id, version }
     this._materials = new Map()
     this._textures = new Map()
-    // chunk -> { key, signature, geometries: [ids], used }
+    // chunk -> { key, signature, geometries: [ids], materialIds, used }
     this._chunks = new Map()
     this._builds = 0
     this.stats = { chunksSent: 0, geometriesSent: 0, texturesSent: 0 }
@@ -239,6 +240,8 @@ export class SceneMirror {
       (g) => this._geometryId(g),
       (m) => this._materialId(m)
     )
+    const materialIds = new Set()
+    for (const item of items) for (const range of item.ranges) materialIds.add(range.material)
     const ids = []
     for (const g of geometries) {
       const id = this._geometryId(g)
@@ -252,7 +255,7 @@ export class SceneMirror {
       this._geometryRefs.set(id, refs + 1)
     }
     const key = this._nextId++
-    entry = { key, signature, geometries: ids, used: this._builds }
+    entry = { key, signature, geometries: ids, materialIds, used: this._builds }
     this._chunks.set(chunk, entry)
     this._post({ type: 'chunk', key, items }, transfer)
     this.stats.chunksSent++
@@ -262,7 +265,13 @@ export class SceneMirror {
   // The current material table (and any texture the worker lacks or holds an
   // old version of). Sent before every scene build.
   syncMaterials(panelMaterial) {
+    // Family changes can replace textures on the same material. Follow
+    // the resident chunks, including prewarmed ones, and retire both sides.
+    const keepMaterials = new Set()
+    for (const chunk of this._chunks.values()) for (const id of chunk.materialIds) keepMaterials.add(id)
+    const keepTextures = new Set()
     const textureId = (t) => {
+      keepTextures.add(t)
       let e = this._textures.get(t)
       if (e && e.version === t.version) return e.id
       const id = e?.id ?? this._nextId++
@@ -274,7 +283,18 @@ export class SceneMirror {
       return id
     }
     const list = []
-    for (const [m, id] of this._materials) list.push(materialDescription(m, { id, panelMaterial, textureId }))
+    for (const [m, id] of this._materials) {
+      if (keepMaterials.has(id)) list.push(materialDescription(m, { id, panelMaterial, textureId }))
+      else {
+        this._materials.delete(m)
+        this._post({ type: 'dropMaterial', id })
+      }
+    }
+    for (const [t, { id }] of this._textures) {
+      if (keepTextures.has(t)) continue
+      this._textures.delete(t)
+      this._post({ type: 'dropTexture', id })
+    }
     this._post({ type: 'materials', list }, [])
   }
 

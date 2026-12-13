@@ -57,6 +57,7 @@ export function lightingFrag({
   flashFilter = 0,
   flashAnalytic = false,
   bent = false,
+  pathTrace = false,
 } = {}) {
   return /* glsl */ `
   precision highp float;
@@ -84,6 +85,8 @@ export function lightingFrag({
   #define PANEL_EQ_R ${glslFloat(PANEL_EQ_R)}
   in vec2 vUv;
   out vec4 outColor;
+  ${pathTrace ? `uniform sampler2D tPathLighting;
+  uniform int uPathMode;` : ''}
   uniform sampler2D tColor;
   uniform sampler2D tNormal;     // xyz view normal, a = perceptual roughness
   uniform sampler2D tMaterial;   // r metalness, g material AO, b legacy gloss
@@ -1068,6 +1071,30 @@ export function lightingFrag({
             + uRimColor * (rimBase * uRim * ${glslFloat(RIM_MIX)} * rimGate);
       }
     #endif
+    ${pathTrace ? `
+    // The tracer sees black outside the local scene. Restore the authored
+    // hemisphere and rim, then let the existing fog and camera run once.
+    // Mode 1 traces fixtures only. Keep the current-frame torch, shadows
+    // and VPL intact. In mode 2 the viewer traces the torch as well.
+    if (uPathMode != 0 && !entity) {
+      vec4 sampleLight = texelFetch(tPathLighting, ivec2(gl_FragCoord.xy), 0);
+      if (sampleLight.a > 0.0) {
+        bool tracedTorch = uPathMode == 2 && flashOn;
+        vec3 rad = sampleLight.rgb * max(sAlbedo, vec3(0.03)) * (tracedTorch ? 1.0 : uLampFlicker);
+        rad += uRimColor * (rimBase * uRim * ${glslFloat(RIM_MIX)} * rimGate);
+        #ifdef SHADING_PBR
+          rad += sAlbedo * (1.0 - sMetal) * ambient;
+          if (!tracedTorch) rad += flashDiff + flashSpec * uSpecK + flashBounce * aoMB;
+          float share = 0.85;
+        #else
+          rad += sAlbedo * ambient;
+          if (!tracedTorch) rad += flashDiff + flashSpec + flashBounce;
+          // Keep more of Classic's painted bands during play.
+          float share = 0.65;
+        #endif
+        col = mix(col, rad, uPathMode == 2 ? 1.0 : share);
+      }
+    }` : ''}
     if (uLightDebug > 0) {
       vec3 heat3 = vec3(0.0);
       if (uLightDebug == 1) {

@@ -19,19 +19,20 @@
     "benchmark:light-grid": "node scripts/benchmark-light-grid.mjs",
     "benchmark:streaming": "node scripts/benchmark-streaming-builds.mjs",
     "check:browser": "node scripts/check-browser.mjs",
+    "check:path-tracer": "node scripts/check-path-tracer.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
-    "three": "^0.185.1",
-    "three-gpu-pathtracer": "0.0.25",
-    "three-mesh-bvh": "0.9.15"
+    "three": "0.187.0",
+    "three-gpu-pathtracer": "0.0.31",
+    "three-mesh-bvh": "0.10.1"
   },
   "devDependencies": {
     "@types/node": "^24.13.2",
-    "@types/three": "^0.185.0",
+    "@types/three": "0.187.0",
     "oxlint": "^1.69.0",
     "playwright-core": "1.65.1",
     "typescript": "~6.0.2",

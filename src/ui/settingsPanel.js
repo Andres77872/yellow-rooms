@@ -3,6 +3,7 @@ import {
   FRAME_LIMITS,
   NOISE_MODES,
   PATH_TRACER_MODES,
+  PATH_TRACE_QUALITY,
   SENS_DEFAULT,
   SENS_MAX,
   SENS_MIN,
@@ -64,7 +65,8 @@ const EXPERIMENTAL_MAPS_HINT =
   'Adds the liminal maps (Stairwell, Night Lot, Poolrooms and the rest) to the MAP list, ' +
   'under EXPERIMENTAL. They are still in development: layouts, lighting and props can change ' +
   'between versions, so a seed may not rebuild the same world after an update.'
-const PATH_TRACER_LABELS = { off: 'OFF', viewer: 'VIEWER (P)', realtime: 'REALTIME (P: A/B)' }
+const PATH_TRACER_LABELS = { off: 'OFF', viewer: 'VIEWER (P)', realtime: 'REALTIME' }
+const traceQualityOpts = PATH_TRACE_QUALITY.map((q) => `<option value="${q}">${q.toUpperCase()}</option>`).join('')
 const pathTracerOpts = PATH_TRACER_MODES
   .map((m) => `<option value="${m}">${PATH_TRACER_LABELS[m]}</option>`)
   .join('')
@@ -141,6 +143,8 @@ export const SETTINGS_HTML = `
     <label>MINIMAP <input type="checkbox" data-k="map"></label>
     <div class="group">EXPERIMENTAL</div>
     <label data-k="pathTracerRow">WEBGPU PATH TRACER <select data-k="pathTracer">${pathTracerOpts}</select></label>
+    <label data-k="traceQualityRow" hidden>TRACING QUALITY <select data-k="traceQuality">${traceQualityOpts}</select></label>
+    <small class="trace-help" data-k="traceHelp"></small>
     <p class="effective" data-k="effective" role="status"></p>
     <button type="button" class="ghost adv-reset" data-k="reset">RESET DEFAULTS</button>
   </div>`
@@ -187,12 +191,14 @@ const WIRE = [
   ['flicker', 'change', 'reduceFlicker', (el) => el.checked],
   ['expMaps', 'change', 'experimentalMaps', (el) => el.checked],
   ['pathTracer', 'change', 'pathTracer', (el) => el.value],
+  ['traceQuality', 'change', 'pathTraceQuality', (el) => el.value],
 ]
 
-const PATH_TRACER_HINT =
-  'Experimental (three-gpu-pathtracer, WebGPU). VIEWER: P freezes the game on a path-traced view ' +
-  'that converges while you hold still. REALTIME: path-traced lighting replaces the raster lighting ' +
-  'while you play (noisy in motion, heavy on the GPU); P flips back to raster for comparison.'
+const TRACE_HELP = {
+  off: 'VIEWER pauses play for a still. REALTIME traces lighting as you move. Both use extra GPU power.',
+  viewer: 'Press P to freeze the scene. Look around, then hold still to refine the image. Press P again to return.',
+  realtime: 'Press P to compare with regular lighting. Expect grain in motion. Choose Performance for a lighter GPU load.',
+}
 
 // One wired settings card. `onSetting(key, value)` reports a raw edit and
 // `onReset()` the RESET DEFAULTS button; the host re-calls refresh() with the
@@ -300,6 +306,20 @@ export class SettingsBlock {
     explain(this.el.pathTracer, !tracerOk && pathTracer.reason)
     const message = reasons.join(' ')
     if (this.el.effective.textContent !== message) this.el.effective.textContent = message
-    this.el.pathTracerRow.title = tracerOk ? PATH_TRACER_HINT : `Unavailable: ${pathTracer.reason}`
+    const mode = this.el.pathTracer.value
+    this.el.traceQualityRow.hidden = mode === 'off'
+    this.el.traceQuality.disabled = mode === 'off'
+    this.el.traceQuality.value = s.get('pathTraceQuality')
+    const help = this.el.traceHelp
+    help.hidden = !tracerOk
+    help.textContent = tracerOk ? TRACE_HELP[mode] : ''
+    if (tracerOk && mode !== 'off' && pathTracer?.error) {
+      help.textContent = `Using regular lighting. ${pathTracer.error}. Press P while playing to retry.`
+    }
+    this.el.pathTracerRow.title = tracerOk ? help.textContent : `Unavailable: ${pathTracer.reason}`
+    if (tracerOk) {
+      help.id = `${this.el.pathTracer.closest?.('.panel')?.id}-trace-help`
+      this.el.pathTracer.setAttribute?.('aria-describedby', help.id)
+    }
   }
 }

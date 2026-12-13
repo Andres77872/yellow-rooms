@@ -1,44 +1,12 @@
 import * as THREE from 'three'
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js'
-import { DEPTH_PX, FS_VERT, SAMPLER_PRECISION } from '../shaders/common.js'
-import { SKY_NADIR_MULT, SKY_ZENITH_MULT } from '../../world/constants.js'
+import { DEPTH_PX, FS_VERT, SAMPLER_PRECISION, glslFloat } from '../shaders/common.js'
 
-// WebGL half of the experimental realtime path tracer
-// (docs/pathracer/10-realtime-integration.md). DeferredRenderer calls
-// render() right after its lighting pass; everything downstream (exposure
-// meter, shafts, bloom, composite, outline, grade, FXAA/tape) then runs on the
-// path-traced lighting, so the game keeps its own look.
-//
-// The traced frames come from a SEPARATE WebGPU context (PathTraceRealtime)
-// by GPU->CPU readback, one or two frames late. Each traced frame is tied to
-// a snapshot of the G-buffer taken the frame it was dispatched (albedo +
-// view distance at trace resolution) and to that frame's camera, so it can be
-// reprojected onto any later frame exactly. Passes:
-//
-//   snapshot    (trace res) the G-buffer for a frame being dispatched:
-//               albedo averaged over each trace pixel's footprint (the
-//               tracer jitters its rays over the whole pixel, so its
-//               radiance is a footprint average too) and the view distance
-//               at the pixel centre.
-//   demodulate  (trace res, once per new traced frame) radiance / snapshot
-//               albedo: lighting without texture, which filters cleanly.
-//   a-trous     (trace res) edge-aware wavelet filter, 5x5 B3 kernel at
-//               growing strides, stopped at view-distance edges. Iterations
-//               fall as the traced frame's sample count grows.
-//   accumulate  (full res) world position from depth -> the traced frame's
-//               camera -> depth-checked bilinear lookup of the filtered
-//               lighting; blended with the reprojected history (rejected on
-//               a distance mismatch). Output rgb + view distance (a < 0: none).
-//   apply       (full res) remodulated by the full-res G-buffer albedo
-//               (texture detail stays sharp), fogged like the lighting pass,
-//               alpha-blended over litRT. Pixels without a value keep the
-//               raster lighting: the sky, emissives (matID 1) and entities
-//               (matID 2: the enemies are not in the traced scene).
-
+// Both modes reconstruct the lighting texture consumed by the optional
+// deferred lighting variant. Each worker frame owns the
+// albedo, world normal, depth and camera from its dispatch. Keep the sky,
+// entities, lamps and unobserved surfaces on their raster lighting.
 export const SNAPSHOT_SLOTS = 3
-// Relative view-distance mismatch beyond which a traced texel or a history
-// sample belongs to another surface.
-const REL_DEPTH = 0.04
 // Floor for albedo demodulation (dark albedo would amplify noise).
 const ALBEDO_FLOOR = 0.03
 // History weight of a new traced frame: independent (the tracer reset since
@@ -53,8 +21,6 @@ export const ALPHA_CONTINUED = 0.6
 export const FILTER_ITERATIONS = 3
 export const FILTER_SAMPLE_STEPS = [32, 128, 512]
 
-const glslFloat = (v) => (Number.isInteger(v) ? `${v}.0` : `${v}`)
-
 // A-trous iterations for a traced frame of `samples` samples per pixel.
 export function filterIterations(samples) {
   let n = FILTER_ITERATIONS
@@ -62,10 +28,20 @@ export function filterIterations(samples) {
   return Math.max(0, n)
 }
 
+const GUIDE = /* glsl */ `
+  const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+  float normalWeight(vec3 n, vec3 encoded){
+    return smoothstep(0.75, 0.97, dot(n, encoded * 2.0 - 1.0));
+  }
+`
+
 const SNAPSHOT_FRAG = /* glsl */ `
   precision highp float;
   precision highp int;
-  out vec4 outColor;
+  layout(location=0) out vec4 outColor;
+  layout(location=1) out vec4 outGuide;
+  uniform sampler2D tNormal;
+  uniform mat4 uCamToWorld;
   uniform sampler2D tDepth;
   uniform sampler2D tColor;
   uniform mat4 uProjInverse;
@@ -78,8 +54,11 @@ const SNAPSHOT_FRAG = /* glsl */ `
     ivec2 px = clamp(ivec2((t + 0.5) * scale), ivec2(0), fs - 1);
     float d = texelFetch(tDepth, px, 0).x;
     vec4 c = texelFetch(tColor, px, 0);
+    outGuide = vec4(0.0);
     // Sky, emissives and entities never take traced light.
     if (d >= 1.0 || c.a > 0.5) { outColor = vec4(0.0, 0.0, 0.0, -1.0); return; }
+    vec3 N = normalize(mat3(uCamToWorld) * (texelFetch(tNormal, px, 0).xyz * 2.0 - 1.0));
+    outGuide = vec4(N * 0.5 + 0.5, 1.0);
     // The tracer's radiance averages its jittered rays over the whole trace
     // pixel, so demodulate by the albedo averaged over the same footprint
     // (a stratified 4 x 4 grid of G-buffer pixels). The centre texel alone
@@ -114,7 +93,11 @@ const DEMODULATE_FRAG = /* glsl */ `
     if (s.a <= 0.0) { outColor = vec4(0.0, 0.0, 0.0, -1.0); return; }
     // Traced rows are stored top-down.
     vec3 rad = texelFetch(tTrace, ivec2(t.x, ts.y - 1 - t.y), 0).rgb;
-    outColor = vec4(rad / max(s.rgb, vec3(${glslFloat(ALBEDO_FLOOR)})), s.a);
+    if (any(isnan(rad)) || any(isinf(rad))) {
+      outColor = vec4(0.0, 0.0, 0.0, -1.0);
+      return;
+    }
+    outColor = vec4(clamp(rad / max(s.rgb, vec3(${glslFloat(ALBEDO_FLOOR)})), 0.0, 65504.0), s.a);
   }
 `
 
@@ -124,6 +107,8 @@ const ATROUS_FRAG = /* glsl */ `
   out vec4 outColor;
   uniform sampler2D tIn;
   uniform int uStep;
+  uniform sampler2D tGuide;
+  ${GUIDE}
   void main(){
     ivec2 t = ivec2(gl_FragCoord.xy);
     ivec2 ts = textureSize(tIn, 0);
@@ -133,6 +118,25 @@ const ATROUS_FRAG = /* glsl */ `
     // Distance tolerance grows with the stride: a grazing floor changes
     // distance steadily across texels without being an edge.
     float tol = 0.02 * float(uStep);
+    vec3 N = texelFetch(tGuide, t, 0).rgb * 2.0 - 1.0;
+    // Bootstrap with a geometry-only pass. Later strides stop at light
+    // boundaries, using local variance after the worst noise has gone.
+    float center = dot(c.rgb, LUMA);
+    float sigma = 0.0;
+    if (uStep > 1) {
+      vec3 moments = vec3(0.0);
+      for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+          ivec2 q = clamp(t + ivec2(i, j), ivec2(0), ts - 1);
+          vec4 s = texelFetch(tIn, q, 0);
+          if (abs(s.a - c.a) > tol * c.a) continue;
+          float l = dot(s.rgb, LUMA);
+          moments += vec3(l, l*l, 1.0) * normalWeight(N, texelFetch(tGuide, q, 0).rgb);
+        }
+      }
+      vec2 m = moments.xy / max(moments.z, 1e-5);
+      sigma = 3.0 * sqrt(max(0.0, m.y - m.x*m.x)) + 0.1 * center + 0.02;
+    }
     vec3 sum = vec3(0.0);
     float ws = 0.0;
     for (int j = -2; j <= 2; j++) {
@@ -143,6 +147,8 @@ const ATROUS_FRAG = /* glsl */ `
         if (s.a <= 0.0) continue;
         float rel = abs(s.a - c.a) / c.a;
         float w = K[abs(i)] * K[abs(j)] * (1.0 - smoothstep(0.5 * tol, tol, rel));
+        w *= normalWeight(N, texelFetch(tGuide, q, 0).rgb);
+        if (uStep > 1) w *= exp(-abs(dot(s.rgb, LUMA) - center) / sigma);
         sum += s.rgb * w;
         ws += w;
       }
@@ -154,24 +160,28 @@ const ATROUS_FRAG = /* glsl */ `
 const ACCUMULATE_FRAG = /* glsl */ `
   precision highp float;
   precision highp int;
-  in vec2 vUv;
-  out vec4 outColor;
+  layout(location=0) out vec4 outColor;
+  layout(location=1) out vec4 outGuide;
   uniform sampler2D tDepth;
   uniform sampler2D tColor;
+  uniform sampler2D tNormal;
   uniform sampler2D tLight;
+  uniform sampler2D tTraceGuide;
   uniform sampler2D tHist;
+  uniform sampler2D tHistGuide;
   uniform mat4 uProjInverse;
   uniform mat4 uCamToWorld;
   uniform vec3 uCamPosW;
   uniform mat4 uTraceViewProj;
   uniform vec3 uTraceCamPos;
-  uniform float uHasTrace;
   uniform float uNewTrace;
   uniform mat4 uPrevViewProj;
   uniform vec3 uPrevCamPos;
   uniform float uHasHist;
   uniform float uAlpha;
+  uniform float uFlash;
   ${DEPTH_PX}
+  ${GUIDE}
 
   bool project(mat4 viewProj, vec3 Pw, out vec2 uv){
     vec4 c = viewProj * vec4(Pw, 1.0);
@@ -180,103 +190,79 @@ const ACCUMULATE_FRAG = /* glsl */ `
     return all(greaterThanEqual(uv, vec2(0.0))) && all(lessThanEqual(uv, vec2(1.0)));
   }
 
-  // The filtered traced lighting at Pw: bilinear over the 2x2 trace texels
-  // around its projection, each rejected when its distance says it saw
-  // another surface (joint bilateral upsampling).
-  bool traced(vec3 Pw, out vec3 irr){
-    vec2 uv;
-    if (uHasTrace < 0.5 || !project(uTraceViewProj, Pw, uv)) return false;
-    ivec2 ts = textureSize(tLight, 0);
-    float expect = length(Pw - uTraceCamPos);
-    vec2 st = uv * vec2(ts) - 0.5;
-    ivec2 b = ivec2(floor(st));
-    vec2 f = st - vec2(b);
-    vec3 sum = vec3(0.0);
-    float ws = 0.0;
+  // Validate every bilinear tap BEFORE interpolation. An interpolated
+  // depth between a door frame and a distant wall is neither surface.
+  bool gatherLight(sampler2D light, sampler2D guide, vec2 uv, float dist, vec3 N,
+                   out vec3 value, out vec2 bounds, out float age) {
+    ivec2 size = textureSize(light, 0);
+    vec2 st = uv * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(st));
+    vec2 f = fract(st);
+    float weight = 0.0;
+    value = vec3(0.0);
+    bounds = vec2(65504.0, 0.0);
+    age = 0.0;
     for (int j = 0; j <= 1; j++) {
       for (int i = 0; i <= 1; i++) {
-        ivec2 t = clamp(b + ivec2(i, j), ivec2(0), ts - 1);
-        vec4 s = texelFetch(tLight, t, 0);
+        ivec2 q = clamp(base + ivec2(i, j), ivec2(0), size - 1);
+        vec4 s = texelFetch(light, q, 0);
         if (s.a <= 0.0) continue;
-        float rel = abs(s.a - expect) / expect;
-        float wb = (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
-        float w = (wb + 1e-3) * (1.0 - smoothstep(0.5 * ${glslFloat(REL_DEPTH)}, ${glslFloat(REL_DEPTH)}, rel));
-        sum += s.rgb * w;
-        ws += w;
+        float relative = abs(s.a - dist) / max(dist, 1e-4);
+        float depthWeight = 1.0 - smoothstep(0.012, 0.04, relative);
+        vec4 g = texelFetch(guide, q, 0);
+        float w = depthWeight * normalWeight(N, g.rgb);
+        if (w <= 0.0) continue;
+        float luma = dot(s.rgb, LUMA);
+        bounds = vec2(min(bounds.x, luma), max(bounds.y, luma));
+        w *= (i == 0 ? 1.0 - f.x : f.x) * (j == 0 ? 1.0 - f.y : f.y);
+        value += s.rgb * w;
+        age += g.a * w;
+        weight += w;
       }
     }
-    if (ws < 1e-4) return false;
-    irr = sum / ws;
-    return true;
-  }
-
-  bool history(vec3 Pw, out vec3 irr){
-    vec2 uv;
-    if (uHasHist < 0.5 || !project(uPrevViewProj, Pw, uv)) return false;
-    vec4 h = texture(tHist, uv);
-    if (h.a <= 0.0) return false;
-    float expect = length(Pw - uPrevCamPos);
-    if (abs(h.a - expect) > ${glslFloat(REL_DEPTH)} * expect) return false;
-    irr = h.rgb;
+    if (weight < 1e-4) return false;
+    value /= weight;
+    age /= weight;
     return true;
   }
 
   void main(){
-    ivec2 fs = textureSize(tDepth, 0);
+    outColor = vec4(0.0, 0.0, 0.0, -1.0);
+    outGuide = vec4(0.0);
     ivec2 px = ivec2(gl_FragCoord.xy);
-    float d = texelFetch(tDepth, px, 0).x;
-    vec4 c = texelFetch(tColor, px, 0);
-    if (d >= 1.0 || c.a > 0.5) { outColor = vec4(0.0, 0.0, 0.0, -1.0); return; }
-    vec3 Pw = (uCamToWorld * vec4(viewPosPx(px, fs), 1.0)).xyz;
-    vec3 irrT = vec3(0.0);
-    vec3 irrH = vec3(0.0);
-    bool t = traced(Pw, irrT);
-    bool h = history(Pw, irrH);
-    vec3 irr;
-    if (t && h) irr = mix(irrH, irrT, uNewTrace > 0.5 ? uAlpha : 0.0);
-    else if (h) irr = irrH;
-    else if (t) irr = irrT;
-    else { outColor = vec4(0.0, 0.0, 0.0, -1.0); return; }
-    outColor = vec4(irr, length(Pw - uCamPosW));
+    if (texelFetch(tDepth, px, 0).x >= 1.0 || texelFetch(tColor, px, 0).a > 0.5) return;
+    vec3 Pw = (uCamToWorld * vec4(viewPosPx(px, textureSize(tDepth, 0)), 1.0)).xyz;
+    vec3 N = normalize(mat3(uCamToWorld) * (texelFetch(tNormal, px, 0).xyz * 2.0 - 1.0));
+    vec2 uv, range, unused;
+    vec3 current, previous;
+    float age, ignored;
+    // Newly exposed pixels use the raster result until there is a real
+    // sample. Never drag an old light out beyond the latest projection.
+    if (!project(uTraceViewProj, Pw, uv)) return;
+    if (!gatherLight(tLight, tTraceGuide, uv, length(Pw - uTraceCamPos), N, current, range, ignored)) return;
+    const float maxAge = 8.0;
+    float count = 1.0;
+    if (uHasHist > 0.5 && project(uPrevViewProj, Pw, uv) &&
+        gatherLight(tHist, tHistGuide, uv, length(Pw - uPrevCamPos), N, previous, unused, age)) {
+      count = min(maxAge, age * maxAge + uNewTrace);
+      if (uNewTrace < 0.5) {
+        current = previous;
+      } else {
+        // Limit history by the valid neighbourhood's luminance. Tighten
+        // the envelope for a moving flashlight and keep chromaticity.
+        float pad = (0.02 + range.y) * mix(0.65, 0.2, uFlash);
+        float luma = dot(previous, LUMA);
+        if (luma > 1e-5) previous *= clamp(luma, max(0.0, range.x - pad), range.y + pad) / luma;
+        float alpha = max(max(uAlpha, 1.0 / count), 0.45 * uFlash);
+        current = mix(previous, current, alpha);
+      }
+    }
+    outColor = vec4(current, length(Pw - uCamPosW));
+    outGuide = vec4(N * 0.5 + 0.5, count / maxAge);
   }
 `
 
-const APPLY_FRAG = /* glsl */ `
-  precision highp float;
-  precision highp int;
-  in vec2 vUv;
-  out vec4 outColor;
-  uniform sampler2D tDepth;
-  uniform sampler2D tColor;
-  uniform sampler2D tHist;
-  uniform mat4 uProjInverse;
-  uniform vec3 uFogColor;
-  uniform float uFogDensity;
-  uniform vec3 uUpView;
-  uniform float uMix;
-  ${DEPTH_PX}
-  // Same sky as the lighting pass (shaders/lighting.js skyColor).
-  vec3 skyColor(vec3 dirView){
-    float up = dot(dirView, uUpView);
-    float b = mix(1.0, ${glslFloat(SKY_ZENITH_MULT)}, smoothstep(0.02, 0.5, up))
-            * mix(1.0, ${glslFloat(SKY_NADIR_MULT)}, smoothstep(0.02, 0.55, -up));
-    return uFogColor * b;
-  }
-  void main(){
-    ivec2 fs = textureSize(tDepth, 0);
-    ivec2 px = ivec2(gl_FragCoord.xy);
-    vec4 h = texelFetch(tHist, px, 0);
-    if (h.a < 0.0) discard;
-    vec3 albedo = texelFetch(tColor, px, 0).rgb;
-    vec3 P = viewPosPx(px, fs);
-    float dist = length(P);
-    float fog = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
-    vec3 rad = h.rgb * albedo;
-    outColor = vec4(mix(rad, skyColor(P / max(dist, 1e-4)), fog), uMix);
-  }
-`
-
-function fsMaterial(fragmentShader, uniforms, extra = {}) {
+function fsMaterial(fragmentShader, uniforms) {
   return new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3,
     uniforms,
@@ -284,16 +270,9 @@ function fsMaterial(fragmentShader, uniforms, extra = {}) {
     fragmentShader: SAMPLER_PRECISION + fragmentShader,
     depthTest: false,
     depthWrite: false,
-    ...extra,
   })
 }
 
-const HIST_OPTS = {
-  type: THREE.HalfFloatType,
-  depthBuffer: false,
-  minFilter: THREE.LinearFilter,
-  magFilter: THREE.LinearFilter,
-}
 const TRACE_RT_OPTS = {
   type: THREE.HalfFloatType,
   depthBuffer: false,
@@ -301,21 +280,27 @@ const TRACE_RT_OPTS = {
   magFilter: THREE.NearestFilter,
 }
 
-// Trace resolution for a deferred frame of w x h: `scale` of each axis,
-// capped at `maxPixels`, width a multiple of 16 so an RGBA32F row is a whole
-// number of 256-byte readback rows (no padding to strip).
+// RGB16F lighting + distance in the first attachment. The second holds
+// world normals and history length in RGBA8, read with texelFetch.
+function guidedTarget(width, height) {
+  const rt = new THREE.WebGLRenderTarget(width, height, { ...TRACE_RT_OPTS, count: 2 })
+  rt.textures[1].type = THREE.UnsignedByteType
+  return rt
+}
+
+// A 32-texel RGBA16F row is exactly one 256-byte WebGPU copy block.
 export function traceSize(w, h, { scale = 0.5, maxPixels = 140_000 } = {}) {
-  let s = scale
-  if (w * h * s * s > maxPixels) s = Math.sqrt(maxPixels / (w * h))
-  const width = Math.max(16, Math.round((w * s) / 16) * 16)
-  const height = Math.max(8, Math.round((h * width) / w))
+  const aspect = Math.max(1, w) / Math.max(1, h)
+  const limit = Math.min(w * scale, Math.sqrt(maxPixels * aspect))
+  const width = Math.max(32, Math.floor(Math.min(limit, maxPixels) / 32) * 32)
+  const height = Math.max(1, Math.min(Math.floor(maxPixels / width), Math.round(width / aspect)))
   return { width, height }
 }
 
 export class PathTraceBlend {
-  constructor() {
+  constructor({ viewer = false } = {}) {
     this.enabled = true
-    this.mix = 1
+    this.viewer = viewer
     this.traceWidth = 0
     this.traceHeight = 0
     this.snapRTs = []
@@ -326,7 +311,7 @@ export class PathTraceBlend {
     this._reserved = -1
     this._captured = null
     this._current = -1
-    this._pendingFilter = false
+    this.pendingFrame = false
     this._iterations = FILTER_ITERATIONS
     this._viewProj = new THREE.Matrix4()
     this._camPos = new THREE.Vector3()
@@ -337,54 +322,36 @@ export class PathTraceBlend {
       tDepth: { value: null },
       tColor: { value: null },
       uProjInverse: { value: new THREE.Matrix4() },
+      tNormal: { value: null },
+      uCamToWorld: { value: new THREE.Matrix4() },
       uTraceSize: { value: new THREE.Vector2(1, 1) },
     }
     this.demodUniforms = { tTrace: { value: null }, tSnap: { value: null } }
-    this.atrousUniforms = { tIn: { value: null }, uStep: { value: 1 } }
+    this.atrousUniforms = { tIn: { value: null }, tGuide: { value: null }, uStep: { value: 1 } }
     this.accumUniforms = {
       tDepth: { value: null },
       tColor: { value: null },
       tLight: { value: null },
+      tTraceGuide: { value: null },
+      tHistGuide: { value: null },
+      tNormal: { value: null },
+      uFlash: { value: 0 },
       tHist: { value: null },
       uProjInverse: { value: new THREE.Matrix4() },
       uCamToWorld: { value: new THREE.Matrix4() },
       uCamPosW: { value: new THREE.Vector3() },
       uTraceViewProj: { value: new THREE.Matrix4() },
       uTraceCamPos: { value: new THREE.Vector3() },
-      uHasTrace: { value: 0 },
       uNewTrace: { value: 0 },
       uPrevViewProj: { value: new THREE.Matrix4() },
       uPrevCamPos: { value: new THREE.Vector3() },
       uHasHist: { value: 0 },
       uAlpha: { value: ALPHA_FRESH },
     }
-    this.applyUniforms = {
-      tDepth: { value: null },
-      tColor: { value: null },
-      tHist: { value: null },
-      uProjInverse: { value: new THREE.Matrix4() },
-      uFogColor: { value: new THREE.Color() },
-      uFogDensity: { value: 0 },
-      uUpView: { value: new THREE.Vector3(0, 1, 0) },
-      uMix: { value: 1 },
-    }
     this.snapQuad = new FullScreenQuad(fsMaterial(SNAPSHOT_FRAG, this.snapUniforms))
     this.demodQuad = new FullScreenQuad(fsMaterial(DEMODULATE_FRAG, this.demodUniforms))
     this.atrousQuad = new FullScreenQuad(fsMaterial(ATROUS_FRAG, this.atrousUniforms))
     this.accumQuad = new FullScreenQuad(fsMaterial(ACCUMULATE_FRAG, this.accumUniforms))
-    // Straight alpha blend of rgb over the raster lighting; litRT's alpha is
-    // left untouched.
-    this.applyQuad = new FullScreenQuad(
-      fsMaterial(APPLY_FRAG, this.applyUniforms, {
-        transparent: true,
-        blending: THREE.CustomBlending,
-        blendEquation: THREE.AddEquation,
-        blendSrc: THREE.SrcAlphaFactor,
-        blendDst: THREE.OneMinusSrcAlphaFactor,
-        blendSrcAlpha: THREE.ZeroFactor,
-        blendDstAlpha: THREE.OneFactor,
-      })
-    )
   }
 
   // (Re)allocate the per-dispatch snapshots, filter targets and the
@@ -398,8 +365,10 @@ export class PathTraceBlend {
     this.filterRTs?.forEach((rt) => rt.dispose())
     this.snapRTs = []
     this.slots = []
-    for (let i = 0; i < SNAPSHOT_SLOTS; i++) {
-      this.snapRTs.push(new THREE.WebGLRenderTarget(width, height, TRACE_RT_OPTS))
+    // The viewer has at most one readback pending alongside the current one.
+    const slots = this.viewer ? 2 : SNAPSHOT_SLOTS
+    for (let i = 0; i < slots; i++) {
+      this.snapRTs.push(guidedTarget(width, height))
       this.slots.push({ state: 'free', viewProj: new THREE.Matrix4(), camPos: new THREE.Vector3() })
     }
     this.filterRTs = [
@@ -407,16 +376,10 @@ export class PathTraceBlend {
       new THREE.WebGLRenderTarget(width, height, TRACE_RT_OPTS),
     ]
     this.traceTex?.dispose()
-    this.traceTex = new THREE.DataTexture(new Float32Array(width * height * 4), width, height, THREE.RGBAFormat, THREE.FloatType)
+    this.traceTex = new THREE.DataTexture(null, width, height, THREE.RGBAFormat, THREE.HalfFloatType)
     this.traceTex.minFilter = THREE.NearestFilter
     this.traceTex.magFilter = THREE.NearestFilter
     this.traceTex.generateMipmaps = false
-    this.traceTex.needsUpdate = true
-    this._reserved = -1
-    this._captured = null
-    this._current = -1
-    this._pendingFilter = false
-    this.accumUniforms.uHasTrace.value = 0
     return true
   }
 
@@ -444,23 +407,23 @@ export class PathTraceBlend {
     return this.slots.filter((s) => s.state === 'pending').length
   }
 
-  // A readback finished: `data` is the traced frame (RGBA32F, rows top-down)
+  // A readback finished: `data` is the traced frame (RGBA16F, rows top-down)
   // for the snapshot in `slot`. `continued`: the tracer had not reset since
   // the previously accepted frame; `samples`: its samples per pixel.
   accept(slot, data, width, height, { continued = false, samples = 1 } = {}) {
     const s = this.slots[slot]
     const valid = s && s.state === 'pending' && width === this.traceWidth && height === this.traceHeight
-    if (!valid || !(data instanceof Float32Array) || data.length < width * height * 4) {
+    if (!valid || !(data instanceof Uint16Array) || data.length !== width * height * 4) {
       this.stats.rejected++
       return false
     }
     if (this._current >= 0 && this._current !== slot) this.slots[this._current].state = 'free'
     s.state = 'current'
     this._current = slot
-    this.traceTex.image.data = data.length === width * height * 4 ? data : data.subarray(0, width * height * 4)
+    this.traceTex.image.data = data
     this.traceTex.needsUpdate = true
     this._iterations = filterIterations(samples)
-    this._pendingFilter = true
+    this.pendingFrame = true
     const u = this.accumUniforms
     u.uTraceViewProj.value.copy(s.viewProj)
     u.uTraceCamPos.value.copy(s.camPos)
@@ -477,19 +440,19 @@ export class PathTraceBlend {
   // Forget everything traced (new level, mode toggled).
   resetHistory() {
     this.accumUniforms.uHasHist.value = 0
-    this.accumUniforms.uHasTrace.value = 0
+    this.accumUniforms.uNewTrace.value = 0
     for (const s of this.slots) s.state = 'free'
     this._reserved = -1
     this._captured = null
     this.onReset?.()
     this._current = -1
-    this._pendingFilter = false
+    this.pendingFrame = false
   }
 
   _ensureHistory(w, h) {
     if (this.histRTs && this.histRTs[0].width === w && this.histRTs[0].height === h) return
     this.histRTs?.forEach((rt) => rt.dispose())
-    this.histRTs = [new THREE.WebGLRenderTarget(w, h, HIST_OPTS), new THREE.WebGLRenderTarget(w, h, HIST_OPTS)]
+    this.histRTs = [guidedTarget(w, h), guidedTarget(w, h)]
     this.accumUniforms.uHasHist.value = 0
   }
 
@@ -497,7 +460,10 @@ export class PathTraceBlend {
   _filter(r) {
     const [a, b] = this.filterRTs
     this.demodUniforms.tTrace.value = this.traceTex
-    this.demodUniforms.tSnap.value = this.snapRTs[this._current].texture
+    const snap = this.snapRTs[this._current]
+    this.demodUniforms.tSnap.value = snap.texture
+    this.atrousUniforms.tGuide.value = snap.textures[1]
+    this.accumUniforms.tTraceGuide.value = snap.textures[1]
     r.setRenderTarget(a)
     this.demodQuad.render(r)
     let src = a
@@ -510,16 +476,33 @@ export class PathTraceBlend {
       ;[src, dst] = [dst, src]
     }
     this.accumUniforms.tLight.value = src.texture
-    this.accumUniforms.uHasTrace.value = 1
     this.accumUniforms.uNewTrace.value = 1
     this.stats.filterIterations = this._iterations
-    this._pendingFilter = false
+    this.pendingFrame = false
   }
 
-  // DeferredRenderer hook: runs right after the lighting pass, with litRT
-  // holding the raster lighting.
+  get hasFrame() {
+    return this.accumUniforms.uHasHist.value > 0
+  }
+
+  get lighting() {
+    return this.enabled && this.hasFrame ? this.histRTs[this._hist].texture : null
+  }
+
+  // Resolve before deferred lighting, even while its optional variant
+  // links. The normal raster shader keeps drawing until both are ready.
   render(deferred) {
-    this.beforeBlend?.()
+    if (!this.enabled) return
+    try {
+      this.beforeBlend?.()
+      this._render(deferred)
+    } catch (error) {
+      if (!this.onError) throw error
+      this.onError(error)
+    }
+  }
+
+  _render(deferred) {
     const r = deferred.renderer
     const w = deferred.gBuffer.width
     const h = deferred.gBuffer.height
@@ -527,14 +510,25 @@ export class PathTraceBlend {
     this._viewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse)
     this._camPos.setFromMatrixPosition(cam.matrixWorld)
 
-    if (this.enabled && this.traceTex) {
-      if (this._pendingFilter && this._current >= 0) this._filter(r)
+    // A viewer turn moves the traced beam. Show the responsive raster
+    // preview until a matching camera returns, without cancelling a GPU
+    // job on every mouse event. Realtime can reproject stationary lamps.
+    if (this.viewer && this._current >= 0 && !this.slots[this._current].viewProj.equals(this._viewProj)) {
+      this.slots[this._current].state = 'free'
+      this._current = -1
+      this.pendingFrame = false
+    }
+    if (this._current >= 0) {
+      if (this.pendingFrame) this._filter(r)
       this._ensureHistory(w, h)
       const a = this.accumUniforms
       const out = this.histRTs[1 - this._hist]
       a.tDepth.value = deferred.depthTex
       a.tColor.value = deferred.gColor
+      a.tNormal.value = deferred.gNormal
       a.tHist.value = this.histRTs[this._hist].texture
+      a.tHistGuide.value = this.histRTs[this._hist].textures[1]
+      a.uFlash.value = this.viewer ? deferred.lightUniforms.uFlashOn.value : 0
       a.uProjInverse.value.copy(deferred._projInv)
       a.uCamToWorld.value.copy(cam.matrixWorld)
       a.uCamPosW.value.copy(this._camPos)
@@ -543,18 +537,6 @@ export class PathTraceBlend {
       a.uNewTrace.value = 0
       a.uHasHist.value = 1
       this._hist = 1 - this._hist
-
-      const p = this.applyUniforms
-      p.tDepth.value = deferred.depthTex
-      p.tColor.value = deferred.gColor
-      p.tHist.value = out.texture
-      p.uProjInverse.value.copy(deferred._projInv)
-      p.uFogColor.value.copy(deferred.lightUniforms.uFogColor.value)
-      p.uFogDensity.value = deferred.lightUniforms.uFogDensity.value
-      p.uUpView.value.copy(deferred.cameraUniforms.uUpView.value)
-      p.uMix.value = this.mix
-      r.setRenderTarget(deferred.litRT)
-      this.applyQuad.render(r)
     } else {
       this.accumUniforms.uHasHist.value = 0
     }
@@ -574,6 +556,8 @@ export class PathTraceBlend {
       const su = this.snapUniforms
       su.tDepth.value = deferred.depthTex
       su.tColor.value = deferred.gColor
+      su.tNormal.value = deferred.gNormal
+      su.uCamToWorld.value.copy(cam.matrixWorld)
       su.uProjInverse.value.copy(deferred._projInv)
       su.uTraceSize.value.set(this.traceWidth, this.traceHeight)
       r.setRenderTarget(this.snapRTs[slot])
@@ -590,7 +574,7 @@ export class PathTraceBlend {
     this.filterRTs?.forEach((rt) => rt.dispose())
     this.histRTs?.forEach((rt) => rt.dispose())
     this.traceTex?.dispose()
-    for (const q of [this.snapQuad, this.demodQuad, this.atrousQuad, this.accumQuad, this.applyQuad]) {
+    for (const q of [this.snapQuad, this.demodQuad, this.atrousQuad, this.accumQuad]) {
       q.material.dispose()
       q.dispose()
     }

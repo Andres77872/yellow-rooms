@@ -21,21 +21,24 @@ function editorRoute(): Plugin {
   }
 }
 
-const isThreeWebGPU = (id: string) => /[\\/]node_modules[\\/]three[\\/]build[\\/]three\.(webgpu|tsl)\.js$/.test(id)
-
 // https://vite.dev/config/
 // Vanilla JS + Three.js app — no framework plugin needed.
 export default defineConfig({
   plugins: [editorRoute()],
-  // The realtime path tracer's worker (render/pathtrace/tracerWorker.js) is
-  // an ES module worker: it carries three's WebGPU build and the tracer,
-  // which then never touch the page's own bundles.
+  // The WebGPU stack lives exclusively in the ES module worker.
   worker: { format: 'es' },
   build: {
-    // The isolated three.js vendor chunk is ~610 kB minified on its own; the
+    // The isolated three.js vendor chunk is ~644 kB minified on its own; the
     // limit sits just above it so the warning still flags app-code growth.
     chunkSizeWarningLimit: 650,
     rolldownOptions: {
+      // 0.0.31 feature-detects r188's optional timer. The r187 fallback
+      // is intentional. Keep all other missing export warnings visible.
+      onLog(level, log, report) {
+        if (log.code === 'IMPORT_IS_UNDEFINED' && log.message.includes('GPUTimer') &&
+            log.message.includes('three-gpu-pathtracer/src/webgpu/PathTracerBackend.js')) return
+        report(level, log)
+      },
       input: {
         main: resolve(import.meta.dirname, 'index.html'),
         editor: resolve(import.meta.dirname, 'editor.html'),
@@ -46,21 +49,15 @@ export default defineConfig({
         // across game/editor deploys instead of re-downloading it with every
         // world-gen change folded into the same file.
         //
-        // three's WebGPU/TSL builds are reachable only through the
-        // experimental path tracer's dynamic import (render/pathtrace), so
-        // they stay OUT of this boot-loaded vendor chunk, in lazy chunks of
-        // their own (the tracer + three-mesh-bvh in a second one), each under
-        // the size limit above. Groups capture their dependencies, so the
-        // vendor group must rank first: it claims the shared three.core.js
-        // before the WebGPU build (which imports it) can drag it along.
+        // WebGPU, BVH and the tracer now exist only in the separate
+        // worker graph. The page loads its WebGL blend on demand.
         codeSplitting: {
           groups: [
             {
               name: 'three',
-              test: (id: string) => /[\\/]node_modules[\\/]three[\\/]/.test(id) && !isThreeWebGPU(id),
+              test: (id: string) => /[\\/]node_modules[\\/]three[\\/]/.test(id),
               priority: 3,
             },
-            { name: 'three-webgpu', test: isThreeWebGPU, priority: 2 },
             // Keep shared synchronous dependencies together. Optional tables
             // are dynamic edges and must remain outside Office's graph.
             {
@@ -73,7 +70,6 @@ export default defineConfig({
               test: /[\\/](render[\\/](DeferredRenderer|furnitureModels|pathtrace[\\/]webgpuSupport)|core[\\/]graphics|debug[\\/]capture)\.js$/,
               priority: 1,
             },
-            { name: 'pathtracer', test: /[\\/]node_modules[\\/](three-gpu-pathtracer|three-mesh-bvh)[\\/]/, priority: 1 },
           ],
         },
       },

@@ -1,6 +1,6 @@
 // WebGPU gate for the experimental path-traced view. This file stays in the
 // game's boot graph (the settings panel reads it), so it must not import
-// three.js or the tracer; PathTraceView.js does that, lazily.
+// three.js or the tracer; the worker does that on demand.
 //
 // Two levels, both free while the option is off:
 //   webgpuAvailability()  synchronous: is WebGPU exposed at all? Decides
@@ -17,12 +17,14 @@ export function webgpuAvailability({
   nav = globalThis.navigator,
   secure = globalThis.isSecureContext,
   touch = false,
+  workers = typeof globalThis.Worker === 'function' && typeof globalThis.OffscreenCanvas === 'function',
 } = {}) {
   if (touch) return { ok: false, reason: 'Desktop only' }
-  if (!nav?.gpu) return { ok: false, reason: 'WebGPU is not available in this browser' }
   // WebGPU is only exposed to secure contexts; some engines still define
   // navigator.gpu elsewhere and fail later, so say why up front.
   if (secure === false) return { ok: false, reason: 'WebGPU needs a secure (https) page' }
+  if (!nav?.gpu) return { ok: false, reason: 'WebGPU is not available in this browser' }
+  if (!workers) return { ok: false, reason: 'This browser needs worker and OffscreenCanvas support' }
   return { ok: true, reason: '' }
 }
 

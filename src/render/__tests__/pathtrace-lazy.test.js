@@ -16,189 +16,232 @@ function press(code = PATH_TRACE_KEY, extra = {}) {
   return event
 }
 
-function viewModule(instances, { initError = null } = {}) {
-  return {
-    PathTraceView: class {
-      constructor(engine) {
-        this.engine = engine
-        this.stats = { lights: 7 }
-        this.samples = 12
-        this.init = vi.fn(async () => {
-          if (initError) throw initError
-        })
-        this.open = vi.fn()
-        this.close = vi.fn()
-        this.render = vi.fn()
-        this.resize = vi.fn()
+const flush = () => new Promise(resolve => setTimeout(resolve, 0))
+const ok = { ok: true, reason: '' }
+
+function setup({ availability = ok, init, load } = {}) {
+  const instances = []
+  const engine = {
+    state: { phase: Phase.PLAYING },
+    deferred: { lightUniforms: { uPathMode: { value: 2 } } },
+    debugMode: { active: false },
+  }
+  const loader = load ?? vi.fn(async () => ({
+    PathTraceRealtime: class {
+      constructor(owner, options) {
+        this.engine = owner
+        this.options = options
+        this.enabled = true
+        this.stats = { stage: 'building', samples: 2 }
+        this.profile = { maxSamples: 2048 }
+        this.blend = { hasFrame: false }
+        this.init = init ?? vi.fn(async () => {})
+        this.setEnabled = vi.fn(on => { this.enabled = on })
+        this.afterRender = vi.fn()
         this.dispose = vi.fn()
         instances.push(this)
       }
     },
-  }
-}
-
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
-
-function engine(phase = Phase.PLAYING) {
-  return { state: { phase }, debugMode: { active: false }, touch: false }
+  }))
+  const pt = new LazyPathTraceView(engine, { load: loader, availability })
+  return { engine, pt, instances, loader }
 }
 
 beforeEach(() => {
   keyListeners = new Set()
-  vi.stubGlobal('addEventListener', vi.fn((type, listener) => {
+  vi.stubGlobal('addEventListener', (type, listener) => {
     if (type === 'keydown') keyListeners.add(listener)
-  }))
-  vi.stubGlobal('removeEventListener', vi.fn((type, listener) => {
+  })
+  vi.stubGlobal('removeEventListener', (type, listener) => {
     if (type === 'keydown') keyListeners.delete(listener)
-  }))
-  // nextPaint() waits on two frames.
-  vi.stubGlobal('requestAnimationFrame', (fn) => setTimeout(fn, 0))
+  })
   vi.stubGlobal('document', undefined)
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
 
-const ok = { ok: true, reason: '' }
-
 describe('LazyPathTraceView', () => {
-  it('is off by default: P is not consumed and nothing loads', () => {
-    const load = vi.fn()
-    const pt = new LazyPathTraceView(engine(), { load, availability: ok })
-    expect(pt.enabled).toBe(false)
-    expect(press().preventDefault).not.toHaveBeenCalled()
-    expect(pt.active).toBe(false)
-    expect(pt.render(0)).toBe(false)
-    expect(load).not.toHaveBeenCalled()
+  it('has no listener, load or job while off or unsupported', () => {
+    for (const availability of [ok, { ok: false, reason: 'No WebGPU' }]) {
+      const { pt, loader } = setup({ availability })
+      if (!availability.ok) pt.setMode('realtime')
+      pt.afterRender(1, Phase.PLAYING)
+      expect(keyListeners.size).toBe(0)
+      expect(press().preventDefault).not.toHaveBeenCalled()
+      expect(pt.enabled).toBe(false)
+      expect(pt.active).toBe(false)
+      expect(loader).not.toHaveBeenCalled()
+    }
   })
 
-  it('freezes on the key press, then goes live once the module and WebGPU are up', async () => {
-    const instances = []
-    const load = vi.fn(async () => viewModule(instances))
-    const pt = new LazyPathTraceView(engine(), { load, availability: ok })
+  it('freezes on P but waits for a presented frame before claiming a live viewer', async () => {
+    const { pt, engine, instances, loader } = setup()
     pt.setMode('viewer')
-
+    pt.afterRender(0, Phase.PLAYING)
+    expect(loader).not.toHaveBeenCalled()
     expect(press().preventDefault).toHaveBeenCalledOnce()
     expect(pt.active).toBe(true)
     expect(pt.live).toBe(false)
-    expect(pt.render(0)).toBe(false)
-
-    for (let i = 0; i < 5; i++) await flush()
-    expect(load).toHaveBeenCalledOnce()
+    await flush()
     const [view] = instances
     expect(view.init).toHaveBeenCalledOnce()
-    expect(view.open).toHaveBeenCalledOnce()
+    expect(view.engine).toBe(engine)
+    expect(view.options).toEqual({ mode: 'viewer', quality: 'balanced' })
+    pt.afterRender(12, Phase.PLAYING)
+    expect(view.afterRender).toHaveBeenCalledWith(12)
+    expect(pt.live).toBe(false)
+    view.blend.hasFrame = true
     expect(pt.live).toBe(true)
-    expect(pt.render(5)).toBe(true)
-    expect(view.render).toHaveBeenCalledWith(5)
-
-    // P again returns to the game; the WebGPU context stays warm.
     press()
-    expect(pt.active).toBe(false)
-    expect(view.close).toHaveBeenCalledOnce()
-    expect(view.dispose).not.toHaveBeenCalled()
-    press()
-    for (let i = 0; i < 5; i++) await flush()
-    expect(load).toHaveBeenCalledOnce()
-    expect(view.open).toHaveBeenCalledTimes(2)
-  })
-
-  it('only opens while playing, outside the F2 tools, and ignores key repeat', () => {
-    const load = vi.fn(async () => viewModule([]))
-    const e = engine(Phase.PAUSED)
-    const pt = new LazyPathTraceView(e, { load, availability: ok })
-    pt.setMode('viewer')
-    expect(press().preventDefault).not.toHaveBeenCalled()
-    e.state.phase = Phase.PLAYING
-    e.debugMode.active = true
-    expect(pt.open()).toBe(false)
-    e.debugMode.active = false
-    press(PATH_TRACE_KEY, { repeat: true })
-    expect(pt.active).toBe(false)
-    expect(load).not.toHaveBeenCalled()
-  })
-
-  it('never opens where WebGPU is unavailable', () => {
-    const load = vi.fn()
-    const pt = new LazyPathTraceView(engine(), { load, availability: { ok: false, reason: 'no' } })
-    pt.setMode('viewer')
-    expect(pt.open()).toBe(false)
-    expect(load).not.toHaveBeenCalled()
-  })
-
-  it('closes when the game leaves PLAYING', async () => {
-    const instances = []
-    const pt = new LazyPathTraceView(engine(), { load: async () => viewModule(instances), availability: ok })
-    pt.setMode('viewer')
-    pt.open()
-    for (let i = 0; i < 5; i++) await flush()
-    pt.update(Phase.PLAYING)
-    expect(pt.live).toBe(true)
-    pt.update(Phase.PAUSED)
-    expect(pt.active).toBe(false)
-    expect(instances[0].close).toHaveBeenCalledOnce()
-  })
-
-  it('switching the mode off releases the WebGPU context', async () => {
-    const instances = []
-    const pt = new LazyPathTraceView(engine(), { load: async () => viewModule(instances), availability: ok })
-    pt.setMode('viewer')
-    pt.open()
-    for (let i = 0; i < 5; i++) await flush()
-    pt.setMode('off')
-    expect(pt.active).toBe(false)
-    expect(instances[0].dispose).toHaveBeenCalledOnce()
-    expect(press().preventDefault).not.toHaveBeenCalled()
-  })
-
-  it('a failed start unfreezes, reports why, and the next press retries', async () => {
-    const instances = []
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    let fail = new Error('No WebGPU adapter')
-    const load = vi.fn(async () => viewModule(instances, { initError: fail }))
-    const pt = new LazyPathTraceView(engine(), { load, availability: ok })
-    pt.setMode('viewer')
-    pt.open()
-    for (let i = 0; i < 5; i++) await flush()
-    expect(pt.active).toBe(false)
-    expect(pt.error).toBe('No WebGPU adapter')
-    expect(instances[0].dispose).toHaveBeenCalledOnce()
-    expect(error).toHaveBeenCalled()
-
-    fail = null
-    pt.open()
-    for (let i = 0; i < 5; i++) await flush()
-    expect(load).toHaveBeenCalledTimes(2)
-    expect(pt.live).toBe(true)
-  })
-
-  it('a lost device closes the view and drops it', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    const instances = []
-    const pt = new LazyPathTraceView(engine(), { load: async () => viewModule(instances), availability: ok })
-    pt.setMode('viewer')
-    pt.open()
-    for (let i = 0; i < 5; i++) await flush()
-    instances[0].onLost('WebGPU device lost')
     expect(pt.active).toBe(false)
     expect(pt.live).toBe(false)
-    expect(instances[0].dispose).toHaveBeenCalledOnce()
-    expect(pt.error).toBe('WebGPU device lost')
-  })
-
-  it('dispose removes the key listener', () => {
-    const pt = new LazyPathTraceView(engine(), { load: vi.fn(), availability: ok })
-    expect(keyListeners.size).toBe(1)
+    expect(view.dispose).toHaveBeenCalledOnce()
+    expect(pt.session).toBeNull()
     pt.dispose()
     expect(keyListeners.size).toBe(0)
+  })
+
+  it('respects menu, capture and debug ownership and browser shortcuts', () => {
+    const { pt, engine, loader } = setup()
+    pt.setMode('viewer')
+    engine.state.phase = Phase.PAUSED
+    expect(press().preventDefault).not.toHaveBeenCalled()
+    engine.state.phase = Phase.PLAYING
+    for (const flags of [{ repeat: true }, { ctrlKey: true }, { metaKey: true }, { defaultPrevented: true }]) {
+      expect(press(PATH_TRACE_KEY, flags).preventDefault).not.toHaveBeenCalled()
+    }
+    engine.debugMode.active = true
+    expect(pt.open()).toBe(false)
+    engine.debugMode.active = false
+    engine.captureFrozen = true
+    expect(pt.open()).toBe(false)
+    engine.captureFrozen = false
+    vi.stubGlobal('document', { activeElement: { tagName: 'SELECT' } })
+    expect(press().preventDefault).not.toHaveBeenCalled()
+    expect(loader).not.toHaveBeenCalled()
+  })
+
+  it('ignores an import that arrives after cancellation and re-entry', async () => {
+    const pending = Promise.withResolvers()
+    const load = vi.fn().mockReturnValueOnce(pending.promise).mockReturnValueOnce(new Promise(() => {}))
+    const { pt } = setup({ load })
+    pt.setMode('viewer')
+    pt.open()
+    pt.close()
+    pt.open()
+    const stale = vi.fn()
+    pending.resolve({ PathTraceRealtime: stale })
+    await flush()
+    expect(stale).not.toHaveBeenCalled()
+    expect(pt.active).toBe(true)
+    pt.dispose()
+  })
+
+  it.each(['off', 'pause', 'quality', 'dispose'])('cancels pending initialization immediately on %s', async (action) => {
+    const pending = Promise.withResolvers()
+    const { pt, instances } = setup({ init: () => pending.promise })
+    pt.setMode('viewer')
+    pt.open()
+    await flush()
+    if (action === 'off') pt.setMode('off')
+    if (action === 'pause') pt.update(Phase.PAUSED)
+    if (action === 'quality') pt.setQuality('performance')
+    if (action === 'dispose') pt.dispose()
+    expect(instances[0].dispose).toHaveBeenCalledOnce()
+    pending.resolve()
+    await flush()
+    instances[0].onLost('late device loss')
+    expect(pt.error).toBe('')
+    if (action === 'quality') {
+      expect(pt.session).toBe(instances[1])
+      expect(pt.session.options.quality).toBe('performance')
+    } else {
+      expect(pt.session).toBeNull()
+      expect(pt.active).toBe(false)
+    }
+    pt.dispose()
+  })
+
+  it('unfreezes on startup timeout even when the import never settles', () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { pt } = setup({ load: () => new Promise(() => {}) })
+    pt.setMode('viewer')
+    pt.open()
+    vi.advanceTimersByTime(20_001)
+    expect(pt.active).toBe(false)
+    expect(pt.error).toMatch(/timed out/)
+    pt.dispose()
+  })
+
+  it('drives realtime only during play, suspends on pause or P, and releases on return to title', async () => {
+    const { pt, instances, loader } = setup()
+    pt.setMode('realtime')
+    pt.afterRender(0, Phase.TITLE)
+    expect(loader).not.toHaveBeenCalled()
+    pt.afterRender(1, Phase.PLAYING)
+    pt.afterRender(2, Phase.PLAYING)
+    await flush()
+    expect(loader).toHaveBeenCalledOnce()
+    const [rt] = instances
+    expect(pt.realtime).toBe(rt)
+    expect(pt.active).toBe(false)
+    pt.afterRender(3, Phase.PLAYING)
+    expect(rt.afterRender).toHaveBeenCalledWith(3)
+    pt.update(Phase.PAUSED)
+    expect(rt.enabled).toBe(false)
+    pt.update(Phase.PLAYING)
+    expect(rt.enabled).toBe(true)
+    press()
+    pt.update(Phase.PLAYING)
+    pt.afterRender(4, Phase.PLAYING)
+    expect(rt.enabled).toBe(false)
+    expect(rt.afterRender).toHaveBeenCalledOnce()
+    press()
+    expect(rt.enabled).toBe(true)
+    pt.update(Phase.TITLE)
+    expect(rt.dispose).toHaveBeenCalledOnce()
+    expect(pt.realtime).toBeNull()
+  })
+
+  it.each(['viewer', 'realtime'])('fails back to raster on startup, loss and synchronous failure in %s', async mode => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const init = vi.fn().mockRejectedValueOnce(new Error('No WebGPU adapter')).mockResolvedValue(undefined)
+    const { pt, instances } = setup({ init })
+    pt.setMode(mode)
+    if (mode === 'viewer') pt.open()
+    else pt.afterRender(0, Phase.PLAYING)
+    await flush()
+    expect(pt.error).toBe('No WebGPU adapter')
+    expect(pt.active).toBe(false)
+    expect(instances[0].dispose).toHaveBeenCalledOnce()
+    for (let i = 0; i < 20; i++) pt.afterRender(i, Phase.PLAYING)
+    expect(instances).toHaveLength(1)
+    press()
+    await flush()
+    instances[1].onLost('Device lost')
+    expect(pt.error).toBe('Device lost')
+    expect(pt.active).toBe(false)
+    expect(instances[1].dispose).toHaveBeenCalledOnce()
+    press()
+    await flush()
+    instances[2].afterRender.mockImplementation(() => { throw new Error('Export failed') })
+    pt.afterRender(70, Phase.PLAYING)
+    expect(pt.session).toBeNull()
+    expect(pt.active).toBe(false)
+    expect(pt.error).toBe('Export failed')
+    expect(log).toHaveBeenCalledTimes(3)
   })
 })
 
 describe('webgpuSupport', () => {
   it('needs navigator.gpu, a secure page and a desktop', () => {
-    expect(webgpuAvailability({ nav: { gpu: {} }, secure: true }).ok).toBe(true)
+    expect(webgpuAvailability({ nav: { gpu: {} }, secure: true, workers: true }).ok).toBe(true)
+    expect(webgpuAvailability({ nav: { gpu: {} }, secure: true, workers: false }).ok).toBe(false)
     expect(webgpuAvailability({ nav: {}, secure: true })).toEqual({
       ok: false,
       reason: 'WebGPU is not available in this browser',

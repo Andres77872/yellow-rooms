@@ -134,6 +134,23 @@ describe('WEBGPU PATH TRACER select (experimental)', () => {
     expect(b.el.pathTracerRow.title).toBe('Unavailable: WebGPU is not available in this browser')
   })
 
+  it('explains the active mode, hardware errors and the separate tracing budget', () => {
+    const b = bareBlock()
+    b.refresh(store({}))
+    expect(b.el.traceQualityRow.hidden).toBe(true)
+    expect(b.el.traceQuality.disabled).toBe(true)
+    b.refresh(store({ pathTracer: 'viewer', pathTraceQuality: 'performance' }))
+    expect(b.el.traceQuality.value).toBe('performance')
+    expect(b.el.traceQualityRow.hidden).toBe(false)
+    expect(b.el.traceHelp.textContent).toMatch(/Press P to freeze/)
+    b.refresh(store({ pathTracer: 'realtime' }), { pathTracer: { ok: true, error: 'Device lost' } })
+    expect(b.el.traceHelp.textContent).toMatch(/Device lost.*retry/)
+    expect(b.el.pathTracer.disabled).toBe(false)
+    b.refresh(store({ pathTracer: 'viewer' }), { pathTracer: { ok: false, reason: 'Unavailable' } })
+    expect(b.el.traceQualityRow.hidden).toBe(true)
+    expect(b.el.traceHelp.hidden).toBe(true)
+  })
+
   it('reports edits as the pathTracer setting', () => {
     const els = {}
     const root = {
@@ -151,6 +168,9 @@ describe('WEBGPU PATH TRACER select (experimental)', () => {
     els.pathTracer.value = 'realtime'
     els.pathTracer.listeners.change()
     expect(onSetting).toHaveBeenCalledWith('pathTracer', 'realtime')
+    els.traceQuality.value = 'quality'
+    els.traceQuality.listeners.change()
+    expect(onSetting).toHaveBeenCalledWith('pathTraceQuality', 'quality')
   })
 })
 

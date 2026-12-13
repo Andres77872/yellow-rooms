@@ -15,13 +15,14 @@ import {
   PANEL_AREA,
   PANEL_D,
   PANEL_W,
-  ProxySceneBuilder,
-  aimFlashlight,
-  flashlightSpot,
+  flashPose,
+  flashlightParams,
+  panelLights,
   floorLamps,
   selectChunks,
   selectLamps,
 } from '../pathtrace/proxyScene.js'
+import { SceneMirror } from '../pathtrace/sceneMirror.js'
 import { FLASH_HAND_OFFSET } from '../flashFrame.js'
 import { Chunk } from '../../world/Chunk.js'
 import { worldConfigForFamily } from '../../world/mapFamily.js'
@@ -60,22 +61,6 @@ function spawnCamera(yaw = 0.6) {
   return camera
 }
 
-function build(builder = new ProxySceneBuilder(), over = {}) {
-  const out = builder.build({
-    chunks,
-    camera: spawnCamera(),
-    floor: 0,
-    panelMaterial: materials.panel,
-    lampColor: new THREE.Color(1, 0.9, 0.7),
-    lampPower: 1.15,
-    ...over,
-  })
-  return { builder, ...out }
-}
-
-const meshes = (scene) => scene.children.filter((o) => o.isMesh)
-const rectLights = (scene) => scene.children.filter((o) => o.isRectAreaLight)
-
 describe('chunk and lamp selection', () => {
   it('keeps the camera floor within the radius, and other floors only through an opening', () => {
     const fake = (cx, cy, cz, apertures = []) => ({ cx, cy, cz, apertures })
@@ -111,154 +96,77 @@ describe('chunk and lamp selection', () => {
   })
 })
 
-describe('ProxySceneBuilder on real office chunks', () => {
-  it('mirrors every visible part as stock materials and keeps batches instanced', () => {
-    const { scene, stats, builder } = build()
-    // Spawn sits mid-chunk: the default reach (lamp reach + two cells) takes
-    // the hub chunk and its +X and +Z neighbours, not the whole 3x3 ring.
-    expect(stats.chunks).toBe(3)
-    expect(selectChunks(chunks, SPAWN_WORLD, SPAWN_WORLD, 0).map((c) => [c.cx, c.cz])).toEqual([
-      [0, 0],
-      [1, 0],
-      [0, 1],
-    ])
-    expect(stats.meshes).toBe(meshes(scene).length)
-    expect(stats.instances).toBeGreaterThan(1000)
-    expect(stats.triangles).toBeGreaterThan(10000)
-    for (const m of meshes(scene)) {
-      const mats = Array.isArray(m.material) ? m.material : [m.material]
-      for (const mat of mats) expect(mat.isMeshStandardMaterial).toBe(true)
+describe('shared worker scene on real office chunks', () => {
+  const selected = selectChunks(chunks, SPAWN_WORLD, SPAWN_WORLD, 0)
+  const eye = spawnCamera().position
+  const panels = (options = {}) => panelLights({ eye, chunks: selected, lampPower: 1.15, ...options })
+
+  it('selects the same three chunks without touching the game geometries', () => {
+    expect(selected.map((c) => [c.cx, c.cz])).toEqual([[0, 0], [1, 0], [0, 1]])
+    const records = []
+    const mirror = new SceneMirror(msg => records.push(msg))
+    mirror.sceneChunks(selected)
+    const count = records.filter(m => m.type === 'geometry').length
+    mirror.sceneChunks(selected)
+    expect(count).toBeGreaterThan(0)
+    expect(records.filter(m => m.type === 'geometry')).toHaveLength(count)
+    for (const c of selected) c.group.traverse(o => {
+      if (o.isMesh) expect(o.geometry.boundsTree).toBeUndefined()
+    })
+  })
+
+  it('ignores sight culling but respects hidden detail parts', () => {
+    const { group } = chunks[4]
+    const count = () => {
+      let n
+      new SceneMirror(msg => { if (msg.type === 'chunk') n = msg.items.length }).sceneChunks([chunks[4]])
+      return n
     }
-    // Two-level BVH on the WebGPU backend: instances stay instances and
-    // share the chunk's matrices/colours read-only.
-    const sourceInstanced = []
-    for (const c of chunks) c.group.traverse((o) => o.isInstancedMesh && o.count > 0 && sourceInstanced.push(o))
-    const proxyMatrices = new Set(meshes(scene).filter((m) => m.isInstancedMesh).map((m) => m.instanceMatrix))
-    expect(proxyMatrices.size).toBeGreaterThan(0)
-    for (const attr of proxyMatrices) {
-      expect(sourceInstanced.some((o) => o.instanceMatrix === attr)).toBe(true)
+    const original = group.visible
+    const part = group.children.find(o => o.isMesh && o.visible && !o.userData.forwardOnly && o.count !== 0)
+    try {
+      const base = count()
+      group.visible = false
+      expect(count()).toBe(base)
+      part.visible = false
+      expect(count()).toBe(base - 1)
+    } finally {
+      group.visible = original
+      part.visible = true
     }
-    builder.dispose()
   })
 
-  it('never hands the tracer a geometry the game renders, and caches clones across builds', () => {
-    const sources = new Set()
-    for (const c of chunks) c.group.traverse((o) => o.isMesh && sources.add(o.geometry))
-    const builder = new ProxySceneBuilder()
-    const first = build(builder)
-    const firstGeoms = new Set(meshes(first.scene).map((m) => m.geometry))
-    for (const g of firstGeoms) expect(sources.has(g)).toBe(false)
-    const second = build(builder)
-    for (const m of meshes(second.scene)) expect(firstGeoms.has(m.geometry)).toBe(true)
-    // Sources stay exactly as the deferred renderer built them.
-    for (const g of sources) expect(g.boundsTree).toBeUndefined()
-    builder.dispose()
-  })
-
-  it('ignores the chunk sight-culling flag but respects hidden detail parts', () => {
-    const c = chunks[4]
-    const builder = new ProxySceneBuilder()
-    const base = build(builder).stats
-    const wasVisible = c.group.visible
-    c.group.visible = false
-    expect(build(builder).stats.meshes).toBe(base.meshes)
-    c.group.visible = wasVisible
-    const part = c.group.children.find((o) => o.isMesh)
-    part.visible = false
-    expect(build(builder).stats.meshes).toBe(base.meshes - 1)
-    part.visible = true
-    builder.dispose()
-  })
-
-  it('turns lit panels into downward rect lights 1 cm below the panel mesh', () => {
-    const { scene, stats, builder } = build()
-    const lights = rectLights(scene)
-    expect(lights.length).toBe(stats.lights)
-    expect(lights.length).toBeGreaterThan(0)
-    const cam = spawnCamera()
-    const dir = new THREE.Vector3()
+  it('places one area emitter below each panel and keeps its on-axis intensity', () => {
+    const { lights } = panels()
+    expect(lights.length).toBeGreaterThan(3)
     for (const l of lights) {
-      // Panel mesh plane is WALL_H - 0.02 on floor 0.
-      expect(l.position.y).toBeCloseTo(WALL_H - 0.03, 6)
+      expect(l.position[1]).toBeCloseTo(WALL_H - 0.03, 6)
       expect(l.width).toBe(PANEL_W)
       expect(l.height).toBe(PANEL_D)
-      // Same on-axis intensity as the engine's point emitter.
       expect(l.intensity).toBeCloseTo(1.15 / PANEL_AREA, 6)
-      l.getWorldDirection(dir)
-      // Object3D.getWorldDirection reports +Z; a light emits along -Z.
-      expect(dir.y).toBeCloseTo(1, 6)
-      expect(l.position.distanceTo(cam.position)).toBeLessThanOrEqual(DEFAULT_LIGHT_RADIUS + 0.6)
+      expect(new THREE.Vector3(...l.position).distanceTo(eye)).toBeLessThanOrEqual(DEFAULT_LIGHT_RADIUS + 0.6)
     }
-    builder.dispose()
-  })
-
-  it('makes the lit panel a dark non-emissive diffuser (no coplanar emitter)', () => {
-    const { scene, builder } = build()
-    const panelProxies = []
-    for (const c of chunks) {
-      c.group.traverse((o) => {
-        if (o.material !== materials.panel) return
-        const proxy = meshes(scene).find((m) => m.instanceMatrix === o.instanceMatrix)
-        if (proxy) panelProxies.push(proxy)
-      })
-    }
-    expect(panelProxies.length).toBeGreaterThan(0)
-    for (const p of panelProxies) {
-      expect(p.material.emissiveIntensity * p.material.emissive.getHex()).toBe(0)
-    }
-    builder.dispose()
-  })
-
-  it('caps the light count', () => {
-    const { stats, builder } = build(undefined, { maxLights: 3 })
-    expect(stats.lights).toBe(3)
-    expect(stats.culledLights).toBeGreaterThan(0)
-    builder.dispose()
-  })
-
-  it('takes the caller\'s lamp candidates (the ChunkManager spill policy) over its own', () => {
-    const eye = spawnCamera().position
+    expect(panels({ maxLights: 3 })).toEqual({ culled: floorLamps(selected, 0).length - 3, lights: lights.slice(0, 3) })
     const only = [...chunks[4].lamps].sort((a, b) => a.distanceTo(eye) - b.distanceTo(eye)).slice(0, 2)
-    const { scene, stats, builder } = build(undefined, { lamps: only })
-    expect(stats.lights).toBe(2)
-    expect(rectLights(scene).map((l) => [l.position.x, l.position.z])).toEqual(
-      expect.arrayContaining(only.map((v) => [v.x, v.z]))
-    )
-    builder.dispose()
+    expect(panels({ lamps: only }).lights.map(l => [l.position[0], l.position[2]])).toEqual(only.map(l => [l.x, l.z]))
   })
 
-  it('adds the flashlight as a spot from the hand, along the view axis', () => {
-    const flashlight = {
-      color: new THREE.Color(1, 0.95, 0.8),
-      intensity: 1.5,
-      range: 26,
-      cosInner: FLASH_COS_INNER,
-      cosOuter: FLASH_COS_OUTER,
-    }
-    const { scene, stats, flashlight: spot, builder } = build(undefined, { flashlight })
-    expect(stats.flashlight).toBe(true)
-    expect(scene.children).toContain(spot)
+  it('matches the hand offset, cone and camera direction in viewer mode', () => {
+    const spot = flashlightParams({
+      color: new THREE.Color(1, 0.95, 0.8), intensity: 1.5, range: 26,
+      cosInner: FLASH_COS_INNER, cosOuter: FLASH_COS_OUTER,
+    })
     expect(Math.cos(spot.angle)).toBeCloseTo(FLASH_COS_OUTER, 6)
     expect(Math.cos(spot.angle * (1 - spot.penumbra))).toBeCloseTo(FLASH_COS_INNER, 6)
     expect(spot.distance).toBe(26)
     expect(spot.decay).toBe(2)
-    const cam = spawnCamera()
-    const hand = new THREE.Vector3(...FLASH_HAND_OFFSET).applyMatrix4(cam.matrixWorld)
-    expect(spot.position.distanceTo(hand)).toBeLessThan(1e-6)
-    const aim = spot.target.position.clone().sub(spot.position).normalize()
-    const fwd = cam.getWorldDirection(new THREE.Vector3())
-    expect(aim.dot(fwd)).toBeCloseTo(1, 6)
-    builder.dispose()
-  })
-
-  it('re-aims the flashlight when the camera turns', () => {
-    const spot = flashlightSpot({ color: new THREE.Color(), intensity: 1, range: 10, cosInner: 0.94, cosOuter: 0.86 })
-    const cam = spawnCamera(0)
-    aimFlashlight(spot, cam)
-    const a = spot.target.position.clone().sub(spot.position).normalize()
-    cam.rotation.y = Math.PI / 2
-    aimFlashlight(spot, cam)
-    const b = spot.target.position.clone().sub(spot.position).normalize()
-    expect(a.dot(b)).toBeCloseTo(0, 6)
+    for (const yaw of [0, Math.PI / 2]) {
+      const cam = spawnCamera(yaw)
+      const pose = flashPose(cam)
+      const hand = new THREE.Vector3(...FLASH_HAND_OFFSET).applyMatrix4(cam.matrixWorld)
+      expect(hand.distanceTo(new THREE.Vector3(...pose.position))).toBeLessThan(1e-6)
+      const aim = new THREE.Vector3(...pose.target).sub(hand).normalize()
+      expect(aim.dot(cam.getWorldDirection(new THREE.Vector3()))).toBeCloseTo(1, 6)
+    }
   })
 })

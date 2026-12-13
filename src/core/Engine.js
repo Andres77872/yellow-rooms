@@ -877,6 +877,7 @@ export class Engine {
     else if (k === 'reduceFlicker') this._setFlickerProfile(v)
     else if (k === 'fpsMonitor') this.debug.setMode(v)
     else if (k === 'pathTracer') this.pathTrace?.setMode(v)
+    else if (k === 'pathTraceQuality') this.pathTrace?.setQuality(v)
     else if (k === 'experimentalMaps') this._syncExperimentalMaps()
     else if (k === 'frameLimit') {
       this._frameLimit = v
@@ -934,6 +935,7 @@ export class Engine {
     this._directRequest = null
     this._entry = entry
     this._loading = true
+    this.pathTrace?.update(Phase.TRANSITION)
     this.controller.suspended = true
     this.controller.resetInput?.()
     this.ui.showLoading?.(level, sub)
@@ -1888,7 +1890,6 @@ export class Engine {
     this.renderer.setSize(innerWidth, innerHeight)
     this.deferred.setSize()
     this.debugMode.resize(innerWidth, innerHeight)
-    this.pathTrace?.resize(innerWidth, innerHeight)
     this.minimap.resize()
     this._invalidateIdleRender()
   }
@@ -1976,18 +1977,22 @@ export class Engine {
     const rafMs = Math.max(0, stamp - this._last)
     const dt = Math.min(rafMs / 1000, 0.05)
     this._last = stamp
-    // A replayed capture pins the clock so flicker/grain/noise hold still.
-    if (!this.captureFrozen) this._time += dt
     const p = this.state.phase
-
     this.debugMode.update(dt)
-    // The experimental path-traced view holds the world still from the key
-    // press on (it can take seconds to start); mouse look keeps working.
+    this.pathTrace?.update(p)
+    // Freeze the capture clock too, so grain and the tube hum stay put.
     const tracing = !!this.pathTrace?.active
+    if (!this.captureFrozen && !tracing) this._time += dt
     const frozen = (this.debugMode.active && this.debugMode.freeze) || this.captureFrozen || tracing
 
     if (frozen) {
-      this._updateCameraMatrices() // keep the player camera valid while paused
+      // Normally Controller.step copies mouse look into the camera, but
+      // stepping here would also move the player and drain the battery.
+      if (tracing) {
+        this.camera.rotation.set(this.controller.pitch, this.controller.yaw, this.camera.rotation.z, 'YXZ')
+        this.deferred.lightUniforms.uFlashOn.value = this.state.flashlightOn ? 1 : 0
+      }
+      this._updateCameraMatrices()
     } else if (p === Phase.PLAYING) {
       this._tick(dt)
     } else if (p === Phase.DEAD) {
@@ -2026,26 +2031,11 @@ export class Engine {
     }
 
     const simulation = this._measurements && performance.now() - now
-    // Once live, the path tracer draws on its own WebGPU canvas every frame
-    // and the deferred frame is not submitted at all (the GPU is the
-    // tracer's). Leaving PLAYING closes it first.
-    if (this.pathTrace) {
-      this.pathTrace.update(p)
-      if (this.pathTrace.render(now)) {
-        // The first deferred frame back shares the GPU with a tracer that
-        // just ran flat out: dynamic resolution must not read it as load.
-        this._lastRenderAt = now
-        this._hitch = true
-        this.debug.update(now, true)
-        this._measurements?.frame(this, now, rafMs, true, simulation, performance.now() - now - simulation, 'viewer')
-        return
-      }
-    }
-
     // Keep RAF-time simulation/title animation current, but omit the expensive
     // deferred submission between idle deadlines. renderer.info deliberately
     // retains the previous completed frame on skipped callbacks.
-    const render = this._shouldRender(now, p, Number.isFinite(frameTime) ? frameTime : now)
+    const render = !(tracing && this.pathTrace.holdFrame) &&
+      this._shouldRender(now, p, Number.isFinite(frameTime) ? frameTime : now)
     this._trackDisplayRate(rafMs, p, render)
     // The FPS monitor sees every callback, drawn or not, so a capped or held
     // frame reads as the rate that actually reached the screen.
@@ -2070,9 +2060,9 @@ export class Engine {
       this._onFirstFrame()
       this._onFirstFrame = null
     }
-    // Realtime path tracing (experimental): the frame above already blended
-    // the newest traced lighting; now trace this camera for the next ones.
-    this.pathTrace?.afterRender(now, p)
+    // Both tracing modes feed the deferred frame. Dispatch only for a
+    // camera that actually rendered, respecting the player's frame cap.
+    this.pathTrace?.afterRender(now, this.state.phase)
     this._sampleDynamicResolution(now, (now - (this._lastRenderAt ?? now)) || 16.7)
     this._lastRenderAt = now
     this.debug.update(now, true, { chunks: this.cm.loadedCount })

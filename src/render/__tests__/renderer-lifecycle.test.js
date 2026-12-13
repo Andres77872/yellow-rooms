@@ -71,6 +71,30 @@ const drawsVariant = (d) =>
   d.lightQuad.material.fragmentShader === SAMPLER_PRECISION + lightingFrag(d.variant)
 
 describe('lighting build swap', () => {
+  it('clears the tracing input immediately on disable while raster shaders are linking', async () => {
+    const r = makeRenderer({ async: true })
+    const d = makeLiveDeferred(r)
+    const hook = { enabled: true, viewer: true, lighting: new THREE.Texture() }
+    d.setPathTraceHook(hook)
+    d._renderLighting()
+    expect(d.lightUniforms.uPathMode.value).toBe(0)
+    await flush()
+    jobFor(r, d._pendingLightMat).resolve()
+    await d.whenLightingReady()
+    d._renderLighting()
+    expect(d.lightUniforms.uPathMode.value).toBe(2)
+    expect(d.lightUniforms.tPathLighting.value).toBe(hook.lighting)
+    d.setPathTraceHook(null)
+    expect(d.lightUniforms.tPathLighting.value).toBeNull()
+    d._renderLighting()
+    expect(d.lightUniforms.uPathMode.value).toBe(0)
+    await flush()
+    jobFor(r, d._pendingLightMat).resolve()
+    await d.whenLightingReady()
+    expect(d.lightQuad.material.fragmentShader).not.toContain('tPathLighting')
+    d.dispose()
+  })
+
   it('a request back to the drawing build cancels the in-flight one (A -> B -> A)', async () => {
     const r = makeRenderer({ async: true })
     const d = makeLiveDeferred(r)

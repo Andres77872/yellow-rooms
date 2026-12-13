@@ -863,7 +863,6 @@ describe('experimental WebGPU path tracer wiring', () => {
     const view = {
       active: false,
       update: vi.fn(),
-      render: vi.fn(() => false),
       afterRender: vi.fn((t, phase) => order.push(['after', t, phase])),
       dispose: vi.fn(),
     }
@@ -876,14 +875,14 @@ describe('experimental WebGPU path tracer wiring', () => {
     clock.mockRestore()
   })
 
-  it('freezes the world while active and skips the deferred frame once live', () => {
+  it('freezes the world and clock but still draws the deferred frame and follows mouse look', () => {
     vi.stubGlobal('requestAnimationFrame', vi.fn())
     let now = 3_000
     const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
     const engine = createEngine()
     engine.state.phase = Phase.PLAYING
     engine._tick = vi.fn()
-    const view = { active: false, live: false, update: vi.fn(), render: vi.fn(() => view.live), afterRender: vi.fn(), dispose: vi.fn() }
+    const view = { active: false, update: vi.fn(), afterRender: vi.fn(), dispose: vi.fn() }
     engine.pathTrace = view
 
     engine._animate()
@@ -897,21 +896,24 @@ describe('experimental WebGPU path tracer wiring', () => {
     expect(engine._tick).toHaveBeenCalledTimes(1)
     expect(engine.deferred.render).toHaveBeenCalledTimes(2)
 
-    // Live: the tracer owns the screen.
-    view.live = true
+    const frozenTime = engine._time
+    engine.controller.pitch = 0.25
+    engine.controller.yaw = 0.45
     now += 16
     engine._animate()
     expect(view.update).toHaveBeenLastCalledWith(Phase.PLAYING)
-    expect(view.render).toHaveBeenLastCalledWith(now)
+    expect(view.afterRender).toHaveBeenLastCalledWith(now, Phase.PLAYING)
+    expect(engine._time).toBe(frozenTime)
+    expect(engine.camera.rotation.set).toHaveBeenLastCalledWith(0.25, 0.45, engine.camera.rotation.z, 'YXZ')
     expect(engine._tick).toHaveBeenCalledTimes(1)
-    expect(engine.deferred.render).toHaveBeenCalledTimes(2)
+    expect(engine.deferred.render).toHaveBeenCalledTimes(3)
 
     // Back to the game.
-    view.active = view.live = false
+    view.active = false
     now += 16
     engine._animate()
     expect(engine._tick).toHaveBeenCalledTimes(2)
-    expect(engine.deferred.render).toHaveBeenCalledTimes(3)
+    expect(engine.deferred.render).toHaveBeenCalledTimes(4)
 
     engine.dispose()
     expect(view.dispose).toHaveBeenCalledOnce()

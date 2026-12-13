@@ -1,341 +1,254 @@
 import { Phase } from '../../core/GameState.js'
 import { isEditableFocused } from '../../core/input.js'
-import { PATH_TRACER_MODES } from '../../core/Settings.js'
+import { PATH_TRACER_MODES, PATH_TRACE_QUALITY } from '../../core/Settings.js'
 import { webgpuAvailability } from './webgpuSupport.js'
 
-const loadViewer = () => import('./PathTraceView.js')
-const loadRealtimeModule = () => import('./PathTraceRealtime.js')
-
-// P while playing: open/close the viewer, or flip realtime lighting between
-// path-traced and raster. Nothing else in the game uses the key.
+const loadSession = () => import('./PathTraceRealtime.js')
 export const PATH_TRACE_KEY = 'KeyP'
-// Realtime status labels stay up this long.
-const REALTIME_LABEL_MS = 4000
+const START_TIMEOUT_MS = 20_000
+const NOTICE_MS = 4000
+const STAGES = {
+  starting: 'Starting WebGPU…',
+  building: 'Preparing rooms…',
+  compiling: 'Compiling shaders…',
+  rendering: 'Tracing light…',
+}
 
-// Resolves after the browser has presented at least one more frame.
-const nextPaint = () =>
-  new Promise((resolve) => {
-    const raf = globalThis.requestAnimationFrame
-    if (!raf) return resolve()
-    raf(() => raf(() => resolve()))
-  })
-
-// Boot-graph shell for the experimental WebGPU path tracer, in the style of
-// core/LazyDebugMode.js. The mode comes from the pathTracer setting, which
-// is 'off' by default; three/webgpu, three-gpu-pathtracer and three-mesh-bvh
-// load only once a player picked another mode AND it is needed.
-//
-// viewer (PathTraceView.js)
-//   open()   P: the world freezes at once (active), a label shows progress,
-//            the module loads, WebGPU initialises, the proxy scene is built.
-//   render() the view draws instead of the deferred frame once it is live.
-//   close()  P again, or leaving PLAYING (pause, death, quit) closes it; the
-//            WebGPU context stays warm for the next open.
-// realtime (PathTraceRealtime.js)
-//   The first PLAYING frame loads it; from then on DeferredRenderer runs its
-//   blend after the lighting pass and afterRender() drives the tracer each
-//   frame. The game never freezes. P flips path-traced <-> raster lighting.
-// Any failure (no adapter, device loss, a kernel error) drops back to the
-// raster renderer and names the reason in a label. The viewer retries on the
-// next P; realtime retries on the next P or mode change (never per frame).
+// The only tracer code in the game loop. Both modes share one lazy driver,
+// one presentation path and one failure boundary. No adapter probe at boot.
 export class LazyPathTraceView {
-  constructor(engine, { load = loadViewer, loadRealtime = loadRealtimeModule, availability = null } = {}) {
+  constructor(engine, { load = loadSession, availability } = {}) {
     this.engine = engine
     this._load = load
-    this._loadRealtime = loadRealtime
     this.availability = availability ?? webgpuAvailability({ touch: !!engine.touch })
     this.mode = 'off'
+    this.quality = 'balanced'
     this.error = ''
-    this._view = null
-    this._viewLoading = null
-    this._wanted = false
-    this._live = false
-    this._token = 0
-    this._rt = null
-    this._rtLoading = null
-    this._rtBroken = false
-    this._label = null
-    this._labelTimer = null
+    this.active = false
+    this.session = null
+    this._raster = false
+    this._starting = false
+    this._generation = 0
     this._disposed = false
-
     this._onKeyDown = this._onKeyDown.bind(this)
-    globalThis.addEventListener?.('keydown', this._onKeyDown)
   }
 
   get enabled() {
-    return this.mode !== 'off'
-  }
-
-  // Viewer only: true from the key press on, so gameplay freezes while
-  // WebGPU starts. Realtime never freezes the game.
-  get active() {
-    return this._wanted
+    return !this._disposed && this.mode !== 'off' && this.availability.ok
   }
 
   get live() {
-    return this._live
+    return this.active && !!this.session?.blend.hasFrame && this.engine.deferred.lightUniforms.uPathMode.value === 2
   }
 
-  // The realtime driver once it runs (tests, F2 readouts).
+  get holdFrame() {
+    return this.live && this.session.holdFrame
+  }
+
   get realtime() {
-    return this._rt
+    return this.mode === 'realtime' && !this._starting ? this.session : null
   }
 
   setMode(mode) {
     const next = PATH_TRACER_MODES.includes(mode) ? mode : 'off'
-    if (next === this.mode) return
-    this.close()
-    this._disposeView()
-    this._disposeRealtime()
-    this._rtBroken = false
-    this.error = ''
-    this._setLabel(null)
+    if (this._disposed || next === this.mode) return
+    this._stop()
     this.mode = next
+    this._raster = false
+    this._clearError()
+    globalThis.removeEventListener?.('keydown', this._onKeyDown)
+    if (this.enabled) globalThis.addEventListener?.('keydown', this._onKeyDown)
   }
 
-  // Returns whether anything changed (the key is only consumed then).
+  setQuality(value) {
+    const next = PATH_TRACE_QUALITY.includes(value) ? value : 'balanced'
+    if (this.quality === next) return
+    this.quality = next
+    this._clearError()
+    if (!this.session && !this._starting) return
+    const reopen = this.active
+    this._stop()
+    if (reopen) this.open()
+  }
+
+  _canRun(phase) {
+    const e = this.engine
+    return phase === Phase.PLAYING && !e.debugMode?.active && !e.captureFrozen &&
+      !e._recording && !e._loading && !e._graphicsState
+  }
+
+  _onKeyDown(event) {
+    if (event.code !== PATH_TRACE_KEY || event.repeat || event.defaultPrevented ||
+        event.ctrlKey || event.metaKey || event.altKey || isEditableFocused()) return
+    if (this.toggle()) event.preventDefault?.()
+  }
+
   toggle() {
-    if (this.mode === 'realtime') return this._toggleRealtime()
-    if (!this._wanted) return this.open()
-    this.close()
+    if (!this.enabled || !this._canRun(this.engine.state.phase)) return false
+    if (this.mode === 'viewer') {
+      if (!this.active) return this.open()
+      this.close()
+    } else if (this.error) {
+      this._clearError()
+      this._raster = false
+      this._start()
+    } else {
+      this._raster = !this._raster
+      if (this._starting) this._stop()
+      this.session?.setEnabled(!this._raster)
+      this._announced = false
+      if (this._raster) this._notice('Raster lighting', 'P to trace again', NOTICE_MS)
+      else this._notice('Realtime', 'Tracing light…')
+    }
     return true
   }
 
   open() {
-    if (this._disposed || this._wanted || this.mode !== 'viewer' || !this.availability.ok) return false
-    const e = this.engine
-    if (e.state?.phase !== Phase.PLAYING || e.debugMode?.active) return false
-    this._wanted = true
-    this.error = ''
-    const token = ++this._token
-    this._setLabel('PATH TRACER · STARTING WEBGPU …')
-    const current = () => token === this._token && this._wanted
-    this._ensureView()
-      .then(async (view) => {
-        if (!current()) return
-        // setScene builds every BVH synchronously: let the label paint first.
-        this._setLabel('PATH TRACER · BUILDING SCENE …')
-        await nextPaint()
-        if (!current() || this._view !== view) return
-        view.open()
-        this._live = true
-      })
-      .catch((err) => {
-        if (token === this._token) this._fail(err)
-      })
+    if (!this.enabled || this.active || this.mode !== 'viewer' || !this._canRun(this.engine.state.phase)) return false
+    this.active = true
+    this._clearError()
+    this._start()
     return true
   }
 
   close() {
-    this._token++
-    this._wanted = false
-    if (this._live) this._view?.close()
-    this._live = false
-    if (!this.error && this.mode !== 'realtime') this._setLabel(null)
+    if (this.active) this._stop()
   }
 
-  // Called every engine frame with the current phase.
+  // Run before simulation, even on frames the display cap skips.
   update(phase) {
-    if (this._wanted && phase !== Phase.PLAYING) this.close()
+    if (!this.enabled) return
+    if (this._canRun(phase)) {
+      if (this.realtime && !this._raster && !this.realtime.enabled) this.realtime.setEnabled(true)
+      return
+    }
+    const leaving = phase !== Phase.PAUSED && phase !== Phase.PLAYING
+    if (leaving) this._raster = false
+    if (this.active || this._starting || (this.session && leaving)) {
+      this._stop()
+    } else if (this.session?.enabled) {
+      this.session.setEnabled(false)
+    }
+    if (this._label) this._clearNotice()
   }
 
-  // Viewer: draws one tracer step; false while the view is not live (the
-  // Engine then renders its own frame).
-  render(now) {
-    if (!this._live || !this._view) return false
-    this._view.render(now)
-    const s = this._view.stats
-    const spp = this._view.samples
-    this._setLabel(
-      `PATH TRACED · WEBGPU (EXPERIMENTAL) · ${spp} SPP` +
-        (s ? ` · ${s.lights} LIGHTS` : '') +
-        ' · P TO RETURN'
-    )
-    return true
-  }
-
-  // Realtime: after the deferred frame (whose lighting the blend already
-  // replaced), drive the tracer for this camera. Loads on the first PLAYING
-  // frame.
   afterRender(now, phase) {
-    if (this.mode !== 'realtime' || this._disposed || !this.availability.ok) return
-    if (phase !== Phase.PLAYING) {
-      this._rt?.idle()
+    if (!this.enabled || this.error || this._raster || !this._canRun(phase) || this._starting) return
+    if (this.mode === 'viewer' && !this.active) return
+    if (!this.session) {
+      this._start()
       return
     }
-    if (this._rt) {
-      this._rt.afterRender(now)
-      return
+    try {
+      this.session.afterRender(now)
+      this._progress()
+    } catch (err) {
+      this._fail(err)
     }
-    if (!this._rtLoading && !this._rtBroken) this._startRealtime()
   }
 
-  resize(w, h) {
-    this._view?.resize(w, h)
-  }
-
-  _startRealtime() {
-    this._setLabel('PATH-TRACED LIGHTING · STARTING WEBGPU …')
-    const loading = Promise.resolve()
-      .then(() => this._loadRealtime())
-      .then(async ({ PathTraceRealtime }) => {
-        const rt = new PathTraceRealtime(this.engine)
-        try {
-          await rt.init()
-        } catch (err) {
-          rt.dispose()
-          throw err
-        }
-        if (this._disposed || this.mode !== 'realtime' || this._rtLoading !== loading) {
-          rt.dispose()
-          return
-        }
-        rt.onLost = (message) => this._failRealtime(new Error(message))
-        this._rt = rt
-        this._setLabel('PATH-TRACED LIGHTING (REALTIME, EXPERIMENTAL) · P: RASTER A/B', REALTIME_LABEL_MS)
-      })
-      .catch((err) => {
-        if (this._rtLoading === loading) this._failRealtime(err)
-      })
-      .finally(() => {
-        if (this._rtLoading === loading) this._rtLoading = null
-      })
-    this._rtLoading = loading
-  }
-
-  _toggleRealtime() {
-    if (!this.availability.ok || this.engine.state?.phase !== Phase.PLAYING) return false
-    if (this._rtBroken) {
-      // A failed start retries on an explicit P, never on its own.
-      this._rtBroken = false
-      this.error = ''
-      return true
+  async _start() {
+    const generation = ++this._generation
+    this._starting = true
+    this._announced = false
+    this._notice(this.active ? 'Viewer' : 'Realtime', STAGES.starting)
+    this._startTimer = setTimeout(() => this._fail(new Error('WebGPU start timed out')), START_TIMEOUT_MS)
+    try {
+      const { PathTraceRealtime } = await this._load()
+      if (generation !== this._generation) return
+      const driver = new PathTraceRealtime(this.engine, { mode: this.mode, quality: this.quality })
+      // Own the worker before awaiting ready, so OFF can immediately
+      // terminate a slow adapter request or a hung startup.
+      this.session = driver
+      driver.onLost = (message) => {
+        if (generation === this._generation) this._fail(new Error(message))
+      }
+      await driver.init()
+      if (generation !== this._generation) return
+      clearTimeout(this._startTimer)
+      this._starting = false
+      this._progress()
+    } catch (err) {
+      if (generation === this._generation) this._fail(err)
     }
-    if (!this._rt) return false
-    const on = !this._rt.enabled
-    this._rt.setEnabled(on)
-    this._setLabel(on ? 'PATH-TRACED LIGHTING · ON' : 'RASTER LIGHTING · PATH TRACER OFF', REALTIME_LABEL_MS)
-    return true
   }
 
-  _failRealtime(err) {
-    const message = err?.message ?? String(err)
-    this._disposeRealtime()
-    if (this._disposed || this.mode !== 'realtime') return
-    this._rtBroken = true
-    this.error = message
-    console.error('Experimental realtime path tracer failed', err)
-    this._setLabel(`PATH TRACER UNAVAILABLE · ${message.toUpperCase()}`, REALTIME_LABEL_MS)
-  }
-
-  _disposeRealtime() {
-    this._rtLoading = null
-    const rt = this._rt
-    this._rt = null
-    rt?.dispose()
-  }
-
-  _onKeyDown(event) {
-    if (event.code !== PATH_TRACE_KEY || event.repeat || this.mode === 'off') return
-    if (isEditableFocused()) return
-    if (this.toggle()) event.preventDefault?.()
-  }
-
-  _ensureView() {
-    if (this._view) return Promise.resolve(this._view)
-    if (!this._viewLoading) {
-      const loading = Promise.resolve()
-        .then(() => this._load())
-        .then(async ({ PathTraceView }) => {
-          const view = new PathTraceView(this.engine)
-          try {
-            await view.init()
-          } catch (err) {
-            view.dispose()
-            throw err
-          }
-          if (this._disposed || this.mode !== 'viewer') {
-            view.dispose()
-            throw new Error('disabled')
-          }
-          view.onLost = (message) => this._fail(new Error(message))
-          this._view = view
-          return view
-        })
-        .finally(() => {
-          if (this._viewLoading === loading) this._viewLoading = null
-        })
-      this._viewLoading = loading
+  _progress() {
+    const { stats, profile, blend } = this.session
+    if (!this.active && this._announced) return
+    const title = this.active ? 'Viewer' : 'Realtime'
+    if (!blend.hasFrame || !this.engine.deferred.lightUniforms.uPathMode.value) {
+      this._notice(title, STAGES[stats.stage] ?? STAGES.rendering)
+    } else if (this.active) {
+      const samples = stats.converged ? 'Complete' : stats.samples ? `${stats.samples} / ${profile.maxSamples} spp` : 'Refining…'
+      this._notice(title, `${stats.traceWidth} × ${stats.traceHeight} · ${samples}`, 0, stats.samples / profile.maxSamples)
+    } else {
+      this._announced = true
+      this._notice('Realtime', 'P to compare', NOTICE_MS)
     }
-    return this._viewLoading
+  }
+
+  _clearError() {
+    if (!this.error) return
+    this.error = ''
+    this._clearNotice()
+    this.engine.ui?.setPathTracerSupport?.(this.availability)
   }
 
   _fail(err) {
-    const message = err?.message ?? String(err)
-    this.close()
-    this._disposeView()
-    // Switching the option off mid-load is not an error worth showing.
-    if (this._disposed || this.mode !== 'viewer') return
-    this.error = message
+    this._stop()
+    this.error = err?.message || 'WebGPU operation failed'
     console.error('Experimental WebGPU path tracer failed', err)
-    this._setLabel(`PATH TRACER UNAVAILABLE · ${message.toUpperCase()}`, 4000)
+    const reason = this.error.split('\n')[0].slice(0, 100)
+    this.engine.ui?.setPathTracerSupport?.({ ...this.availability, error: reason })
+    this._notice('Using raster lighting', `${reason} · P to retry`, 6500)
   }
 
-  _disposeView() {
-    const view = this._view
-    this._view = null
-    this._live = false
-    view?.dispose()
+  _stop() {
+    this._generation++
+    clearTimeout(this._startTimer)
+    this._starting = false
+    // A held viewer frame can span many display intervals. Do not
+    // penalize the first dynamic-resolution sample after closing it.
+    if (this.active) this.engine._hitch = true
+    this.active = false
+    this.session?.dispose()
+    this.session = null
+    this._clearNotice()
   }
 
-  _setLabel(text, clearAfterMs = 0) {
-    clearTimeout(this._labelTimer)
-    this._labelTimer = null
-    if (!text) {
-      this._label?.remove()
-      this._label = null
-      return
-    }
+  _notice(title, detail, duration = 0, progress = null) {
     const doc = globalThis.document
     if (!doc?.createElement) return
     if (!this._label) {
       const el = doc.createElement('div')
       el.dataset.pathTracerLabel = ''
-      Object.assign(el.style, {
-        position: 'fixed',
-        top: '12px',
-        left: '50%',
-        transform: 'translateX(-50%)',
-        zIndex: '21',
-        padding: '4px 10px',
-        font: '600 11px/1.4 ui-monospace, monospace',
-        letterSpacing: '.18em',
-        color: '#f4e9c8',
-        background: 'rgba(23,18,10,.62)',
-        border: '1px solid rgba(232,207,122,.28)',
-        pointerEvents: 'none',
-        whiteSpace: 'nowrap',
-      })
-      doc.body.appendChild(el)
+      el.innerHTML = '<strong role="status"></strong><span></span><kbd>P · Return</kbd><progress max="1" aria-label="Path tracing progress"></progress>'
+      const root = this.engine.ui?.root ?? doc.body
+      root.appendChild(el)
       this._label = el
     }
-    if (this._label.textContent !== text) this._label.textContent = text
-    if (clearAfterMs > 0) {
-      this._labelTimer = setTimeout(() => {
-        this.error = ''
-        if (!this._wanted) this._setLabel(null)
-      }, clearAfterMs)
-    }
+    const [heading, text, key, bar] = this._label.children
+    if (heading.textContent !== title) heading.textContent = title
+    if (text.textContent !== detail) text.textContent = detail
+    if (key.hidden === this.active) key.hidden = !this.active
+    if (bar.hidden === this.active) bar.hidden = !this.active
+    if (progress == null) bar.removeAttribute('value')
+    else if (!bar.hasAttribute('value') || bar.value !== progress) bar.value = progress
+    clearTimeout(this._noticeTimer)
+    if (duration) this._noticeTimer = setTimeout(() => this._clearNotice(), duration)
+  }
+
+  _clearNotice() {
+    clearTimeout(this._noticeTimer)
+    this._label?.remove()
+    this._label = null
   }
 
   dispose() {
     if (this._disposed) return
     this._disposed = true
     globalThis.removeEventListener?.('keydown', this._onKeyDown)
-    this.close()
-    this._disposeView()
-    this._disposeRealtime()
-    this.error = ''
-    this._setLabel(null)
+    this._stop()
   }
 }

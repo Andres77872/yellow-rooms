@@ -515,6 +515,22 @@ export const UI_CSS = `
 #ui .settings input[type=range] { min-width:0; }
 #ui .settings .reason { font-size:12px; line-height:1.5; color:#ddcfac;
   letter-spacing:.025em; margin:4px 0 8px; }
+#ui .settings .trace-help { margin:6px 0 4px; color:#ddcfac; text-align:left;
+  font-size:12px; line-height:1.55; letter-spacing:.02em; }
+#ui .settings [hidden], #ui [data-path-tracer-label] [hidden] { display:none; }
+#ui [data-path-tracer-label] { position:absolute; left:50%; bottom:max(24px,env(safe-area-inset-bottom));
+  transform:translateX(-50%); display:flex; flex-wrap:wrap; align-items:center; justify-content:center;
+  width:max-content; max-width:calc(100% - 32px); gap:5px 15px; padding:10px 16px;
+  background:var(--ink-90); border:1px solid var(--line); font-size:12px; line-height:1.45;
+  text-align:center; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+#ui [data-path-tracer-label]:has(kbd[hidden]) { max-width:clamp(210px,42vw,440px); }
+#ui [data-path-tracer-label] strong { color:var(--gold); text-transform:uppercase; letter-spacing:.15em; }
+#ui [data-path-tracer-label] kbd { color:var(--mint); font:inherit; }
+#ui [data-path-tracer-label] progress { position:absolute; bottom:0; left:0; width:100%; height:2px;
+  accent-color:var(--gold); border:0; background:var(--line-weak); }
+#ui [data-path-tracer-label] progress::-webkit-progress-bar { background:var(--line-weak); }
+#ui [data-path-tracer-label] progress::-webkit-progress-value { background:var(--gold); }
+#ui:has([data-path-tracer-label] kbd:not([hidden])) #hud { visibility:hidden; }
 #ui .settings .effective { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
 #p-pause .pause-settings .settings { max-height:min(48dvh,460px); overflow:auto; overscroll-behavior:contain;
   padding:0 10px 10px; scrollbar-color:var(--gold) var(--ink); }

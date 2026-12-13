@@ -1,25 +1,16 @@
-# Path tracer research: three-gpu-pathtracer × Yellow Rooms
+# Path tracing in Yellow Rooms
 
-Research date: 2026-09-28. Subject: [gkjohnson/three-gpu-pathtracer](https://github.com/gkjohnson/three-gpu-pathtracer)
-at `main` `8de7270`, where the WebGPU backend (PR #713) merged that day, and
-npm `0.0.24`. Target: this repository's three r185 WebGL2 deferred renderer
-and `WORLD_GEN_VERSION` 27.
+The [December 2026 integration](11-shared-lighting.md) covers the current
+worker, renderer, settings, quality budgets and test procedure. Both modes
+are experimental. Tracing is **off by default**.
 
-> **Update, same day.** `three-gpu-pathtracer@0.0.25` was published to npm
-> after this research. It is the first release with the WebGPU backend,
-> and it requires three `>=0.185.0` and three-mesh-bvh `>=0.9.15`. The
-> project now depends on it (pinned). Settings → ADVANCED → EXPERIMENTAL →
-> WEBGPU PATH TRACER (**OFF by default**) offers two modes:
->
-> - **VIEWER:** P freezes the game on a converging path-traced view. See
->   [09 — WebGPU integration](09-webgpu-integration.md).
-> - **REALTIME:** path-traced lighting replaces the raster lighting inside
->   the running game's own render, and P flips back to raster for an A/B.
->   See [10 — Realtime integration](10-realtime-integration.md), including
->   where in the pipeline it goes and what it costs.
->
-> Statements below that say the WebGPU backend "is not on npm" describe
-> 0.0.24.
+## Earlier experiments
+
+The September 2026 study below tested Three.js r185 and
+`three-gpu-pathtracer` 0.0.24, followed by the first WebGPU release,
+0.0.25. The early [viewer](09-webgpu-integration.md) and
+[realtime prototype](10-realtime-integration.md) used different rendering
+paths. Their timing results apply only to those builds.
 
 ## The question
 

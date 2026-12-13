@@ -26,6 +26,7 @@ export const NOISE_MODES = ['off', 'danger', 'always']
 // frame; 'realtime' replaces the deferred lighting with path-traced lighting
 // while the game runs (P flips back to raster for an A/B).
 export const PATH_TRACER_MODES = ['off', 'viewer', 'realtime']
+export const PATH_TRACE_QUALITY = ['performance', 'balanced', 'quality']
 
 // Frame-rate limit for live play (Engine._frameLimitDue): 'off' draws on
 // every display refresh, 'half' on every second one (evenly paced on any
@@ -75,6 +76,7 @@ export const DEFAULTS = {
   // EXPERIMENTAL, OFF by default (PATH_TRACER_MODES). Not a graphics key: no
   // preset turns it on, and while off nothing WebGPU is ever loaded.
   pathTracer: 'off',
+  pathTraceQuality: 'balanced',
   // Uncapped by default (FRAME_LIMITS): a high-refresh display otherwise
   // gets exactly the frame rate it had before the setting existed.
   frameLimit: 'off',
@@ -122,6 +124,7 @@ const COERCE = {
   highContrastHud: bool,
   pursuitCaptions: bool,
   pathTracer: oneOf(PATH_TRACER_MODES),
+  pathTraceQuality: oneOf(PATH_TRACE_QUALITY),
   frameLimit: oneOf(FRAME_LIMITS),
   fpsMonitor: oneOf(FPS_MONITOR_MODES),
   experimentalMaps: bool,

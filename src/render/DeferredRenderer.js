@@ -233,9 +233,8 @@ export class DeferredRenderer {
     // every pass instead of re-inverted) and lamp positions in view space.
     this._projInv = new THREE.Matrix4()
     this._clearScratch = new THREE.Color()
-    // Experimental realtime path tracer (render/pathtrace/pathTraceBlend.js):
-    // null unless the player opted in. Runs between lighting and the
-    // exposure meter, so every later pass sees the path-traced lighting.
+    // The optional path tracer resolves its light before deferred
+    // shading. Its extra sampler is absent from every default variant.
     this.pathTraceHook = null
     this._lampFrustum = new THREE.Frustum()
     this._lampSphere = new THREE.Sphere()
@@ -474,6 +473,7 @@ export class DeferredRenderer {
       flashFilter: this.flashShadowEnabled && !analytic ? (q?.flash?.filter ?? 0) : 0,
       flashAnalytic: analytic,
       bent: !!q?.ao.bent && look.shadow.bentNormal > 0,
+      pathTrace: !!this.pathTraceHook,
     }
   }
 
@@ -1154,6 +1154,8 @@ export class DeferredRenderer {
       uLampCount: this.visibleLamps.uLampCount,
       uLampColor: { value: linVec(PANEL_COLOR) },
       uLampIntensity: { value: LIGHT_INTENSITY },
+      tPathLighting: { value: null },
+      uPathMode: { value: 0 },
       uLampFlicker: { value: 1 }, // Engine._updateFlicker dips this with the fluorescent hum
       uLampRange: { value: LIGHT_RANGE },
       uAmbSky: { value: linVec(AMBIENT_SKY) },
@@ -1495,10 +1497,13 @@ export class DeferredRenderer {
     if (this.look) this._applySignalLook()
   }
 
-  // `hook.render(deferred)` blends into litRT after the lighting pass; null
-  // detaches it (the raster lighting stands alone again).
   setPathTraceHook(hook) {
     this.pathTraceHook = hook ?? null
+    // Clear immediately, even if the outgoing shader is still drawing
+    // while the raster-only version links in the background.
+    this.lightUniforms.tPathLighting.value = null
+    this.lightUniforms.uPathMode.value = 0
+    this._applyVariants()
   }
 
   setMotionBlur(on) {
@@ -1870,6 +1875,11 @@ export class DeferredRenderer {
     const r = this.renderer
     const lu = this.lightUniforms
     lu.uProjInverse.value.copy(this._projInv)
+    if (this.variant?.pathTrace) {
+      const lighting = this.pathTraceHook?.lighting ?? null
+      lu.tPathLighting.value = lighting
+      lu.uPathMode.value = lighting ? (this.pathTraceHook.viewer ? 2 : 1) : 0
+    }
     r.setRenderTarget(this.litRT)
     this.lightQuad.render(r)
   }
@@ -2232,8 +2242,8 @@ export class DeferredRenderer {
         this.shadowEnabled && lampsLoaded, 'shadow', this._renderShadow, this.shadowBlurRT, 0xffffff
       )
     }
+    if (this.pathTraceHook?.enabled) this._pass('pathTrace', () => this.pathTraceHook.render(this))
     this._pass('lighting', () => this._renderLighting())
-    if (this.pathTraceHook) this._pass('pathTrace', () => this.pathTraceHook.render(this))
     if (this.gradeUniforms.autoExposure.value > 0.5) this._pass('exposure', () => this._renderExposure(dt))
     this._runOr(
       this.volEnabled && (lampsLoaded || flashOn), 'volumetric', this._renderVolumetrics,

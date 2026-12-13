@@ -2,27 +2,11 @@ import * as THREE from 'three/webgpu'
 import { WebGPUPathTracer } from 'three-gpu-pathtracer/webgpu'
 import { MeshBVH, SAH } from 'three-mesh-bvh'
 import { mergeChunkRecord } from './chunkMerge.js'
-import { createTracerRenderer, disposeRenderer, disposeTracer } from './webgpuContext.js'
+import { createTracerRenderer, disposeRenderer } from './webgpuContext.js'
 
-// The realtime path tracer's worker side (tracerWorker.js is the entry;
-// PathTraceRealtime.js the page side; docs/pathracer/10 the research).
-//
-// Everything expensive lives here, off the game's main thread: baking
-// chunk records into world-space meshes (chunkMerge.js), their bottom-level
-// BVHs, the top-level BVH and packing every vertex (0.6-0.8 s for the first
-// scene, 100-200 ms per streaming rebuild), and the GPU readback. The page
-// keeps rendering and reprojecting the last traced frame while any of that
-// runs. Only the first scene goes through setScene(); streaming rebuilds
-// swap into the compiled kernel (swapScene), since a recompile would stall
-// the page's own WebGL frames on the shared GPU.
-//
-// The tracer uses three-gpu-pathtracer's MEGAKERNEL backend: one dispatch
-// runs whole paths, so each renderSample() is one sample for every pixel
-// (frameBudget covers the trace resolution). Measured on the reference
-// GPU at 400 x 346 with 3 bounces: ~1.5-2 ms per sample, against ~12 ms
-// for the default wavefront backend, which advances every path one segment
-// per call and needs maxBounces + 2 calls before every pixel has a sample.
-//
+// Both modes build their scene and run WebGPU here. Scene mutations must
+// stay ordered across async setScene(), but readbacks can overlap. Every
+// reply carries the original camera snapshot's ownership tuple.
 // Messages in (the page posts them in order):
 //   init       { settings }                    create the device and tracer
 //   geometry   { id, position, normal, uv, color, colorSize, index }
@@ -39,7 +23,7 @@ import { createTracerRenderer, disposeRenderer, disposeTracer } from './webgpuCo
 //   ready      { info, backend }
 //   scene      { id, buildMs, setSceneMs, triangles, meshes, lights }
 //   frame      { slot, serial, data, width, height, continued, samples, ms }
-//   skipped    { slot }                        no scene yet, or a failed readback
+//   skipped    { slot }                        no scene yet, or kernels compiling
 //   error      { message }                     fatal: the page falls back to raster
 
 // Albedo cap for an emissive G-buffer material traced as a plain diffuser.
@@ -55,65 +39,6 @@ const buildBVH = (geometry) => {
 const near = (a, b) => {
   if (!a || !b || a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 1e-6) return false
-  return true
-}
-
-// Swap `scene` into a tracer that already traces one of ours through
-// `camera`, without recompiling its kernel. Returns false when it cannot
-// (the tracer still holds the placeholder scene and camera its constructor
-// set, or lacks the internals below), and the caller uses setScene().
-//
-// setScene() builds a new PathtracerBVHComputeData and re-binds the backend
-// to it (setBVHData, setCamera), so the megakernel recompiles: a new compute
-// pipeline plus fresh storage buffers, created on the GPU process ahead of
-// the page's WebGL work. Every streaming rebuild stalled the game's frame by
-// 75-150 ms that way. The data object is built to be updated in place (its
-// storage, structs and fns are proxies), so: re-run update() on it, move the
-// freshly packed buffers into the storage nodes the kernel was compiled
-// against (three re-binds a storage node whose attribute changed) and keep
-// the structs those nodes are typed with, so a later recompile still sees
-// one consistent graph. The texture atlas resizes in place too. A different
-// vertex layout or texture count changes the kernel's code (struct members,
-// the fixed-length textureInfo array): that keeps the new graph and
-// recompiles, as setScene() would.
-export function swapScene(tracer, scene, camera) {
-  const data = tracer._bvhData
-  const backend = tracer._pathTracer
-  if (
-    !tracer.scene ||
-    tracer.camera !== camera ||
-    !data?.storage ||
-    !data.structs ||
-    !data.textureAtlas ||
-    typeof backend?.setBVHData !== 'function'
-  ) {
-    return false
-  }
-  scene.updateMatrixWorld(true)
-  const storage = {}
-  for (const key in data.storage) storage[key] = data.storage[key].proxyNode
-  const structs = {}
-  for (const key in data.structs) structs[key] = data.structs[key].proxyNode
-  const layout = Object.entries(data.attributes).join()
-  const textureCount = data.textureAtlas.textureInfo.length
-  data.objects = [scene]
-  data.update()
-  data.textureAtlas.setTextures(tracer._renderer, data.textures)
-  tracer.scene = scene
-  if (Object.entries(data.attributes).join() === layout && data.textureAtlas.textureInfo.length === textureCount) {
-    for (const key in storage) {
-      const node = storage[key]
-      const fresh = data.storage[key].proxyNode
-      if (!node || !fresh || node === fresh) continue
-      node.value = fresh.value
-      data.storage[key] = node
-    }
-    for (const key in structs) if (structs[key]) data.structs[key] = structs[key]
-  } else {
-    backend.setBVHData(data)
-  }
-  tracer.updateEnvironment()
-  tracer.updateLights()
   return true
 }
 
@@ -140,6 +65,9 @@ export class TracerHost {
     this._bvhQueue = []
     this._bgTimer = null
     this._queue = []
+    this._building = false
+    this._stage = 'building'
+    this._output = new THREE.RenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: false })
     this._cam = null
     this._flash = null
     this._size = [0, 0]
@@ -157,9 +85,16 @@ export class TracerHost {
     try {
       if (msg.type === 'init') return this._init(msg)
       if (msg.type === 'dispose') return this.dispose()
-      if (!this.tracer) {
+      if (!this.tracer || this._building) {
         this._queue.push(msg)
         return
+      }
+      if (msg.type === 'scene') {
+        this._building = true
+        return this._buildScene(msg).then(() => {
+          this._building = false
+          this._drain()
+        }).catch((err) => this._fail(err))
       }
       this._dispatch(msg)
     } catch (err) {
@@ -167,29 +102,38 @@ export class TracerHost {
     }
   }
 
+  _drain() {
+    const queued = this._queue
+    this._queue = []
+    for (const msg of queued) this.handle(msg)
+  }
+
   async _init({ settings = {} }) {
     try {
       const canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(1, 1) : undefined
       const { renderer, info } = await this._createRenderer({ onLost: (message) => this._fail(message), canvas })
-      if (this._disposed) {
+      if (this._disposed || this._failed) {
         disposeRenderer(renderer)
         return
       }
       this.renderer = renderer
       const tracer = new this._Tracer(renderer)
-      // The switch rebuilds the backend with its own defaults, so it comes
-      // before every setting below.
-      if (settings.megakernel !== false && typeof tracer.useMegakernel === 'function') {
-        tracer.useMegakernel(true)
-        this.backend = 'megakernel'
-      } else {
-        this.backend = 'wavefront'
-      }
+      this.tracer = tracer
+      // 0.0.31 marks this switch private. Full-image dispatches are the
+      // basis for our sample count. Do not estimate wavefront coverage.
+      if (typeof tracer.useMegakernel !== 'function') throw new Error('Full-frame tracing is unavailable')
+      tracer.useMegakernel(true)
+      this.backend = 'megakernel'
+      tracer.addEventListener('progress', ({ stage }) => {
+        if (this._stage === stage) return
+        this._stage = stage
+        this._post({ type: 'progress', stage })
+      })
       tracer.maxBounces = settings.maxBounces ?? 3
       tracer.maxSamples = this.maxSamples = settings.maxSamples ?? 512
-      tracer.frameBudget = settings.frameBudget ?? 1 << 20
-      // Driven by trace jobs at the page's trace resolution; the 1 x 1
-      // canvas only receives the tracer's (unused) presentation blit.
+      tracer.renderToCanvas = false
+      tracer.adaptiveFrameBudget = false
+      tracer.adaptiveDynamicRes = false
       tracer.synchronizeRenderSize = false
       tracer.renderScale = 1
       // No low-res preview, delay or fade: every frame is read as it is.
@@ -203,11 +147,8 @@ export class TracerHost {
       // A few samples per pixel cannot average out fireflies; clamp indirect
       // radiance harder than the default (10), trading a little energy.
       tracer.clampIndirect = settings.clampIndirect ?? 3
-      this.tracer = tracer
       this._post({ type: 'ready', info, backend: this.backend })
-      const queued = this._queue
-      this._queue = []
-      for (const msg of queued) this._dispatch(msg)
+      this._drain()
     } catch (err) {
       this._fail(err)
     }
@@ -236,8 +177,13 @@ export class TracerHost {
       case 'dropChunk':
         this._dropChunk(msg.key)
         break
-      case 'scene':
-        this._buildScene(msg)
+      case 'dropTexture':
+        this.textures.get(msg.id)?.dispose()
+        this.textures.delete(msg.id)
+        break
+      case 'dropMaterial':
+        this.materials.get(msg.id)?.dispose()
+        this.materials.delete(msg.id)
         break
       case 'lights':
         if (this.scene) {
@@ -345,7 +291,7 @@ export class TracerHost {
   }
 
   _kick() {
-    if (this._bgTimer !== null || this._disposed) return
+    if (this._bgTimer !== null || this._disposed || this._failed) return
     if (!this._pending.size && !this._bvhQueue.length) return
     this._bgTimer = setTimeout(() => {
       this._bgTimer = null
@@ -417,7 +363,7 @@ export class TracerHost {
     s.target.updateMatrixWorld()
   }
 
-  _buildScene({ id, chunks, lights, flashlight }) {
+  async _buildScene({ id, chunks, lights, flashlight }) {
     const t0 = this._now()
     const scene = new THREE.Scene()
     let triangles = 0
@@ -426,7 +372,7 @@ export class TracerHost {
       this._mergeChunk(key)
       const c = this.chunks.get(key)
       for (const mesh of c?.meshes ?? []) {
-        // setScene() builds missing BVHs itself; swapScene() relies on them.
+        // Reuse the per-chunk BVHs built between jobs.
         if (!mesh.geometry.boundsTree) buildBVH(mesh.geometry)
         scene.add(mesh)
         meshes++
@@ -442,7 +388,8 @@ export class TracerHost {
       if (this.spot) this.spot.removeFromParent()
       this._setLights(scene, lights, flashlight)
       scene.updateMatrixWorld(true)
-      if (!swapScene(this.tracer, scene, this.camera)) this.tracer.setScene(scene, this.camera)
+      await this.tracer.setScene(scene, this.camera)
+      if (this._disposed || this._failed) return
       this.scene = scene
     }
     this._reset()
@@ -476,12 +423,15 @@ export class TracerHost {
     const t0 = this._now()
     if (width !== this._size[0] || height !== this._size[1]) {
       this._size = [width, height]
+      // Exactly one whole image per renderSample(). A larger budget
+      // silently computes multiple samples in the current megakernel.
+      tracer.frameBudget = width * height
       tracer.setSize(width, height)
-      tracer.reset()
       this._reset()
     }
     const cam = camera
-    if (!this._cam || !near(this._cam.m, cam.m) || this._cam.fov !== cam.fov || this._cam.aspect !== cam.aspect) {
+    if (!this._cam || !near(this._cam.m, cam.m) || this._cam.fov !== cam.fov || this._cam.aspect !== cam.aspect ||
+        this._cam.near !== cam.near || this._cam.far !== cam.far) {
       this._cam = cam
       const c = this.camera
       c.fov = cam.fov
@@ -501,31 +451,42 @@ export class TracerHost {
       tracer.updateLights()
       this._reset()
     }
+    const count = Math.min(samples, this.maxSamples - this._samples)
+    for (let i = 0; i < count; i++) {
+      tracer.renderSample()
+      // The first calls only start/poll async GPU compilation. Never
+      // present the cleared texture or credit these calls as samples.
+      if (this._stage !== 'rendering') {
+        this._post({ type: 'skipped', ...owner, reason: this._stage })
+        return
+      }
+    }
     const continued = this._jobResets === this._resets
     this._jobResets = this._resets
-    // The wavefront fallback advances paths one segment per call: a sample
-    // takes maxBounces + 2 calls before every pixel has one.
-    const perSample = this.backend === 'wavefront' ? tracer.maxBounces + 2 : 1
-    for (let i = 0, n = samples * perSample; i < n; i++) tracer.renderSample()
-    this._samples = Math.min(this.maxSamples || Infinity, this._samples + samples)
+    this._samples += count
     const total = this._samples
-    this.renderer.backend
-      .copyTextureToBuffer(tracer.target, 0, 0, width, height, 0)
+    // Read resolved linear HDR through public APIs. RGBA16F matches the
+    // lighting pipeline and halves both transfers versus RGBA32F.
+    tracer.renderTo(this._output, { output: 'accumulated' })
+    this.renderer.readRenderTargetPixelsAsync(this._output, 0, 0, width, height)
       .then((data) => {
-        if (this._disposed) return
+        if (this._disposed || this._failed) return
+        if (!(data instanceof Uint16Array) || data.length !== width * height * 4) {
+          throw new Error('Invalid WebGPU readback')
+        }
         this._post(
           { type: 'frame', ...owner, data, width, height, continued, samples: total, ms: this._now() - t0 },
           [data.buffer]
         )
       })
-      .catch(() => {
-        if (!this._disposed) this._post({ type: 'skipped', ...owner })
-      })
+      .catch((err) => this._fail(err))
   }
 
   _fail(err) {
     if (this._failed || this._disposed) return
     this._failed = true
+    clearTimeout(this._bgTimer)
+    this._queue.length = 0
     const message = typeof err === 'string' ? err : (err?.message ?? String(err))
     this._post({ type: 'error', message })
   }
@@ -534,7 +495,12 @@ export class TracerHost {
     if (this._disposed) return
     this._disposed = true
     clearTimeout(this._bgTimer)
-    disposeTracer(this.tracer)
+    this._queue.length = 0
+    this._output.dispose()
+    this.tracer?.dispose()
+    for (const key of this.chunks.keys()) this._dropChunk(key)
+    for (const m of this.materials.values()) m.dispose()
+    for (const t of this.textures.values()) t.dispose()
     this.tracer = null
     disposeRenderer(this.renderer)
     this.renderer = null

@@ -158,28 +158,31 @@ Surface and decal detail can be set separately. They take effect on the next lev
 measured resource limits and open device tests. In a local test build, `?landmarks=1` previews optional
 material treatments. Remove the parameter to get the normal materials. The trial does not edit saved maps.
 
-### Experimental: WebGPU path tracer (off by default)
+### Experimental WebGPU path tracing
 
-Settings → ADVANCED SETTINGS → EXPERIMENTAL → **WEBGPU PATH TRACER** runs
-[three-gpu-pathtracer](https://github.com/gkjohnson/three-gpu-pathtracer)
-0.0.25's `WebGPUPathTracer` in its own WebGPU context. It has two modes:
+Open **Settings → Advanced settings → Experimental → WebGPU path tracer**.
+The default is **Off**. Graphics presets leave this choice alone. Reset
+Defaults turns tracing off and restores the Balanced tracing budget.
 
-- **VIEWER:** press `P` while playing. The world freezes on a path-traced
-  view of the frame; mouse look still works, holding still converges the
-  image, and `P` again returns.
-- **REALTIME:** while you play, path-traced lighting replaces the deferred
-  renderer's lighting pass. Fog, bloom, outline, grade and the tape still
-  apply, and enemies, emissives and the sky keep raster lighting. `P` flips
-  to raster lighting for an A/B. It is noisy in motion, heavy on the GPU,
-  and hitches briefly while streaming.
+- **Viewer** freezes play when you press **P**. Look around or toggle the
+  flashlight, then hold still to refine the image. The counter shows
+  samples per pixel. Press **P** again to return, even during startup.
+- **Realtime** traces light from nearby fixtures as you play. Your
+  flashlight and its shadows respond immediately. Press **P** to compare
+  with regular lighting and again to resume tracing.
 
-Both modes need a desktop browser with WebGPU on a secure page; elsewhere
-the control is locked and says why. While the setting is OFF, nothing WebGPU
-loads: the tracer, `three/webgpu` and three-mesh-bvh are lazy chunks. Design,
-costs, measurements and limitations are in
-[docs/pathracer/09](docs/pathracer/09-webgpu-integration.md) (viewer) and
-[docs/pathracer/10](docs/pathracer/10-realtime-integration.md) (realtime:
-where it plugs into the render and why).
+Start with **Balanced**. Choose **Performance** to reduce GPU load or
+**Quality** for more pixels and longer light paths. Expect some grain
+while moving. Both modes use the same camera, enemies, emissive signs,
+fog and color grading as regular play.
+
+Use a desktop browser with WebGPU and worker support over HTTPS or
+localhost. The menu explains missing support. If the device fails during
+play, the game returns to regular lighting. Press **P** to retry. With
+the setting off, the game loads no tracer worker and requests no adapter.
+
+See the [implementation, research and verification notes](docs/pathracer/11-shared-lighting.md)
+for the render pipeline, quality budgets and known limits.
 
 ### Experimental: liminal maps (off by default)
 

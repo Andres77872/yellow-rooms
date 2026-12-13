@@ -29,6 +29,10 @@ uniforms and per-frame orchestration only. The **look profile**
 Camcorder '96, Classic, Neutral) selects the shading model, the shadow
 character, the camera model and every stylisation lever.
 
+[Experimental path tracing](pathracer/11-shared-lighting.md) adds an optional
+lighting texture. Both modes keep the deferred renderer. The raster path
+runs during startup and on any pixel without a matching traced surface.
+
 ## Frame anatomy
 
 ```
@@ -40,6 +44,8 @@ G-buffer v2 (albedo+matID, viewNormal+roughness, metal/materialAO/gloss, depth)
   │                entries 0/1 + aggregate; hits owned by the analytic
   │                systems (walls, jambs, columns, proxies, capsules) ignored
   ├─ Resolve       one MRT joint-bilateral pass for both (5x5, noise period)
+  ├─ Path trace    optional worker lighting resolved using depth and world
+  │                normals from the matching G-buffer snapshot [default off]
   ├─ Lighting      unified loop: grid entries (emitter-source, parallelogram
   │                footprint trace through doors/jambs/columns, cross-floor
   │                slab holes), furniture box coverage, capsule groups, the

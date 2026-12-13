@@ -28,7 +28,9 @@ the twelve liminal kind-lab prototypes and their prop packs.
   (chapter 12) is implemented; see the
   [implementation record](engine-improvement/13-implementation-record.md) and
   [shadows, quality tiers and visual style](engine-improvement/14-shadows-quality-style.md).
-- [Path tracer research](pathracer/README.md) — 2026-09-28 deep research on
+- [Experimental path tracing](pathracer/11-shared-lighting.md) documents the
+  shared WebGPU worker and deferred lighting integration, the quality
+  options and the browser checks. The [original study](pathracer/README.md) reviewed
   [three-gpu-pathtracer](https://github.com/gkjohnson/three-gpu-pathtracer)
   (WebGL and the new WebGPU backend). Covers what it can and cannot do for
   this engine, a feature-by-feature fit, measured experiments (bundle cost,

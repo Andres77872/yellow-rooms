@@ -204,6 +204,20 @@ describe('experimental WebGPU path tracer setting', () => {
     expect(new Settings().get('pathTracer')).toBe('off')
   })
 
+  it('remembers the tracing budget separately without opting into a renderer', () => {
+    stubStorage()
+    const s = new Settings()
+    expect(s.get('pathTraceQuality')).toBe('balanced')
+    expect(GRAPHICS_KEYS).not.toContain('pathTraceQuality')
+    s.set('pathTraceQuality', 'quality')
+    expect(new Settings().get('pathTraceQuality')).toBe('quality')
+    expect(new Settings().get('pathTracer')).toBe('off')
+    expect(s.set('pathTraceQuality', 'extreme')).toBe('balanced')
+    s.set('pathTraceQuality', 'performance')
+    s.reset()
+    expect(s.get('pathTraceQuality')).toBe('balanced')
+  })
+
   it('persists an explicit choice and coerces junk back to off', () => {
     const store = stubStorage()
     const s = new Settings()

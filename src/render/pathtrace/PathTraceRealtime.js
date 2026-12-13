@@ -1,38 +1,12 @@
+import { ATT_CUBIC, LOOK_PROFILES, LOOK_SEMI_REALISTIC } from '../lookProfile.js'
 import { PathTraceBlend, traceSize } from './pathTraceBlend.js'
 import { DEFAULT_LIGHT_RADIUS, flashPose, flashlightParams, panelLights, selectChunks } from './proxyScene.js'
-import { GEOMETRY_RADIUS, REBUILD_DISTANCE, needsRebuild, worldKey } from './realtimePolicy.js'
+import { GEOMETRY_RADIUS, REBUILD_DISTANCE, needsRebuild, traceProfile, worldKey } from './realtimePolicy.js'
 import { SceneMirror } from './sceneMirror.js'
 
-// Experimental REALTIME path tracing (settings: ADVANCED > EXPERIMENTAL >
-// PATH TRACER = REALTIME, off by default). The game keeps running; the
-// path tracer replaces the deferred renderer's lighting term.
-// docs/pathracer/10-realtime-integration.md has the research behind every
-// choice here. Lazy-loaded through LazyPathTraceView, never at boot.
-//
-// The tracer runs in a WORKER (tracerWorker.js -> tracerHost.js) with its
-// own WebGPU device. This page side never blocks on it:
-//   - scene: resident chunks cross as plain records (sceneMirror.js); the
-//     worker bakes them, builds BVHs and runs setScene, the 60-800 ms of
-//     synchronous work that used to freeze the game on every rebuild;
-//   - frames: per engine frame,
-//       1. DeferredRenderer.render(): after the lighting pass,
-//          PathTraceBlend reprojects the newest traced frame (and its own
-//          history) into litRT, and snapshots the G-buffer if a slot was
-//          reserved;
-//       2. afterRender() (here): stream the scene, then dispatch a trace
-//          job for the frame just snapshotted: its camera, torch pose and a
-//          sample count. The worker traces and reads back; the frame lands
-//          a few engine frames later and is accepted by the blend with the
-//          camera it was traced from, so the latency never misplaces light.
-//
-// The worker uses the megakernel backend: one sample for every trace pixel
-// costs ~1.5-2 ms on the reference GPU (tracerHost.js), so a moving camera
-// gets 1-4 fresh samples per frame. A still camera keeps accumulating, and
-// once MAX_SAMPLES are in and nothing changed, tracing stops (the GPU goes
-// quiet and the blend holds the converged image).
-
-const MAX_BOUNCES = 3
-const MAX_SAMPLES = 512
+// Page side of the shared real-time renderer. The viewer freezes simulation
+// and spends a larger budget here. WebGPU and the scene BVHs stay in the
+// worker. Every job owns a G-buffer snapshot until it returns or is retired.
 // Samples per trace job, adapted to the frame interval: additive increase
 // after a run of frames on budget, decrease on the first frame over it.
 export const MIN_JOB_SAMPLES = 1
@@ -48,17 +22,32 @@ const LIGHT_REFRESH_DISTANCE = 2
 // Chunks within this reach are sent to the worker ahead of the rebuild that
 // will need them, one per frame, so it can merge and BVH them in advance.
 const PREWARM_RADIUS = GEOMETRY_RADIUS + REBUILD_DISTANCE
-const INIT_TIMEOUT_MS = 20_000
+const FRAME_TIMEOUT_MS = 30_000
 
 const createTracerWorker = () =>
   new Worker(new URL('./tracerWorker.js', import.meta.url), { type: 'module', name: 'path-tracer' })
 
 const _eye = { x: 0, y: 0, z: 0 }
 
+// Classic uses a cubic pool and a painted cone. Convert its live power
+// to the game's inverse-square calibration before sending physical lights.
+// Ratios preserve any adjustments made to the live lighting uniforms.
+function physicalPower(look, key, value) {
+  if (look?.attenuation !== ATT_CUBIC) return value
+  return value * LOOK_PROFILES[LOOK_SEMI_REALISTIC][key] / look[key]
+}
+
+function sameCamera(last, cam) {
+  return last && last.fov === cam.fov && last.aspect === cam.aspect && last.near === cam.near &&
+    last.far === cam.far && last.m.every((v, i) => v === cam.matrixWorld.elements[i])
+}
+
 export class PathTraceRealtime {
-  constructor(engine, { createWorker = createTracerWorker } = {}) {
+  constructor(engine, { createWorker = createTracerWorker, mode = 'realtime', quality = 'balanced' } = {}) {
+    this.profile = traceProfile(mode, quality)
+    this.viewer = mode === 'viewer'
     this.engine = engine
-    this.blend = new PathTraceBlend()
+    this.blend = new PathTraceBlend({ viewer: this.viewer })
     this._jobs = new Map()
     this._jobId = 0
     this._accepted = 0
@@ -67,8 +56,19 @@ export class PathTraceRealtime {
       this._epoch++
       this._serial++
       this._jobs.clear()
+      this._stopDeadline()
+      this.stats.samples = 0
+      this.stats.converged = false
     }
-    this.blend.beforeBlend = () => this._checkContinuity()
+    this.blend.beforeBlend = () => {
+      this._checkContinuity()
+      // A readback can finish between renders. Capture immediately when
+      // its slot becomes available, especially in the single-job viewer.
+      if (this._sceneId && !this.converged && this.blend.inFlight < (this.viewer ? 1 : MAX_IN_FLIGHT)) {
+        this.blend.reserve()
+      }
+    }
+    this.blend.onError = (err) => this._lose(err?.message || 'Lighting reconstruction failed')
     this.mirror = new SceneMirror((msg, transfer) => this._post(msg, transfer))
     this.worker = null
     this.adapterInfo = null
@@ -76,6 +76,7 @@ export class PathTraceRealtime {
     this.onLost = null
     this.samples = MIN_JOB_SAMPLES
     this.stats = {
+      stage: 'starting',
       rebuilds: 0,
       buildMs: 0,
       setSceneMs: 0,
@@ -93,7 +94,7 @@ export class PathTraceRealtime {
     }
     this._createWorker = createWorker
     this._ready = null
-    this._initTimer = null
+    this._frameTimer = null
     this._center = { x: Infinity, z: Infinity }
     this._lightCenter = { x: Infinity, z: Infinity }
     this._floor = null
@@ -104,10 +105,9 @@ export class PathTraceRealtime {
     this._lampPower = -1
     this._lampColor = [-1, -1, -1]
     this._lights = []
-    this._flashOn = null
+    this._flashOn = false
     this._lastCamera = null
-    // Bumped by anything that restarts the tracer's accumulation; a frame
-    // traced at the current serial with MAX_SAMPLES in is final.
+    // Convergence only applies to the latest camera, scene and lighting.
     this._serial = 0
     this._final = { serial: -1, samples: 0 }
     this._lastFrameAt = 0
@@ -127,18 +127,17 @@ export class PathTraceRealtime {
     worker.onmessageerror = () => this._lose('Path tracer worker message failed')
     const ready = new Promise((resolve, reject) => {
       this._ready = { resolve, reject }
-      this._initTimer = setTimeout(() => reject(new Error('WebGPU start timed out')), INIT_TIMEOUT_MS)
     })
-    this._post({ type: 'init', settings: { maxBounces: MAX_BOUNCES, maxSamples: MAX_SAMPLES, megakernel: true } })
     try {
+      this._post({ type: 'init', settings: this.profile })
       const msg = await ready
       this.adapterInfo = msg.info ?? null
       this.backend = msg.backend ?? ''
     } finally {
-      clearTimeout(this._initTimer)
       this._ready = null
     }
     if (this._disposed) return
+    this.stats.stage = 'building'
     this.engine.deferred.setPathTraceHook(this.blend)
   }
 
@@ -150,44 +149,53 @@ export class PathTraceRealtime {
   // tracing; back on starts from a clean history.
   setEnabled(on) {
     if (this.blend.enabled === !!on) return
+    // Keep the lighting variant warm for instant P comparisons.
     this.blend.enabled = !!on
     this.blend.resetHistory()
   }
 
-  // A frame that is not traced (not PLAYING, raster A/B, not ready) must
-  // still release the snapshot its render took, or the slot stays pending.
-  idle() {
-    const captured = this.blend.takeCaptured()
-    if (captured) this.blend.cancel(captured.slot)
+  _stopDeadline() {
+    clearTimeout(this._frameTimer)
+    this._frameTimer = null
   }
 
   // Check before both presentation and reply handling. A camera move can
   // reproject a snapshot within an epoch, a different world or size cannot.
-  _checkContinuity() {
+  _continuityKey() {
     const { state, cm, controller, deferred } = this.engine
     const { width, height } = deferred.gBuffer
-    const key = `${worldKey(state, cm)}|${controller?.floor ?? 0}|${width}x${height}`
+    const flash = this.viewer && !!state.flashlightOn
+    return `${worldKey(state, cm)}|${controller?.floor ?? 0}|${width}x${height}|${flash}|${deferred.look?.id}`
+  }
+
+  _checkContinuity() {
+    const key = this._continuityKey()
     if (key === this._continuity) return
     this._continuity = key
-    const size = traceSize(width, height)
+    const { width, height } = this.engine.deferred.gBuffer
+    const size = traceSize(width, height, this.profile)
     if (!this.blend.setTraceSize(size.width, size.height)) this.blend.resetHistory()
   }
 
   get converged() {
-    return this._final.serial === this._serial && this._final.samples >= MAX_SAMPLES
+    return this._final.serial === this._serial && this._final.samples >= this.profile.maxSamples
+  }
+
+  // While the viewer is frozen the displayed canvas is already correct
+  // between worker replies. A new sample must be presented, even the final
+  // one. Checking convergence alone would skip that last frame.
+  get holdFrame() {
+    return this.viewer && this.blend.hasFrame && !this.blend.pendingFrame &&
+      (this.converged || this._jobs.size > 0) && this._continuityKey() === this._continuity &&
+      sameCamera(this._lastCamera, this.engine.camera)
   }
 
   afterRender(now = performance.now()) {
-    if (this._disposed || !this.worker || !this.blend.enabled || this._lost) {
-      this.idle()
-      return
-    }
+    if (this._disposed || !this.worker || !this.enabled || this._lost) return
     const e = this.engine
-    const d = e.deferred
-    const size = traceSize(d.gBuffer.width, d.gBuffer.height)
     this._checkContinuity()
-    this.stats.traceWidth = size.width
-    this.stats.traceHeight = size.height
+    this.stats.traceWidth = this.blend.traceWidth
+    this.stats.traceHeight = this.blend.traceHeight
 
     const captured = this.blend.takeCaptured()
     e.camera.updateMatrixWorld()
@@ -197,22 +205,27 @@ export class PathTraceRealtime {
     _eye.z = m[14]
     const rebuilt = this._stream(now)
     this._syncFlashlight()
-    if (this._cameraMoved()) this._serial++
+    if (this._cameraMoved()) {
+      this._serial++
+      this.stats.samples = 0
+    }
 
     const samples = this._samplesFor(now)
     if (captured) {
       if (this.converged) this.blend.cancel(captured.slot)
-      else this._dispatch(captured.slot, samples, size)
+      else this._dispatch(captured.slot, samples)
     }
     this.stats.converged = this.converged
-    if (!this.converged && this.blend.inFlight < MAX_IN_FLIGHT) this.blend.reserve()
-    if (!rebuilt) this._prewarm()
+    if (!rebuilt && !this.viewer) this._prewarm()
   }
 
-  _dispatch(slot, samples, { width, height }) {
+  _dispatch(slot, samples) {
+    // Includes scene setup and compilation. Skipped or malformed replies
+    // must not keep the player frozen indefinitely.
+    this._frameTimer ??= setTimeout(() => this._lose('WebGPU frame timed out'), FRAME_TIMEOUT_MS)
     const cam = this.engine.camera
     const owner = { jobId: ++this._jobId, epoch: this._epoch, serial: this._serial }
-    this._jobs.set(slot, owner)
+    this._jobs.set(slot, { ...owner, scene: this._sceneId })
     this._post({
       type: 'trace',
       slot,
@@ -220,8 +233,8 @@ export class PathTraceRealtime {
       camera: { m: Array.from(cam.matrixWorld.elements), fov: cam.fov, aspect: cam.aspect, near: cam.near, far: cam.far },
       samples,
       flash: this._flashOn ? flashPose(cam) : null,
-      width,
-      height,
+      width: this.blend.traceWidth,
+      height: this.blend.traceHeight,
     })
     this.stats.jobs++
   }
@@ -229,9 +242,8 @@ export class PathTraceRealtime {
   _cameraMoved() {
     const cam = this.engine.camera
     const m = cam.matrixWorld.elements
-    const last = this._lastCamera
-    if (last && last.fov === cam.fov && last.aspect === cam.aspect && last.m.every((v, i) => v === m[i])) return false
-    this._lastCamera = { m: Array.from(m), fov: cam.fov, aspect: cam.aspect }
+    if (sameCamera(this._lastCamera, cam)) return false
+    this._lastCamera = { m: Array.from(m), fov: cam.fov, aspect: cam.aspect, near: cam.near, far: cam.far }
     return true
   }
 
@@ -242,9 +254,9 @@ export class PathTraceRealtime {
   _samplesFor(now) {
     const interval = now - this._lastFrameAt
     this._lastFrameAt = now
-    if (interval > 0 && interval < 250) {
+    if (interval > 0) {
       const fps = Math.min(60, this.engine._drsTargetFps?.() ?? 60)
-      if (interval > (1000 / fps) * BUDGET_SLACK) {
+      if (interval > (1000 / fps) * BUDGET_SLACK || this.stats.latencyMs > 2000 / fps) {
         this.samples = Math.max(MIN_JOB_SAMPLES, this.samples - 1)
         this._onBudget = 0
       } else if (++this._onBudget >= GROW_AFTER_FRAMES) {
@@ -264,7 +276,8 @@ export class PathTraceRealtime {
     const hasScene = this._sceneId > 0
     const selected = hasScene ? selectChunks(chunks, this._center.x, this._center.z, this._floor, GEOMETRY_RADIUS) : null
     const sameChunks =
-      !!selected && selected.length === this._chunks.length && selected.every((c, i) => c === this._chunks[i])
+      !!selected && selected.length === this._chunks.length && selected.every((c, i) =>
+        c === this._chunks[i] && this.mirror.holds(c))
     if (
       needsRebuild({
         hasScene,
@@ -312,20 +325,23 @@ export class PathTraceRealtime {
       // The engine's own cross-floor spill policy picks the candidates.
       lamps: e.cm.collectLampsNear?.(_eye.x, _eye.z, [], floor, DEFAULT_LIGHT_RADIUS) ?? null,
       lampColor: c,
-      lampPower: lu.uLampIntensity.value,
+      lampPower: physicalPower(e.deferred.look, 'lampPower', lu.uLampIntensity.value),
     })
     this.stats.lights = lights.length
     return lights
   }
 
   _flashlight() {
+    // During play the lighting shader owns the torch, including its
+    // current-frame shadow and bounce. The still viewer traces it instead.
+    if (!this.viewer) return null
     const e = this.engine
     const lu = e.deferred.lightUniforms
     this._flashOn = !!e.state.flashlightOn
     return {
       ...flashlightParams({
         color: lu.uFlashColor.value,
-        intensity: lu.uFlashIntensity.value,
+        intensity: physicalPower(e.deferred.look, 'flashPower', lu.uFlashIntensity.value),
         range: lu.uFlashRange.value,
         cosInner: lu.uFlashCosInner.value,
         cosOuter: lu.uFlashCosOuter.value,
@@ -354,6 +370,7 @@ export class PathTraceRealtime {
   }
 
   _syncFlashlight() {
+    if (!this.viewer) return
     const on = !!this.engine.state.flashlightOn
     if (this._sceneId === 0 || on === this._flashOn) return
     this._post({ type: 'lights', lights: this._lights, flashlight: this._flashlight() })
@@ -364,19 +381,24 @@ export class PathTraceRealtime {
   _prewarm() {
     const chunks = selectChunks(this.engine.cm.chunks.values(), _eye.x, _eye.z, this._floor ?? 0, PREWARM_RADIUS)
     for (const chunk of chunks) {
-      if (this.mirror.holds(chunk)) continue
+      if (this._chunks.includes(chunk) || this.mirror.holds(chunk)) continue
       this.mirror.ensureChunk(chunk)
       return
     }
   }
 
   _onMessage(msg) {
-    if (this._disposed || !msg) return
+    if (this._disposed || this._lost || !msg) return
     if (msg.type === 'frame' || msg.type === 'skipped') {
+      if (!this.enabled || !this._jobs.size) return
       this._checkContinuity()
       const owner = this._jobs.get(msg.slot)
       if (!owner || owner.jobId !== msg.jobId || owner.epoch !== msg.epoch || owner.serial !== msg.serial) return
       this._jobs.delete(msg.slot)
+      if (owner.scene !== this._sceneId) {
+        this.blend.cancel(msg.slot)
+        return
+      }
     }
     switch (msg.type) {
       case 'ready':
@@ -384,15 +406,17 @@ export class PathTraceRealtime {
         break
       case 'frame': {
         if (msg.jobId <= this._accepted || !Number.isInteger(msg.samples) || msg.samples < 1 ||
-            msg.samples > MAX_SAMPLES || !Number.isFinite(msg.ms) ||
+            msg.samples > this.profile.maxSamples || !Number.isFinite(msg.ms) ||
             !this.blend.accept(msg.slot, msg.data, msg.width, msg.height, msg)) {
           this.blend.cancel(msg.slot)
           break
         }
+        this._stopDeadline()
         this._accepted = msg.jobId
+        this.stats.stage = 'rendering'
         this.stats.frames++
         this.stats.latencyMs = msg.ms
-        this.stats.samples = msg.samples
+        if (msg.serial === this._serial) this.stats.samples = msg.samples
         if (msg.serial >= this._final.serial) this._final = { serial: msg.serial, samples: msg.samples }
         break
       }
@@ -400,7 +424,11 @@ export class PathTraceRealtime {
         this.stats.skipped++
         this.blend.cancel(msg.slot)
         break
+      case 'progress':
+        this.stats.stage = msg.stage
+        break
       case 'scene': {
+        if (msg.id !== this._sceneId) break
         const s = this.stats
         s.buildMs = msg.buildMs
         s.setSceneMs = msg.setSceneMs
@@ -429,9 +457,10 @@ export class PathTraceRealtime {
 
   dispose() {
     if (this._disposed) return
-    this._post({ type: 'dispose' })
     this._disposed = true
-    clearTimeout(this._initTimer)
+    this._ready?.reject(new Error('Path tracing cancelled'))
+    this._stopDeadline()
+    this._jobs.clear()
     const d = this.engine.deferred
     if (d?.pathTraceHook === this.blend) d.setPathTraceHook(null)
     this.blend.dispose()

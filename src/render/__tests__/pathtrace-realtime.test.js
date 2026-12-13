@@ -19,22 +19,17 @@ import {
   filterIterations,
   traceSize,
 } from '../pathtrace/pathTraceBlend.js'
-import { REBUILD_DISTANCE, needsRebuild, worldKey } from '../pathtrace/realtimePolicy.js'
+import { REBUILD_DISTANCE, needsRebuild, traceProfile, worldKey } from '../pathtrace/realtimePolicy.js'
 import { MAX_JOB_SAMPLES, MIN_JOB_SAMPLES, PathTraceRealtime } from '../pathtrace/PathTraceRealtime.js'
-import { LazyPathTraceView, PATH_TRACE_KEY } from '../pathtrace/LazyPathTraceView.js'
 import { createGBufferMaterials } from '../gbufferMaterials.js'
 import { createGeometries } from '../geometries.js'
 import { Chunk } from '../../world/Chunk.js'
 import { worldConfigForFamily } from '../../world/mapFamily.js'
 import { hashStr } from '../../world/core/hash.js'
 import { EYE_H, HUB_CELL, SPAWN_WORLD } from '../../world/constants.js'
-import { Phase } from '../../core/GameState.js'
 
-// The experimental REALTIME path tracer (docs/pathracer/10): the WebGL
-// blend that DeferredRenderer runs after its lighting pass, the streaming
-// policy, the page-side driver of the tracer worker, and the facade's
-// realtime mode. The worker protocol is in pathtrace-worker.test.js; the
-// WebGPU tracer itself needs a GPU and is verified in the browser (doc §7).
+// Both modes resolve a worker frame before deferred lighting. The actual
+// WebGPU and GLSL programs run in scripts/check-path-tracer.mjs.
 
 function fakeRenderer(width = 320, height = 180) {
   const size = { width, height, pixelRatio: 1 }
@@ -57,13 +52,29 @@ function makeDeferred(renderer = fakeRenderer()) {
 }
 
 describe('trace resolution and filter schedule', () => {
-  it('keeps the aspect, caps the pixel count and rounds the width to 16', () => {
+  it('keeps the aspect, caps the pixel count and aligns half-float rows', () => {
     const s = traceSize(1469, 1235)
-    expect(s.width % 16).toBe(0)
+    expect(s.width % 32).toBe(0)
     expect(s.width * s.height).toBeLessThanOrEqual(150_000)
     expect(s.width / s.height).toBeCloseTo(1469 / 1235, 1)
     // Small frames trace at half resolution.
     expect(traceSize(320, 180)).toEqual({ width: 160, height: 90 })
+  })
+
+  it('keeps every budget within its cap, with a denser viewer and progressively longer paths', () => {
+    for (const mode of ['viewer', 'realtime']) {
+      let previous = 0
+      for (const quality of ['performance', 'balanced', 'quality']) {
+        const profile = traceProfile(mode, quality)
+        const size = traceSize(3840, 2160, profile)
+        expect(size.width * size.height).toBeLessThanOrEqual(profile.maxPixels)
+        expect(size.width * size.height).toBeGreaterThan(previous)
+        expect(size.width % 32).toBe(0)
+        previous = size.width * size.height
+      }
+    }
+    expect(traceProfile('viewer', 'balanced')).toMatchObject({ maxBounces: 6, maxSamples: 2048 })
+    expect(traceProfile('realtime', 'balanced')).toMatchObject({ maxBounces: 3, maxSamples: 512 })
   })
 
   it('filters a few-sample frame fully and sheds the filter as samples accumulate', () => {
@@ -103,7 +114,7 @@ describe('PathTraceBlend', () => {
   })
 
   it('accepts a matching readback as current and frees the previous one', () => {
-    const data = new Float32Array(160 * 90 * 4)
+    const data = new Uint16Array(160 * 90 * 4)
     blend.reserve()
     blend.render(deferred)
     const a = blend.takeCaptured().slot
@@ -124,7 +135,7 @@ describe('PathTraceBlend', () => {
     blend.reserve()
     blend.render(deferred)
     expect(blend.snapUniforms.uTraceSize.value.toArray()).toEqual([160, 90])
-    const data = new Float32Array(160 * 90 * 4)
+    const data = new Uint16Array(160 * 90 * 4)
     blend.accept(blend.takeCaptured().slot, data, 160, 90, { samples: 600 })
     blend.render(deferred)
     expect(blend.stats.filterIterations).toBe(0)
@@ -140,8 +151,8 @@ describe('PathTraceBlend', () => {
     blend.render(deferred)
     const slot = blend.takeCaptured().slot
     blend.setTraceSize(176, 99)
-    expect(blend.accept(slot, new Float32Array(160 * 90 * 4), 160, 90)).toBe(false)
-    expect(blend.accept(7, new Float32Array(176 * 99 * 4), 176, 99)).toBe(false)
+    expect(blend.accept(slot, new Uint16Array(160 * 90 * 4), 160, 90)).toBe(false)
+    expect(blend.accept(7, new Uint16Array(176 * 99 * 4), 176, 99)).toBe(false)
     expect(blend.stats.rejected).toBe(2)
   })
 
@@ -154,6 +165,29 @@ describe('PathTraceBlend', () => {
     expect(blend.reserve()).toBeGreaterThanOrEqual(0)
   })
 
+  it('presents only a complete HDR frame with its own world-space guides', () => {
+    blend.reserve()
+    blend.render(deferred)
+    const { slot } = blend.takeCaptured()
+    expect(blend.hasFrame).toBe(false)
+    expect(blend.histRTs).toBeNull()
+    expect(blend.snapUniforms.tNormal.value).toBe(deferred.gNormal)
+    expect(blend.snapUniforms.uCamToWorld.value.equals(deferred.camera.matrixWorld)).toBe(true)
+    expect(blend.accept(slot, new Float32Array(160 * 90 * 4), 160, 90)).toBe(false)
+    expect(blend.accept(slot, new Uint16Array(160 * 90 * 4 + 1), 160, 90)).toBe(false)
+    expect(blend.accept(slot, new Uint16Array(160 * 90 * 4), 160, 90)).toBe(true)
+    blend.render(deferred)
+    expect(blend.hasFrame).toBe(true)
+    expect(blend.traceTex.type).toBe(THREE.HalfFloatType)
+    expect(blend.atrousUniforms.tGuide.value).toBe(blend.snapRTs[slot].textures[1])
+    expect(blend.accumUniforms.tTraceGuide.value).toBe(blend.snapRTs[slot].textures[1])
+    expect(blend.accumUniforms.tHistGuide.value.type).toBe(THREE.UnsignedByteType)
+    expect(blend.accumUniforms.tNormal.value).toBe(deferred.gNormal)
+    expect(blend.lighting).toBe(blend.histRTs[1].texture)
+    blend.resetHistory()
+    expect(blend.hasFrame).toBe(false)
+  })
+
   it('runs no traced passes while disabled (raster A/B)', () => {
     blend.enabled = false
     deferred.renderer.setRenderTarget.mockClear()
@@ -161,25 +195,20 @@ describe('PathTraceBlend', () => {
     expect(deferred.renderer.setRenderTarget).not.toHaveBeenCalledWith(deferred.litRT)
   })
 
-  it('blends over litRT and leaves its alpha alone', () => {
-    const m = blend.applyQuad.material
-    expect(m.blending).toBe(THREE.CustomBlending)
-    expect(m.blendSrc).toBe(THREE.SrcAlphaFactor)
-    expect(m.blendDst).toBe(THREE.OneMinusSrcAlphaFactor)
-    expect(m.blendSrcAlpha).toBe(THREE.ZeroFactor)
-    expect(m.blendDstAlpha).toBe(THREE.OneFactor)
-    const data = new Float32Array(160 * 90 * 4)
+  it('reconstructs the lighting map without overwriting the raster target', () => {
+    const data = new Uint16Array(160 * 90 * 4)
     blend.reserve()
     blend.render(deferred)
     blend.accept(blend.takeCaptured().slot, data, 160, 90)
     deferred.renderer.setRenderTarget.mockClear()
     blend.render(deferred)
-    expect(deferred.renderer.setRenderTarget).toHaveBeenCalledWith(deferred.litRT)
+    expect(blend.lighting).toBeTruthy()
+    expect(deferred.renderer.setRenderTarget).not.toHaveBeenCalledWith(deferred.litRT)
   })
 })
 
 describe('DeferredRenderer hook', () => {
-  it('runs the path-trace hook after lighting and before the exposure meter', () => {
+  it('resolves the path-trace texture before lighting and clears it on detach', () => {
     const deferred = makeDeferred()
     // As DeferredRenderer.test.js does for full frames: target clears are
     // not under test here.
@@ -192,11 +221,16 @@ describe('DeferredRenderer hook', () => {
     }
     deferred._renderExposure = () => order.push('exposure')
     deferred.gradeUniforms.autoExposure.value = 1
-    deferred.setPathTraceHook({ render: (d) => order.push(d === deferred ? 'pathTrace' : 'wrong') })
+    const texture = new THREE.Texture()
+    deferred.setPathTraceHook({ enabled: true, lighting: texture, render: (d) => order.push(d === deferred ? 'pathTrace' : 'wrong') })
     deferred.render(0)
-    expect(order).toEqual(['lighting', 'pathTrace', 'exposure'])
+    expect(order).toEqual(['pathTrace', 'lighting', 'exposure'])
+    expect(deferred.lightUniforms.tPathLighting.value).toBe(texture)
+    expect(deferred.lightUniforms.uPathMode.value).toBe(1)
     order.length = 0
     deferred.setPathTraceHook(null)
+    expect(deferred.lightUniforms.tPathLighting.value).toBeNull()
+    expect(deferred.lightUniforms.uPathMode.value).toBe(0)
     deferred.render(1)
     expect(order).toEqual(['lighting', 'exposure'])
     deferred.dispose()
@@ -270,7 +304,7 @@ describe('PathTraceRealtime (page side of the worker)', () => {
   const clear = [{ cx: 0, cy: 0, cz: 0, lx: HUB_CELL, lz: HUB_CELL, r: 1 }]
   const chunk = new Chunk(0, 0, 0, hashStr('review#1'), materials, geom, null, config, clear, null)
 
-  function setup({ fail = null } = {}) {
+  function setup({ fail = null, ...options } = {}) {
     const deferred = makeDeferred()
     const camera = deferred.camera
     camera.position.set(SPAWN_WORLD, EYE_H, SPAWN_WORLD)
@@ -285,7 +319,7 @@ describe('PathTraceRealtime (page side of the worker)', () => {
       _drsTargetFps: () => 60,
     }
     const worker = new FakeWorker({ fail })
-    const rt = new PathTraceRealtime(engine, { createWorker: () => worker })
+    const rt = new PathTraceRealtime(engine, { createWorker: () => worker, ...options })
     return { rt, worker, engine, deferred, camera }
   }
 
@@ -299,7 +333,7 @@ describe('PathTraceRealtime (page side of the worker)', () => {
   it('starts the worker on the megakernel and hooks the blend in', async () => {
     const t = setup()
     await t.rt.init()
-    expect(t.worker.of('init')[0].settings).toMatchObject({ maxBounces: 3, maxSamples: 512, megakernel: true })
+    expect(t.worker.of('init')[0].settings).toMatchObject({ maxBounces: 3, maxSamples: 512, clampIndirect: 3 })
     expect(t.rt.backend).toBe('megakernel')
     expect(t.deferred.pathTraceHook).toBe(t.rt.blend)
   })
@@ -320,7 +354,7 @@ describe('PathTraceRealtime (page side of the worker)', () => {
     const [scene] = t.worker.of('scene')
     expect(scene.chunks).toHaveLength(1)
     expect(scene.lights.length).toBeGreaterThan(0)
-    expect(scene.flashlight.on).toBe(false)
+    expect(scene.flashlight).toBeNull()
     expect(t.worker.of('trace')).toHaveLength(0)
     frame(t, 16)
     const [job] = t.worker.of('trace')
@@ -329,7 +363,7 @@ describe('PathTraceRealtime (page side of the worker)', () => {
     expect(job.camera.m).toEqual(Array.from(t.camera.matrixWorld.elements))
     expect(job.samples).toBeGreaterThanOrEqual(MIN_JOB_SAMPLES)
     expect(job.samples).toBeLessThanOrEqual(MAX_JOB_SAMPLES)
-    t.worker.reply({ ...job, type: 'frame', data: new Float32Array(160 * 90 * 4), continued: false, samples: 1, ms: 5 })
+    t.worker.reply({ ...job, type: 'frame', data: new Uint16Array(160 * 90 * 4), continued: false, samples: 1, ms: 5 })
     expect(t.rt.blend.stats.accepted).toBe(1)
     expect(t.rt.blend.slots[job.slot].state).toBe('current')
   })
@@ -340,7 +374,7 @@ describe('PathTraceRealtime (page side of the worker)', () => {
     frame(t, 0)
     frame(t, 16)
     const [job] = t.worker.of('trace')
-    t.worker.reply({ ...job, type: 'frame', data: new Float32Array(160 * 90 * 4), continued: true, samples: 512, ms: 5 })
+    t.worker.reply({ ...job, type: 'frame', data: new Uint16Array(160 * 90 * 4), continued: true, samples: 512, ms: 5 })
     expect(t.rt.converged).toBe(true)
     const before = t.worker.of('trace').length
     for (let i = 2; i < 6; i++) frame(t, i * 16)
@@ -370,12 +404,12 @@ describe('PathTraceRealtime (page side of the worker)', () => {
     }
     if (change === 'toggle') { t.rt.setEnabled(false); t.rt.setEnabled(true) }
     if (change === 'reset') t.rt.blend.resetHistory()
+    // The new epoch can capture on its very first frame.
     frame(t, 32)
-    frame(t, 48)
     const job = t.worker.of('trace').at(-1)
     expect(job.slot).toBe(old.slot)
     expect(job.epoch).not.toBe(old.epoch)
-    const data = new Float32Array(job.width * job.height * 4)
+    const data = new Uint16Array(job.width * job.height * 4)
     t.worker.reply({ ...old, type: 'skipped' })
     t.worker.reply({ ...old, type: 'frame', data, samples: 512, ms: 5 })
     expect(t.rt.blend.inFlight).toBe(1)
@@ -390,7 +424,7 @@ describe('PathTraceRealtime (page side of the worker)', () => {
     await t.rt.init()
     for (const now of [0, 16, 32]) frame(t, now)
     for (const job of t.worker.of('trace').reverse()) {
-      t.worker.reply({ ...job, type: 'frame', data: new Float32Array(job.width * job.height * 4), samples: 2, ms: 1 })
+      t.worker.reply({ ...job, type: 'frame', data: new Uint16Array(job.width * job.height * 4), samples: 2, ms: 1 })
     }
     expect(t.rt.stats.frames).toBe(1)
     expect(t.rt.blend.inFlight).toBe(0)
@@ -419,16 +453,129 @@ describe('PathTraceRealtime (page side of the worker)', () => {
     expect(t.rt.samples).toBe(MAX_JOB_SAMPLES - 1)
   })
 
-  it('re-sends the lights when the torch toggles', async () => {
+  it('keeps the realtime torch in deferred shading without resetting the worker', async () => {
     const t = setup()
     await t.rt.init()
     frame(t, 0)
     t.engine.state.flashlightOn = true
     frame(t, 16)
+    expect(t.worker.of('lights')).toHaveLength(0)
+    expect(t.worker.of('trace')[0].flash).toBeNull()
+    t.rt.dispose()
+  })
+
+  it('matches the physical light calibration for Classic fixtures and the viewer beam', async () => {
+    const run = async look => {
+      const t = setup({ mode: 'viewer' })
+      t.engine.state.flashlightOn = true
+      t.deferred.setLook(look)
+      await t.rt.init()
+      frame(t, 0)
+      const [scene] = t.worker.of('scene')
+      t.rt.dispose()
+      return [scene.lights[0].intensity, scene.flashlight.intensity]
+    }
+    expect(await run('classic')).toEqual(await run('semiRealistic'))
+  })
+
+  it('viewer traces the torch and rejects old lighting when it toggles', async () => {
+    const t = setup({ mode: 'viewer' })
+    await t.rt.init()
+    frame(t, 0)
+    frame(t, 8)
+    const [old] = t.worker.of('trace')
+    t.engine.state.flashlightOn = true
+    t.worker.reply({ ...old, type: 'frame', data: new Uint16Array(old.width * old.height * 4), samples: 1, ms: 1 })
+    expect(t.rt.stats.frames).toBe(0)
+    frame(t, 16)
     const [lights] = t.worker.of('lights')
     expect(lights.flashlight.on).toBe(true)
     frame(t, 32)
     expect(t.worker.of('trace').at(-1).flash.position).toHaveLength(3)
+  })
+
+  it('uses one outstanding job at the higher viewer resolution and depth', async () => {
+    const t = setup({ mode: 'viewer' })
+    await t.rt.init()
+    for (const now of [0, 16, 32, 48]) frame(t, now)
+    expect(t.worker.of('init')[0].settings).toMatchObject({ maxBounces: 6, maxSamples: 2048 })
+    expect(t.worker.of('trace')).toHaveLength(1)
+    expect(t.worker.of('trace')[0]).toMatchObject({ width: 320, height: 180 })
+    t.rt.dispose()
+  })
+
+  it('holds only a stationary viewer between replies and after presenting the last sample', async () => {
+    const t = setup({ mode: 'viewer' })
+    await t.rt.init()
+    frame(t, 0)
+    frame(t, 16)
+    const reply = samples => {
+      const job = t.worker.of('trace').at(-1)
+      t.worker.reply({ ...job, type: 'frame', data: new Uint16Array(job.width * job.height * 4), samples, ms: 1 })
+    }
+    expect(t.rt.holdFrame).toBe(false)
+    reply(1)
+    frame(t, 32)
+    expect(t.rt.holdFrame).toBe(true)
+    reply(2048)
+    expect(t.rt.holdFrame).toBe(false)
+    frame(t, 48)
+    expect(t.rt.holdFrame).toBe(true)
+    t.engine.state.flashlightOn = true
+    expect(t.rt.holdFrame).toBe(false)
+    t.engine.state.flashlightOn = false
+    t.camera.rotation.y += 0.25
+    t.camera.updateMatrixWorld(true)
+    expect(t.rt.holdFrame).toBe(false)
+    frame(t, 64)
+    expect(t.rt.blend.lighting).toBeNull()
+    t.rt.dispose()
+  })
+
+  it('rebuilds a resident chunk whose detail changes in place', async () => {
+    const t = setup()
+    await t.rt.init()
+    frame(t, 0)
+    const old = chunk.renderDetail
+    try {
+      chunk.renderDetail = 'new'
+      frame(t, 50)
+      expect(t.worker.of('scene')).toHaveLength(1)
+      frame(t, 1100)
+      const scenes = t.worker.of('scene')
+      expect(scenes).toHaveLength(2)
+      expect(scenes[1].chunks).not.toEqual(scenes[0].chunks)
+      const [prior] = t.worker.of('trace')
+      const data = new Uint16Array(prior.width * prior.height * 4)
+      t.worker.reply({ ...prior, type: 'frame', data, samples: 10, ms: 2 })
+      expect(t.rt.blend.stats.accepted).toBe(0)
+      expect(t.rt.blend.inFlight).toBe(1)
+    } finally {
+      chunk.renderDetail = old
+      t.rt.dispose()
+    }
+  })
+
+  it('reports stalled frames and clears the timeout when the player disables tracing', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const t = setup()
+      await t.rt.init()
+      t.rt.onLost = vi.fn()
+      frame(t, 0)
+      frame(t, 16)
+      t.rt.setEnabled(false)
+      vi.advanceTimersByTime(31_000)
+      expect(t.rt.onLost).not.toHaveBeenCalled()
+      t.rt.setEnabled(true)
+      frame(t, 32)
+      frame(t, 48)
+      vi.advanceTimersByTime(31_000)
+      expect(t.rt.onLost).toHaveBeenCalledWith('WebGPU frame timed out')
+      t.rt.dispose()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('a worker error drops back to raster through onLost; dispose ends the worker', async () => {
@@ -439,124 +586,7 @@ describe('PathTraceRealtime (page side of the worker)', () => {
     t.worker.reply({ type: 'error', message: 'Device lost' })
     expect(lost).toHaveBeenCalledWith('Device lost')
     t.rt.dispose()
-    expect(t.worker.of('dispose')).toHaveLength(1)
     expect(t.worker.terminated).toBe(true)
     expect(t.deferred.pathTraceHook).toBeNull()
-  })
-})
-
-describe('LazyPathTraceView realtime mode', () => {
-  let keyListeners
-  const press = () => {
-    const event = { code: PATH_TRACE_KEY, preventDefault: vi.fn() }
-    for (const l of [...keyListeners]) l(event)
-    return event
-  }
-  const flush = () => new Promise((r) => setTimeout(r, 0))
-  const ok = { ok: true, reason: '' }
-
-  function realtimeModule(instances, { initError = null } = {}) {
-    return {
-      PathTraceRealtime: class {
-        constructor(engine) {
-          this.engine = engine
-          this.enabled = true
-          this.init = vi.fn(async () => {
-            if (initError) throw initError
-          })
-          this.afterRender = vi.fn()
-          this.idle = vi.fn()
-          this.setEnabled = vi.fn((on) => {
-            this.enabled = on
-          })
-          this.dispose = vi.fn()
-          instances.push(this)
-        }
-      },
-    }
-  }
-
-  beforeEach(() => {
-    keyListeners = new Set()
-    vi.stubGlobal('addEventListener', vi.fn((t, l) => t === 'keydown' && keyListeners.add(l)))
-    vi.stubGlobal('removeEventListener', vi.fn((t, l) => t === 'keydown' && keyListeners.delete(l)))
-    vi.stubGlobal('document', undefined)
-  })
-  afterEach(() => {
-    vi.restoreAllMocks()
-    vi.unstubAllGlobals()
-  })
-
-  it('loads on the first PLAYING frame, then drives the tracer every frame', async () => {
-    const instances = []
-    const loadRealtime = vi.fn(async () => realtimeModule(instances))
-    const engine = { state: { phase: Phase.TITLE }, debugMode: { active: false } }
-    const pt = new LazyPathTraceView(engine, { loadRealtime, availability: ok })
-    pt.setMode('realtime')
-    pt.afterRender(0, Phase.TITLE)
-    expect(loadRealtime).not.toHaveBeenCalled()
-    pt.afterRender(1, Phase.PLAYING)
-    pt.afterRender(2, Phase.PLAYING)
-    for (let i = 0; i < 4; i++) await flush()
-    expect(loadRealtime).toHaveBeenCalledOnce()
-    const [rt] = instances
-    expect(pt.realtime).toBe(rt)
-    pt.afterRender(3, Phase.PLAYING)
-    expect(rt.afterRender).toHaveBeenCalledWith(3)
-    // Not playing: the frame is idle (its snapshot is released), not traced.
-    pt.afterRender(4, Phase.PAUSED)
-    expect(rt.idle).toHaveBeenCalledOnce()
-    // Realtime never freezes the game.
-    expect(pt.active).toBe(false)
-  })
-
-  it('P flips path-traced and raster lighting while playing', async () => {
-    const instances = []
-    const engine = { state: { phase: Phase.PLAYING }, debugMode: { active: false } }
-    const pt = new LazyPathTraceView(engine, { loadRealtime: async () => realtimeModule(instances), availability: ok })
-    pt.setMode('realtime')
-    pt.afterRender(0, Phase.PLAYING)
-    for (let i = 0; i < 4; i++) await flush()
-    expect(press().preventDefault).toHaveBeenCalledOnce()
-    expect(instances[0].setEnabled).toHaveBeenLastCalledWith(false)
-    press()
-    expect(instances[0].setEnabled).toHaveBeenLastCalledWith(true)
-  })
-
-  it('a failed start falls back to raster and retries only on P', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-    const instances = []
-    let fail = new Error('No WebGPU adapter')
-    const loadRealtime = vi.fn(async () => realtimeModule(instances, { initError: fail }))
-    const engine = { state: { phase: Phase.PLAYING }, debugMode: { active: false } }
-    const pt = new LazyPathTraceView(engine, { loadRealtime, availability: ok })
-    pt.setMode('realtime')
-    pt.afterRender(0, Phase.PLAYING)
-    for (let i = 0; i < 4; i++) await flush()
-    expect(pt.error).toBe('No WebGPU adapter')
-    expect(instances[0].dispose).toHaveBeenCalledOnce()
-    for (let i = 1; i < 10; i++) pt.afterRender(i, Phase.PLAYING)
-    expect(loadRealtime).toHaveBeenCalledOnce()
-    fail = null
-    press()
-    pt.afterRender(11, Phase.PLAYING)
-    for (let i = 0; i < 4; i++) await flush()
-    expect(loadRealtime).toHaveBeenCalledTimes(2)
-    expect(pt.realtime).toBe(instances[1])
-  })
-
-  it('switching modes releases the realtime tracer', async () => {
-    const instances = []
-    const engine = { state: { phase: Phase.PLAYING }, debugMode: { active: false } }
-    const pt = new LazyPathTraceView(engine, { loadRealtime: async () => realtimeModule(instances), availability: ok })
-    pt.setMode('realtime')
-    pt.afterRender(0, Phase.PLAYING)
-    for (let i = 0; i < 4; i++) await flush()
-    pt.setMode('viewer')
-    expect(instances[0].dispose).toHaveBeenCalledOnce()
-    expect(pt.realtime).toBeNull()
-    pt.afterRender(1, Phase.PLAYING)
-    for (let i = 0; i < 4; i++) await flush()
-    expect(instances).toHaveLength(1)
   })
 })

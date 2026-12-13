@@ -20,7 +20,7 @@ import {
   packAttribute,
   texturePixels,
 } from '../pathtrace/sceneMirror.js'
-import { TracerHost, swapScene } from '../pathtrace/tracerHost.js'
+import { TracerHost } from '../pathtrace/tracerHost.js'
 import { createGBufferMaterials } from '../gbufferMaterials.js'
 import { createGeometries } from '../geometries.js'
 import { Chunk } from '../../world/Chunk.js'
@@ -28,7 +28,7 @@ import { worldConfigForFamily } from '../../world/mapFamily.js'
 import { hashStr } from '../../world/core/hash.js'
 import { CHUNK_WORLD, HUB_CELL, LAYER_H, PANEL_GLOW, WALL_H } from '../../world/constants.js'
 
-// The realtime path tracer's worker protocol (docs/pathracer/10): chunks
+// Shared path tracer worker protocol (docs/pathracer/11): chunks
 // exported on the page (sceneMirror.js), baked in the worker
 // (chunkMerge.js), and the worker's tracer host (tracerHost.js) driven with
 // a fake WebGPU tracer. The GPU itself is verified in the browser.
@@ -252,6 +252,23 @@ describe('SceneMirror (page side)', () => {
     expect(mirror.residentChunks).toBe(1)
   })
 
+  it('retires orphaned textures and materials on both sides of the mirror', () => {
+    const rec = recorder()
+    const mirror = new SceneMirror(rec.post)
+    const tex = new THREE.DataTexture(new Uint8Array(4), 1, 1)
+    const mat = new THREE.RawShaderMaterial({ uniforms: { map: { value: tex } } })
+    const group = new THREE.Group().add(new THREE.Mesh(new THREE.BoxGeometry(), mat))
+    mirror.sceneChunks([{ group }])
+    mirror.syncMaterials(null)
+    mat.uniforms.map.value = null
+    mirror.syncMaterials(null)
+    expect(rec.of('dropTexture')[0].id).toBe(rec.of('texture')[0].id)
+    expect(rec.of('dropMaterial')).toHaveLength(0)
+    for (let i = 0; i < CHUNK_KEEP_BUILDS; i++) mirror.sceneChunks([])
+    mirror.syncMaterials(null)
+    expect(rec.of('dropMaterial')[0].id).toBe(rec.of('materials')[0].list[0].id)
+  })
+
   it('describes materials from their live uniforms; the lit panel never emits', () => {
     const textureId = vi.fn(() => 42)
     const panel = materialDescription(materials.panel, { id: 1, panelMaterial: materials.panel, textureId })
@@ -299,7 +316,12 @@ class FakeTracer {
     this.renderer = renderer
     this.calls = []
     this.maxBounces = 15
-    this.target = { isTexture: true }
+    this.renderTo = vi.fn()
+    this.dispose = vi.fn()
+    this.stage = 'rendering'
+  }
+  addEventListener(event, fn) {
+    if (event === 'progress') this.progress = fn
   }
   useMegakernel(on) {
     this.calls.push(['useMegakernel', on])
@@ -321,6 +343,7 @@ class FakeTracer {
     this.calls.push(['updateLights'])
   }
   renderSample() {
+    this.progress({ stage: this.stage })
     this.calls.push(['renderSample'])
   }
   count(name) {
@@ -331,7 +354,7 @@ class FakeTracer {
 function makeHost({ fail = null, megakernel = true } = {}) {
   const posted = []
   const renderer = {
-    backend: { copyTextureToBuffer: vi.fn(async (_t, _x, _y, w, h) => new Float32Array(w * h * 4)) },
+    readRenderTargetPixelsAsync: vi.fn(async (_t, _x, _y, w, h) => new Uint16Array(w * h * 4)),
     dispose: vi.fn(),
   }
   const createRenderer = vi.fn(async () => {
@@ -383,6 +406,8 @@ describe('TracerHost (worker side)', () => {
     expect(t.synchronizeRenderSize).toBe(false)
     expect(t.stableNoise).toBe(false)
     expect(t.dynamicLowRes).toBe(false)
+    expect(t.renderToCanvas).toBe(false)
+    expect(t.adaptiveFrameBudget).toBe(false)
   })
 
   it('queues messages that arrive before the device is ready', async () => {
@@ -400,7 +425,7 @@ describe('TracerHost (worker side)', () => {
     h.host.handle({ type: 'init', settings: {} })
     await flush()
     const { keys } = feed(h.host)
-    h.host.handle({ type: 'scene', id: 7, chunks: keys, lights: [panelLight, panelLight], flashlight })
+    await h.host.handle({ type: 'scene', id: 7, chunks: keys, lights: [panelLight, panelLight], flashlight })
     const scene = h.tracer().scene
     const meshes = scene.children.filter((o) => o.isMesh)
     expect(meshes.length).toBeGreaterThan(0)
@@ -441,6 +466,9 @@ describe('TracerHost (worker side)', () => {
     // Capped at maxSamples; a camera move starts over.
     expect(frames.map((f) => f.samples)).toEqual([2, 4, 6, 2])
     expect(frames[0].data).toHaveLength(32 * 16 * 4)
+    expect(frames[0].data).toBeInstanceOf(Uint16Array)
+    expect(t.frameBudget).toBe(32 * 16)
+    expect(t.renderTo).toHaveBeenCalledWith(expect.objectContaining({ isRenderTarget: true }), { output: 'accumulated' })
     expect(t.count('renderSample')).toBe(8)
     expect(t.count('updateCamera')).toBe(2)
     expect(t.calls.filter((c) => c[0] === 'setSize')).toEqual([['setSize', 32, 16]])
@@ -465,15 +493,11 @@ describe('TracerHost (worker side)', () => {
     expect(t.scene.children.find((o) => o.isSpotLight).target.position.toArray()).toEqual([1, 1.4, -10])
   })
 
-  it('runs maxBounces + 2 wavefront steps per sample without the megakernel', async () => {
+  it('reports an incompatible backend instead of counting partial samples as complete', async () => {
     const h = makeHost({ megakernel: false })
-    h.host.handle({ type: 'init', settings: { maxBounces: 3 } })
-    await flush()
-    expect(h.of('ready')[0].backend).toBe('wavefront')
-    const { keys } = feed(h.host)
-    h.host.handle({ type: 'scene', id: 1, chunks: keys, lights: [], flashlight: null })
-    h.host.handle({ type: 'trace', slot: 0, serial: 1, jobId: 17, epoch: 4, camera: camera(), samples: 2, flash: null, width: 16, height: 8 })
-    expect(h.tracer().count('renderSample')).toBe(10)
+    await h.host.handle({ type: 'init' })
+    expect(h.of('ready')).toHaveLength(0)
+    expect(h.of('error')[0].message).toMatch(/Full-frame/)
   })
 
   it('merges chunks in the background before the scene asks for them', async () => {
@@ -501,137 +525,68 @@ describe('TracerHost (worker side)', () => {
     const h = makeHost()
     h.host.handle({ type: 'init', settings: {} })
     await flush()
-    h.host.handle({ type: 'scene', id: 1, chunks: [], lights: [panelLight], flashlight: null })
+    await h.host.handle({ type: 'scene', id: 1, chunks: [], lights: [panelLight], flashlight: null })
     expect(h.tracer().count('setScene')).toBe(0)
     expect(h.of('scene')[0]).toMatchObject({ id: 1, meshes: 0, triangles: 0 })
     h.host.handle({ type: 'trace', slot: 0, serial: 1, jobId: 17, epoch: 4, camera: camera(), samples: 1, flash: null, width: 16, height: 8 })
     expect(h.of('skipped')).toEqual([{ type: 'skipped', slot: 0, serial: 1, jobId: 17, epoch: 4 }])
   })
 
-  it('swaps later scenes into the compiled kernel instead of calling setScene', async () => {
+  const job = { type: 'trace', slot: 1, serial: 1, jobId: 3, epoch: 2, camera: camera(), samples: 1, width: 32, height: 16 }
+
+  it('serializes two async scene builds, preserving the job and reusing prepared BVHs', async () => {
     const h = makeHost()
-    h.host.handle({ type: 'init', settings: {} })
-    await flush()
+    await h.host.handle({ type: 'init' })
     const { keys } = feed(h.host)
-    h.host.handle({ type: 'scene', id: 1, chunks: keys, lights: [panelLight], flashlight: null })
     const t = h.tracer()
-    expect(t.count('setScene')).toBe(1)
-    Object.assign(t, internals())
-    t.updateEnvironment = () => t.calls.push(['updateEnvironment'])
-    h.host.handle({ type: 'scene', id: 2, chunks: keys, lights: [panelLight], flashlight: null })
-    expect(t.count('setScene')).toBe(1)
-    expect(t._bvhData.objects).toEqual([h.host.scene])
-    expect(t.scene).toBe(h.host.scene)
-    expect(t._pathTracer.setBVHData).not.toHaveBeenCalled()
-    for (const m of h.host.scene.children.filter((o) => o.isMesh)) expect(m.geometry.boundsTree).toBeTruthy()
-  })
-})
-
-// three-mesh-bvh's NodeProxyObject: reading a member returns a stable proxy
-// whose proxyNode is the member's current node; assigning stores the node.
-function proxyObject(init = {}) {
-  const proxies = {}
-  return new Proxy(
-    { ...init },
-    {
-      get(target, key) {
-        proxies[key] ??= {
-          get proxyNode() {
-            return target[key] ?? null
-          },
-        }
-        return proxies[key]
-      },
-      set(target, key, value) {
-        target[key] = value
-        return true
-      },
-    }
-  )
-}
-
-// The PathtracerBVHComputeData / backend internals swapScene works through.
-// update() builds fresh storage nodes and structs, like the library's.
-function internals({ textureCount = 2 } = {}) {
-  let builds = 0
-  const data = {
-    attributes: { position: 'vec4f', normal: 'vec4f', uv: 'vec4f' },
-    storage: proxyObject(),
-    structs: proxyObject(),
-    textureAtlas: { textureInfo: new Array(textureCount).fill(0), setTextures: vi.fn() },
-    textures: [],
-    objects: [],
-    nextAttributes: null,
-    nextTextureCount: null,
-    update() {
-      builds++
-      this.storage.attributes = { value: `attributes#${builds}` }
-      this.storage.nodes = { value: `nodes#${builds}` }
-      this.structs.attributes = { name: `struct#${builds}` }
-      if (this.nextAttributes) this.attributes = this.nextAttributes
-      if (this.nextTextureCount) this.textureAtlas.textureInfo = new Array(this.nextTextureCount).fill(0)
-    },
-  }
-  data.update()
-  return { _bvhData: data, _pathTracer: { setBVHData: vi.fn() }, _renderer: { isRenderer: true } }
-}
-
-function swapTracer(opts) {
-  const cam = new THREE.PerspectiveCamera()
-  const calls = []
-  const tracer = {
-    ...internals(opts),
-    scene: new THREE.Scene(),
-    camera: cam,
-    updateEnvironment: () => calls.push('updateEnvironment'),
-    updateLights: () => calls.push('updateLights'),
-  }
-  return { tracer, cam, calls }
-}
-
-describe('swapScene (worker side)', () => {
-  it('declines a tracer still on its constructor placeholder, or without the internals', () => {
-    const { tracer, cam } = swapTracer()
-    expect(swapScene(tracer, new THREE.Scene(), new THREE.PerspectiveCamera())).toBe(false)
-    expect(swapScene({ scene: new THREE.Scene(), camera: cam }, new THREE.Scene(), cam)).toBe(false)
-    expect(swapScene({ ...tracer, scene: null }, new THREE.Scene(), cam)).toBe(false)
+    const first = Promise.withResolvers()
+    const second = Promise.withResolvers()
+    t.setScene = vi.fn().mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const scene = { type: 'scene', id: 1, chunks: keys, lights: [panelLight] }
+    h.host.handle(scene)
+    h.host.handle({ ...scene, id: 2 })
+    h.host.handle(job)
+    expect(t.setScene).toHaveBeenCalledOnce()
+    const bvh = t.setScene.mock.calls[0][0].children.find(o => o.isMesh).geometry.boundsTree
+    expect(bvh).toBeTruthy()
+    first.resolve()
+    await flush()
+    expect(t.setScene).toHaveBeenCalledTimes(2)
+    expect(t.count('renderSample')).toBe(0)
+    second.resolve()
+    await flush()
+    expect(h.host.scene.children.find(o => o.isMesh).geometry.boundsTree).toBe(bvh)
+    expect(h.of('scene').map(s => s.id)).toEqual([1, 2])
+    expect(h.of('frame')[0]).toMatchObject({ slot: 1, jobId: 3, epoch: 2, samples: 1 })
   })
 
-  it('moves the new buffers into the nodes the kernel was compiled against', () => {
-    const { tracer, cam, calls } = swapTracer()
-    const data = tracer._bvhData
-    const nodes = data.storage.attributes.proxyNode
-    const struct = data.structs.attributes.proxyNode
-    const scene = new THREE.Scene()
-    expect(swapScene(tracer, scene, cam)).toBe(true)
-    // Same node objects (the compiled bindings), now holding the new data.
-    expect(data.storage.attributes.proxyNode).toBe(nodes)
-    expect(nodes.value).toBe('attributes#2')
-    expect(data.storage.nodes.proxyNode.value).toBe('nodes#2')
-    // The struct those nodes are typed with stays, for any later recompile.
-    expect(data.structs.attributes.proxyNode).toBe(struct)
-    expect(data.objects).toEqual([scene])
-    expect(data.textureAtlas.setTextures).toHaveBeenCalledWith(tracer._renderer, data.textures)
-    expect(tracer.scene).toBe(scene)
-    expect(tracer._pathTracer.setBVHData).not.toHaveBeenCalled()
-    expect(calls).toEqual(['updateEnvironment', 'updateLights'])
+  it('does not count compilation polls or return an uninitialized image', async () => {
+    const h = makeHost()
+    await h.host.handle({ type: 'init' })
+    const { keys } = feed(h.host)
+    await h.host.handle({ type: 'scene', id: 1, chunks: keys, lights: [] })
+    h.tracer().stage = 'compiling'
+    h.host.handle(job)
+    expect(h.of('skipped')[0]).toMatchObject({ jobId: 3, reason: 'compiling' })
+    expect(h.renderer.readRenderTargetPixelsAsync).not.toHaveBeenCalled()
+    h.tracer().stage = 'rendering'
+    h.host.handle({ ...job, jobId: 4 })
+    await flush()
+    expect(h.of('frame')[0]).toMatchObject({ jobId: 4, samples: 1, continued: false })
   })
 
-  it('recompiles on the new graph when the vertex layout or texture count changes', () => {
-    for (const change of [
-      (d) => (d.nextAttributes = { position: 'vec4f', normal: 'vec4f' }),
-      (d) => (d.nextTextureCount = 3),
-    ]) {
-      const { tracer, cam } = swapTracer()
-      const data = tracer._bvhData
-      const nodes = data.storage.attributes.proxyNode
-      change(data)
-      expect(swapScene(tracer, new THREE.Scene(), cam)).toBe(true)
-      expect(tracer._pathTracer.setBVHData).toHaveBeenCalledWith(data)
-      expect(data.storage.attributes.proxyNode).not.toBe(nodes)
-      expect(data.storage.attributes.proxyNode.value).toBe('attributes#2')
-      expect(data.structs.attributes.proxyNode.name).toBe('struct#2')
-    }
+  it.each(['scene', 'readback', 'format'])('fails closed on an async %s error', async failure => {
+    const h = makeHost()
+    await h.host.handle({ type: 'init' })
+    const { keys } = feed(h.host)
+    if (failure === 'scene') h.tracer().setScene = vi.fn().mockRejectedValue(new Error('scene failed'))
+    if (failure === 'readback') h.renderer.readRenderTargetPixelsAsync.mockRejectedValue(new Error('readback failed'))
+    if (failure === 'format') h.renderer.readRenderTargetPixelsAsync.mockResolvedValue(new Float32Array(16))
+    h.host.handle({ type: 'scene', id: 1, chunks: keys, lights: [] })
+    h.host.handle(job)
+    await flush()
+    expect(h.of('error')).toHaveLength(1)
+    expect(h.of('frame')).toHaveLength(0)
   })
 })
 

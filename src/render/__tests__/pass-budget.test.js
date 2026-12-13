@@ -77,6 +77,17 @@ describe('lighting pass budgets (every variant)', () => {
     }
   })
 
+  it('adds just one sampler for the optional tracer and stays within WebGL2 limits', () => {
+    for (const key of variants) {
+      const base = lightingFrag(key)
+      const traced = lightingFrag({ ...key, pathTrace: true })
+      expect(base).not.toContain('tPathLighting')
+      expect(samplers(traced, key)).toBe(samplers(base, key) + 1)
+      expect(samplers(traced, key)).toBeLessThanOrEqual(15)
+      expect(uniformVectors(traced)).toBeLessThanOrEqual(224)
+    }
+  })
+
   it('stays within 180 of the 224 guaranteed uniform vectors', () => {
     for (const key of variants) {
       expect(uniformVectors(lightingFrag(key)), JSON.stringify(key)).toBeLessThanOrEqual(180)
