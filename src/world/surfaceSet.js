@@ -14,6 +14,9 @@ import {
   MAP_FAMILY_OFFICE,
   MAP_FAMILY_SEWER,
   MAP_FAMILY_TOWER,
+  SEWER_DIR_EAST,
+  SEWER_DIR_WEST,
+  SEWER_MODULE_DRY_STRETCH,
   SPACE_ROLE_ARCHIVE,
   SPACE_ROLE_BATHROOM,
   SPACE_ROLE_BEDROOM,
@@ -1062,7 +1065,11 @@ function writeZone(out, set, data, lx, lz, tx, tz, memo, floors) {
   }
   const o = (tz * ZONE_MAP_SIZE + tx) * 4
   out[o] = pkg.floor
-  out[o + 1] = pkg.wall
+  // Upper bits of the wall byte describe the floor's physical finish.
+  // The low 3 bits still select the material layer in every channel.
+  const wet = data.mapFamily === 'poolrooms' ? ZONE_POOL :
+    data.sewerDescriptor ? ZONE_SEWER : space.category === ZONE_WET ? ZONE_WASHABLE : 0
+  out[o + 1] = pkg.wall | wet
   out[o + 2] = pkg.ceiling
   const decay = decayAt(set, data.cx * CHUNK + lx, data.cz * CHUNK + lz, data.cy | 0, space)
   // Low 7 bits wear, high bit "fixture in this cell".
@@ -1079,9 +1086,14 @@ export const ZONE_EDGE_E = 16
 export const ZONE_EDGE_N = 32
 export const ZONE_EDGE_S = 64
 export const ZONE_LAYER_MASK = 7
+export const ZONE_WASHABLE = 8
+export const ZONE_POOL = 16
+export const ZONE_SEWER = 24
+export const ZONE_GUTTER_X = 32
+export const ZONE_GUTTER_Z = 40
 
 // The chunk's zone map: ZONE_MAP_SIZE^2 RGBA bytes, texel (lx+1, lz+1) =
-// (floor layer | edge flags, wall layer, ceiling layer, wear | fixture bit).
+// (floor layer | edge flags, wall layer | moisture, ceiling layer, wear | fixture bit).
 // The one-cell halo reads `neighbour(dx, dz)` (the ChunkData of the
 // same-floor chunk at that offset, or null when not loaded yet), else
 // repeats the nearest own cell so a border wall never samples garbage;
@@ -1116,6 +1128,20 @@ export function buildSurfaceZoneMap(data, set, neighbour = null, out = new Uint8
       if (differs(t - ZONE_MAP_SIZE)) flags |= ZONE_EDGE_N
       if (differs(t + ZONE_MAP_SIZE)) flags |= ZONE_EDGE_S
       out[t * 4] = f | flags
+    }
+  }
+  // Only the inner cells carry a floor. Match the actual trunk and the
+  // holes skipped by collectSewerDressing. Keep designated dry runs dry.
+  const sewer = data.sewerDescriptor
+  if (sewer) {
+    for (let i = 0; i < sewer.modules.length; i++) {
+      const m = sewer.modules[i]
+      const o = ((m.lz + 1) * ZONE_MAP_SIZE + m.lx + 1) * 4 + 1
+      if (m.kind === SEWER_MODULE_DRY_STRETCH || data.hasFloorHole(m.lx, m.lz)) out[o] &= ZONE_LAYER_MASK
+      else if (i < sewer.trunkCount) {
+        const horizontal = m.dir === SEWER_DIR_EAST || m.dir === SEWER_DIR_WEST
+        out[o] = (out[o] & ZONE_LAYER_MASK) | (horizontal ? ZONE_GUTTER_X : ZONE_GUTTER_Z)
+      }
     }
   }
   return out

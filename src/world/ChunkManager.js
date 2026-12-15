@@ -39,6 +39,7 @@ import { Chunk } from './Chunk.js'
 import {
   COLUMN_FURNITURE,
   COLUMN_MONUMENTAL,
+  MAP_FAMILY_HOTEL,
   MAP_FAMILY_LATTICE,
   MAP_FAMILY_OFFICE,
   MAP_FAMILY_TOWER,
@@ -53,6 +54,8 @@ import { furnitureProxyBoxes } from './objects/furniture/proxies.js'
 import { resolveMapFamily } from './mapFamily.js'
 import { familyPlanner } from './families/planners.js'
 import { familyGenerator } from './families/generators.js'
+import { MAP_FAMILY_POOLROOMS } from './families/ids.js'
+import { PoolTilePrefetch } from './tiles/poolTilePrefetch.js'
 import { prebakeTile, wouldBakeChunk } from './tiles/familyChunk.js'
 import { chunkPlanPending, stepChunkPlan } from './pipeline.js'
 
@@ -229,6 +232,7 @@ export class ChunkManager {
     // Liminal tile-bake probe (§9.7): set lazily by update() from the config
     // and seed identity; null for the legacy 5.
     this._tileProbe = null
+    this._poolPrefetch = null
     this._probeConfig = null
     this._probeSeed = null
     this._idlePrebakeAt = null
@@ -258,13 +262,14 @@ export class ChunkManager {
     this._unloadDeferred = false
     this._budgetScale = 1 // setDisplayRate
     // Child-mesh LOD is horizontal and chunk-ring based. Cache the complete
-    // classification tuple so the per-frame streaming update only re-walks
-    // residents after a chunk transition, quality change or family swap.
+    // classification tuple. Only Hotel's fine lettering tracks eye cells
+    // within a ring, and only when crossing a cell boundary.
     this._renderDetailProfile = DEFAULT_RENDER_DETAIL_PROFILE
     this._detailPcx = null
     this._detailPcz = null
     this._detailFamily = null
     this._detailAppliedProfile = null
+    this._digitX = this._digitZ = null
     // Headless wall-aware lighting model shared by the renderer (GPU light
     // lists, cell-graph GI) and gameplay (lightAt). Deterministic per seed.
     // Bumps whenever the resident mesh set changes (streaming, GLB swaps):
@@ -382,6 +387,10 @@ export class ChunkManager {
   }
 
   reset() {
+    this._poolPrefetch?.dispose()
+    this._poolPrefetch = null
+    this._probeConfig = null
+    this._lastPx = this._lastPz = undefined
     // Distinguish even a same-seed restart from the previous residents.
     this.worldRevision = (this.worldRevision ?? 0) + 1
     for (const c of this.chunks.values()) c.dispose()
@@ -409,6 +418,7 @@ export class ChunkManager {
     this._detailPcz = null
     this._detailFamily = null
     this._detailAppliedProfile = null
+    this._digitX = this._digitZ = null
   }
 
   _applyRenderDetail(chunk) {
@@ -425,19 +435,35 @@ export class ChunkManager {
     const bevel = chunk.setBevelDetail?.(
       bevelDetailForChunk(this._detailPcx, this._detailPcz, chunk.cx, chunk.cz)
     ) ?? false
-    // A bevel swap changes caster geometry: invalidate cached torch shadows.
-    if (bevel) this.meshRevision++
-    return (chunk.setRenderDetail?.(detail) ?? false) || bevel
+    // Either swap changes caster geometry. Invalidate cached torch shadows.
+    const digits = this._detailFamily === MAP_FAMILY_HOTEL && chunk.setRoomDigitDetail?.(this._digitX, this._digitZ)
+    if (bevel || digits) this.meshRevision++
+    return (chunk.setRenderDetail?.(detail) ?? false) || bevel || digits
   }
 
-  _syncRenderDetail(pcx, pcz) {
+  _syncRenderDetail(pcx, pcz, px, pz) {
     const family = this.config?.mapFamily?.selected ?? MAP_FAMILY_OFFICE
+    let cellChanged = false
+    if (family === MAP_FAMILY_HOTEL && Number.isFinite(px) && Number.isFinite(pz)) {
+      const x = worldToCell(px)
+      const z = worldToCell(pz)
+      cellChanged = x !== this._digitX || z !== this._digitZ
+      this._digitX = x
+      this._digitZ = z
+    }
     if (
       pcx === this._detailPcx &&
       pcz === this._detailPcz &&
       family === this._detailFamily &&
       this._renderDetailProfile === this._detailAppliedProfile
-    ) return false
+    ) {
+      if (!cellChanged) return false
+      const revision = this.meshRevision
+      for (const chunk of this.chunks.values()) {
+        if (chunk.setRoomDigitDetail?.(this._digitX, this._digitZ)) this.meshRevision++
+      }
+      return revision !== this.meshRevision
+    }
 
     this._detailPcx = pcx
     this._detailPcz = pcz
@@ -676,10 +702,18 @@ export class ChunkManager {
     // Tile-bake probe (§9.7), rebuilt whenever the config or seed identity
     // changes (Engine assigns cm.config directly). Null for the legacy 5.
     if (this._probeConfig !== this.config || this._probeSeed !== this.seed) {
+      this._poolPrefetch?.dispose()
+      this._poolPrefetch = null
       this._probeConfig = this.config
       this._probeSeed = this.seed
       this._idlePrebakeAt = null
-      this._tileProbe = familyGenerator(this.config?.mapFamily?.selected)
+      const gen = familyGenerator(this.config?.mapFamily?.selected)
+      if (gen?.family === MAP_FAMILY_POOLROOMS && typeof Worker === 'function') {
+        const { seed, config, worldRevision } = this
+        this._poolPrefetch = new PoolTilePrefetch(gen, seed, config,
+          () => this.seed === seed && this.config === config && this.worldRevision === worldRevision)
+      }
+      this._tileProbe = gen
         ? (req) => wouldBakeChunk(this.seed, req.cx, req.cy, req.cz, this.config)
         : null
     }
@@ -696,7 +730,7 @@ export class ChunkManager {
     this._streamPcx = pcx
     this._streamPcy = pcy
     this._streamPcz = pcz
-    this._syncRenderDetail(pcx, pcz)
+    this._syncRenderDetail(pcx, pcz, px, pz)
     this.lightGrid.setPlayerFloor(pcy)
 
     if (planDirty) {
@@ -765,7 +799,9 @@ export class ChunkManager {
     // cold bake) already spent this frame's budget.
     if (this._tileProbe && !built && !this.queue.length) {
       const before = timing && performance.now()
-      this._idlePrebake(pcx, pcy, pcz)
+      if (this._poolPrefetch && !this._poolPrefetch.failed) {
+        if (!preparing) this._poolPrefetch.step(pcx, pcy, pcz, px - this._lastPx, pz - this._lastPz)
+      } else this._idlePrebake(pcx, pcy, pcz)
       if (timing) timing.idle = performance.now() - before
     }
 
@@ -923,7 +959,7 @@ export class ChunkManager {
     this._streamPcx = pcx
     this._streamPcy = pcy
     this._streamPcz = pcz
-    this._syncRenderDetail(pcx, pcz)
+    this._syncRenderDetail(pcx, pcz, px, pz)
 
     // This entry point is for a fresh disposable backdrop. Drop any pending
     // plan so it cannot accidentally turn the bounded seed into a full prewarm;

@@ -773,6 +773,7 @@ export function buildChunkMeshes(data, geom, materials, ox, oy, oz, models = nul
   const leafInst = [] // same, plus role (0 paint / 1 knob / 3 recess) + tone
   const veneerInst = [] // kit veneer parts (part.tint)
   const hardwareInst = [] // kit metal parts (part.tint)
+  const roomDigits = []
   const sinks = { glass: glassInst }
   const doorParts = []
   for (const d of collectDoorways(data, DOOR_LEAF_FRACTION)) {
@@ -784,8 +785,10 @@ export function buildChunkMeshes(data, geom, materials, ox, oy, oz, models = nul
       for (const part of doorParts) {
         part.tone = d.tone
         if (part.wood && materials.doorVeneer) veneerInst.push(part)
-        else if (part.role === 2 && materials.doorHardware) hardwareInst.push(part)
-        else leafInst.push(part)
+        else if (part.role === 2 && materials.doorHardware) {
+          if (part.roomDigit) roomDigits.push(part)
+          else hardwareInst.push(part)
+        } else leafInst.push(part)
       }
     }
   }
@@ -805,7 +808,12 @@ export function buildChunkMeshes(data, geom, materials, ox, oy, oz, models = nul
   if (leaves) group.add(leaves)
   const veneer = materials.doorVeneer ? boxBatch(geom.detailUnit, materials.doorVeneer, veneerInst, partTint) : null
   if (veneer) group.add(veneer)
+  // The raised strokes form a suffix of the existing batch. Distance can
+  // trim the draw without changing its bounds, buffers or number of calls.
+  const fixedHardware = hardwareInst.length
+  for (const stroke of roomDigits) hardwareInst.push(stroke)
   const hardware = materials.doorHardware ? boxBatch(geom.detailUnit, materials.doorHardware, hardwareInst, partTint) : null
+  if (hardware && roomDigits.length) hardware.userData.fixedHardware = fixedHardware
   if (hardware) group.add(hardware)
   // Raised numerals stand on their printed plates: a material set without
   // the decal batch (the editor's geometry preview) draws no plates, so it

@@ -11,7 +11,12 @@ import * as THREE from 'three'
 // (chapter 07) can log what the device offered. `ok: false` means the game
 // cannot render; Engine turns it into a DeferredUnsupportedError.
 
-export const GBUFFER_ATTACHMENTS = 3 // G-buffer v2: color+class, normal+roughness, material
+export const GBUFFER_ATTACHMENTS = 3 // HDR color, normal+roughness, material+class
+
+export function packHDR(texture) {
+  texture.format = THREE.RGBFormat
+  texture.type = THREE.UnsignedInt101111Type
+}
 
 export class DeferredUnsupportedError extends Error {
   constructor(report) {
@@ -50,6 +55,7 @@ export function probeDeferredSupport(renderer) {
     timerQuery: extension(gl, 'EXT_disjoint_timer_query_webgl2'),
     parallelCompile: extension(gl, 'KHR_parallel_shader_compile'),
     framebufferStatus: null,
+    packedHDR: false,
   }
   if (report.maxDrawBuffers < GBUFFER_ATTACHMENTS || report.maxColorAttachments < GBUFFER_ATTACHMENTS) {
     reasons.push(`needs ${GBUFFER_ATTACHMENTS} draw buffers (device: ${report.maxDrawBuffers})`)
@@ -77,6 +83,21 @@ export function probeDeferredSupport(renderer) {
       report.framebufferStatus = status
       if (status !== gl.FRAMEBUFFER_COMPLETE) {
         reasons.push(`G-buffer framebuffer incomplete (0x${status.toString(16)})`)
+      }
+      // Packed RGB is optional. Test the actual mixed attachments, not
+      // just the extension name. Retain the verified RGBA16F fallback.
+      if (!reasons.length && gl.R11F_G11F_B10F && gl.UNSIGNED_INT_10F_11F_11F_REV) {
+        const compact = rt.clone()
+        packHDR(compact.textures[0])
+        try {
+          renderer.setRenderTarget(compact)
+          report.packedHDR = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE
+        } catch {
+          report.packedHDR = false
+        } finally {
+          renderer.setRenderTarget(previous)
+          compact.dispose()
+        }
       }
     } catch (err) {
       reasons.push(`G-buffer allocation failed: ${err?.message ?? err}`)

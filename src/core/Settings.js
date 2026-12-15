@@ -3,6 +3,8 @@ import {
   DEFAULT_PRESET,
   GRAPHICS_PRESETS,
   PRESET_CHOICES,
+  REFLECTION_QUALITY,
+  SHAFT_RESOLUTIONS,
   TIER_ORDER,
   WORLD_DETAIL_ORDER,
 } from './graphics.js'
@@ -30,8 +32,8 @@ export const PATH_TRACE_QUALITY = ['performance', 'balanced', 'quality']
 
 // Frame-rate limit for live play (Engine._frameLimitDue): 'off' draws on
 // every display refresh, 'half' on every second one (evenly paced on any
-// refresh rate), a number caps the average rate. Not a graphics key: no
-// preset changes it, and it never changes what a frame looks like.
+// refresh rate), a number caps the average rate. Independent of graphics
+// presets; Auto uses the selected cadence as its target frame budget.
 export const FRAME_LIMITS = ['off', 'half', 30, 60, 90, 120, 144]
 
 // On-screen frame-rate monitor (core/DebugOverlay.js): 'fps' is a one-line
@@ -77,9 +79,9 @@ export const DEFAULTS = {
   // preset turns it on, and while off nothing WebGPU is ever loaded.
   pathTracer: 'off',
   pathTraceQuality: 'balanced',
-  // Uncapped by default (FRAME_LIMITS): a high-refresh display otherwise
-  // gets exactly the frame rate it had before the setting existed.
-  frameLimit: 'off',
+  // Bound work on high-refresh panels. Existing explicit choices, including
+  // 'off' and 'half', survive a reload and changes of graphics preset.
+  frameLimit: 60,
   fpsMonitor: 'off',
   // EXPERIMENTAL, OFF by default: lists the liminal map families (still
   // disabled in the shipped config) under EXPERIMENTAL in the title MAP
@@ -135,6 +137,9 @@ const COERCE = {
   shadowQuality: oneOf(TIER_ORDER),
   flashShadowQuality: oneOf(TIER_ORDER),
   volQuality: oneOf(TIER_ORDER),
+  volResolution: oneOf(SHAFT_RESOLUTIONS),
+  reflectionQuality: oneOf(REFLECTION_QUALITY),
+  windowLight: bool,
   bloom: bool,
   fxaa: bool,
 }
@@ -202,8 +207,7 @@ export class Settings {
     return this.data[k]
   }
 
-  // Coerce and store several keys with ONE persistence write (a graphics
-  // preset pins seven keys at once).
+  // Coerce and store a graphics preset with one persistence write.
   setMany(values) {
     for (const [k, v] of Object.entries(values)) {
       const coerce = COERCE[k]

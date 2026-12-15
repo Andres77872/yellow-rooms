@@ -19,6 +19,11 @@ export const RENDER_FEATURES = Object.freeze(
     'contactV2', // P12: residual contact with hit ownership and per-light channels
     'indirectOcclusion', // P13: AO on indirect only, multi-bounce, specular occlusion, box AO
     'shaftsV1', // P14: quadratic steps, near-field torch, traced shafts, depth-aware upsample
+    'shaftResolution',
+    'windowTransmission',
+    'localPanelReflections',
+    'screenReflections',
+    'materialClassAlpha',
     'torchFilter', // P2/P15: world-unit bias, Vogel PCF, PCSS, update skipping
     'torchBounce', // P16: CPU-raycast bounce light
     'crossFloor', // P17: slab-hole footprint + two-storey traces

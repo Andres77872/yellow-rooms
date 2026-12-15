@@ -4,8 +4,11 @@ import { Chunk } from '../Chunk.js'
 import { ChunkData } from '../ChunkData.js'
 import { ChunkManager } from '../ChunkManager.js'
 import { buildChunkMeshes } from '../mesh.js'
+import { worldConfigForFamily } from '../mapFamily.js'
+import { chunkSignature } from '../../render/pathtrace/sceneMirror.js'
 import {
   COLUMN_STANDARD,
+  MAP_FAMILY_HOTEL,
   MAP_FAMILY_LATTICE,
   MAP_FAMILY_OFFICE,
   PASSAGE_DOOR,
@@ -25,6 +28,7 @@ import {
   renderDetailForChunk,
   renderDetailForRing,
   bevelDetailForChunk,
+  roomDigitsForChunk,
 } from '../renderDetail.js'
 
 function partSet() {
@@ -58,6 +62,16 @@ function detailChunk(family = MAP_FAMILY_OFFICE, groupVisible = true) {
 }
 
 describe('render-detail ring policy', () => {
+  it('keeps nearby room numbers at either edge and across negative coordinates', () => {
+    expect(roomDigitsForChunk(7, 7, 1, 0)).toBe(false)
+    expect(roomDigitsForChunk(8, 7, 1, 0)).toBe(true)
+    expect(roomDigitsForChunk(6, 7, -1, 0)).toBe(false)
+    expect(roomDigitsForChunk(5, 7, -1, 0)).toBe(true)
+    expect(roomDigitsForChunk(-1, -1, 0, 0)).toBe(true)
+    expect(roomDigitsForChunk(9, 9, 1, 1)).toBe(true)
+    expect(roomDigitsForChunk(8, 9, 1, 1)).toBe(false)
+  })
+
   it.each([
     ['low', [RENDER_DETAIL_FULL, RENDER_DETAIL_FULL, RENDER_DETAIL_REDUCED, RENDER_DETAIL_REDUCED, RENDER_DETAIL_SHELL]],
     ['medium', [RENDER_DETAIL_FULL, RENDER_DETAIL_FULL, RENDER_DETAIL_FULL, RENDER_DETAIL_REDUCED, RENDER_DETAIL_SHELL]],
@@ -239,6 +253,54 @@ describe('ChunkManager render-detail cadence', () => {
     cx,
     cz,
     setRenderDetail: vi.fn(() => true),
+  })
+
+  it('shortens only the digit suffix, preserves hardware and refreshes shadows and the tracer', () => {
+    const geom = createGeometries()
+    const material = new THREE.MeshBasicMaterial()
+    const materials = new Proxy({}, { get: () => material })
+    const config = worldConfigForFamily(MAP_FAMILY_HOTEL)
+    const cm = new ChunkManager(new THREE.Scene(), 4242, materials, geom)
+    cm.config = config
+    cm._syncRenderDetail(0, 0, 22.5, 22.5)
+    const chunk = new Chunk(1, 0, 0, 4242, materials, geom, null, config)
+    cm.chunks.set('hotel', chunk)
+    const hardware = chunk.renderParts.hardware
+    const { fixedHardware } = hardware.userData
+    const { instanceMatrix, instanceColor, geometry, count } = hardware
+    expect(fixedHardware).toBeGreaterThan(0)
+    expect(fixedHardware).toBeLessThan(count)
+    const signature = chunkSignature(chunk)
+    const originalRevision = cm.meshRevision
+    const initialVersion = instanceMatrix.version
+    const matrix = new THREE.Matrix4()
+    for (let i = fixedHardware; i < count; i++) {
+      hardware.getMatrixAt(i, matrix)
+      expect(matrix.elements[13]).toBeGreaterThan(1.59)
+      expect(matrix.elements[13]).toBeLessThan(1.65)
+      expect(Math.min(matrix.elements[0], matrix.elements[10])).toBeCloseTo(0.003, 6)
+    }
+    expect(cm._applyRenderDetail(chunk)).toBe(true)
+    expect(hardware.count).toBe(fixedHardware)
+    expect(hardware.visible).toBe(true)
+    expect(chunkSignature(chunk)).not.toBe(signature)
+    expect(cm.meshRevision).toBe(originalRevision + 1)
+    expect(cm._syncRenderDetail(0, 0, 23.9, 22.5)).toBe(false)
+    expect(cm._syncRenderDetail(0, 0, 24, 22.5)).toBe(true)
+    expect(cm.meshRevision).toBe(originalRevision + 2)
+    expect(chunkSignature(chunk)).toBe(signature)
+    expect(hardware.count).toBe(count)
+    expect(hardware.geometry).toBe(geometry)
+    expect(hardware.instanceMatrix).toBe(instanceMatrix)
+    expect(instanceMatrix.version).toBe(initialVersion)
+    expect(hardware.instanceColor).toBe(instanceColor)
+    cm.setRenderDetailProfile('low')
+    expect(hardware.count).toBe(count)
+    expect(cm._syncRenderDetail(0, 0, 22.5, 22.5)).toBe(true)
+    expect(hardware.count).toBe(fixedHardware)
+    cm.reset()
+    disposeGeometries(geom)
+    material.dispose()
   })
 
   it('rewalks only after an origin, profile, or family change', () => {

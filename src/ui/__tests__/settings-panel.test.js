@@ -16,6 +16,20 @@ const store = (over) => {
   return { get: (k) => data[k] }
 }
 
+it('keeps surface and atmosphere controls in sync with the active look and shaft pass', () => {
+  const b = bareBlock()
+  const saved = { volResolution: 'quarter', reflectionQuality: 'local', windowLight: true }
+  b.refresh(store({ ...saved, look: 'classic', volQuality: 'off' }))
+  expect(b.el.volRes.disabled).toBe(true)
+  expect(b.el.reflections.disabled).toBe(true)
+  expect(b.el.windowLight.checked).toBe(false)
+  b.refresh(store({ ...saved, look: 'semiRealistic', volQuality: 'high' }))
+  expect(b.el.volRes.disabled).toBe(false)
+  expect(b.el.volRes.value).toBe('quarter')
+  expect(b.el.reflections.value).toBe('local')
+  expect(b.el.windowLight.checked).toBe(true)
+})
+
 it('explains unavailable controls and restores the stored preferences', () => {
   const { el, refresh } = bareBlock()
   for (const look of ['camcorder', 'classic', 'liminalPhoto', 'neutral', 'semiRealistic']) {
@@ -188,9 +202,9 @@ describe('FRAME RATE LIMIT select', () => {
   it('shows the stored limit', () => {
     const b = bareBlock()
     b.refresh(store({}))
-    expect(b.el.fps.value).toBe('off')
-    b.refresh(store({ frameLimit: 60 }))
     expect(b.el.fps.value).toBe('60')
+    b.refresh(store({ frameLimit: 'off' }))
+    expect(b.el.fps.value).toBe('off')
   })
 
   it('reports numbers as numbers and the modes as strings', () => {

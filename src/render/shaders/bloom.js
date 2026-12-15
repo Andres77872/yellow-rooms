@@ -4,19 +4,17 @@ export const BLOOM_PREFILTER_FRAG = /* glsl */ `
   in vec2 vUv;
   out vec4 outColor;
   uniform sampler2D tLit;
-  uniform sampler2D tColor;
+  uniform sampler2D tMaterial;
   uniform sampler2D tDepth;
   uniform float uThreshold;   // HDR level where lit surfaces start to glow
   uniform float uKnee;        // soft-knee width around the threshold
   uniform float uSurface;     // weight of the lit-surface excess vs emissives
   uniform float uClamp;       // look: emissive input clamp (0 = off) keeps a panel's glare rectangular
   void main(){
-    // The G-buffer clears with alpha=1 (matID 1 == emissive), so uncovered void
-    // pixels would wrongly bloom the fog color. Gate on depth so only real
-    // geometry contributes.
+    // Gate on depth so only real geometry contributes.
     float depth = texture(tDepth, vUv).x;
     if (depth >= 1.0) { outColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-    float matID = texture(tColor, vUv).a;
+    float matID = texture(tMaterial, vUv).a * 3.0;
     vec3 c = texture(tLit, vUv).rgb;
     // Emissives (lamps/exit/signs) glow in full; lit surfaces contribute only
     // their soft-kneed excess over the threshold, so a pool centre or a

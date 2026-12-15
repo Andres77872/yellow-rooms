@@ -16,6 +16,7 @@ import {
 import { hash3i } from '../core/hash.js'
 import { applyLampRecordTint, lampIsBad, lampTint } from '../lampCharacter.js'
 import { cellRole } from '../surfaceSet.js'
+import { clearWindowPlane, flushWindows, invalidateWindows, recordPane } from './windowLight.js'
 import {
   COLUMN_MONUMENTAL,
   COLUMN_STANDARD,
@@ -76,7 +77,8 @@ import {
 // Owns window-sized typed arrays that ARE the GPU textures' backing stores
 // (render/GridLightTextures.js wraps them without copying):
 //   edge   RGBA8   west code, north code, cell flags, reserved
-//   lamp   RGBA8   fixture tint * TINT_SCALE, flicker identity (0 = none)
+//   lamp   RGBA8   fixture tint * TINT_SCALE, flicker identity (0 = none);
+//                  second plane: decorative window lighting (windowLight.js)
 //   list   RGBA32UI up to 8 (lamp ref, visibility) entries per cell
 //   gi     RGBA16F ambient cube, three texels per cell
 //   occ    RGBA32UI furniture proxy boxes + ring mask (gridSpec OCC_*)
@@ -148,7 +150,17 @@ export function toHalf(v) {
 }
 
 const _ref = { dx: 0, dz: 0, df: 0 }
-const WALL_FACE_OFFSET = Object.freeze([0, 3, 12, 15]) // E offsets of the west/east/north/south walls
+// Wall / slab emission for west, east, north, south, ceiling, floor.
+const FACE_OFFSET = [0, 3, 12, 15, 9, 6]
+const FACE_X = [-1, 1, 0, 0, 0, 0]
+const FACE_Z = [0, 0, -1, 1, 0, 0]
+const FACE_Y = [0, 0, 0, 0, 1, -1]
+
+function addIncident(out, offset, weight, r, g, b) {
+  out[offset] += r * weight
+  out[offset + 1] += g * weight
+  out[offset + 2] += b * weight
+}
 const lum = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 function edgeCode(wall, passage, feature) {
@@ -166,7 +178,11 @@ export class LightGrid {
   constructor() {
     const cells = GRID_W * GRID_H
     this.edge = new Uint8Array(cells * 4)
-    this.lamp = new Uint8Array(cells * 4)
+    this.lampAtlas = new Uint8Array(cells * 8)
+    this.lamp = this.lampAtlas.subarray(0, cells * 4)
+    this.windows = this.lampAtlas.subarray(cells * 4)
+    this._windowDirty = new Set()
+    this.paneCount = 0
     this.list = new Uint32Array(cells * LIST_UINTS)
     this.gi = new Uint16Array(cells * GI_TEXELS * 4)
     this.occ = new Uint32Array(cells * 4)
@@ -192,6 +208,16 @@ export class LightGrid {
     this._holeCache = new Map()
     this._jobLamps = []
     this._jobHoles = new Map()
+    this._preparedJob = null
+    const area = CHUNK * CHUNK
+    // A grid runs one bounce solve at a time. Every working rectangle
+    // fits a chunk and completely overwrites the part of each array it uses.
+    this._giScratch = {
+      fixed: new Float64Array(area * 18), weight: new Float32Array(area * 6),
+      source: new Uint16Array(area * 6), prev: new Float32Array(area * 3), next: new Float32Array(area * 3),
+      A: new Float32Array(18), D: new Float32Array(18),
+      up: new Float64Array(3), down: new Float64Array(3), rows: 0, iteration: 0,
+    }
     this._entries = []
     for (let i = 0; i < 64; i++) this._entries.push({ ref: 0, vis: 0, w: 0 })
     // Furniture proxy provider (world/objects/furniture/proxies.js
@@ -210,7 +236,9 @@ export class LightGrid {
 
   reset() {
     this.edge.fill(0)
-    this.lamp.fill(0)
+    this.lampAtlas.fill(0)
+    this._windowDirty.clear()
+    this.paneCount = 0
     this.list.fill(0)
     this.gi.fill(0)
     this.occ.fill(0)
@@ -220,6 +248,11 @@ export class LightGrid {
     this._records.clear()
     this._slots.clear()
     this._jobs.clear()
+    this._holeCache.clear()
+    this._preparedJob = null
+    this._locCy = null
+    this._jobLamps.length = 0
+    this._jobHoles.clear()
     for (const k of Object.keys(this._dirty)) this._dirty[k].length = 0
     this._markAllDirty()
   }
@@ -247,13 +280,20 @@ export class LightGrid {
     const key = chunkKey(cx, cy, cz)
     if (this._records.has(key)) return
     let holes = 0
+    let slab = null
+    const openings = []
     for (let lz = 0; lz < CHUNK; lz++) {
       for (let lx = 0; lx < CHUNK; lx++) {
-        if (data.hasCeilHole(lx, lz)) holes |= 1
-        if (data.hasFloorHole(lx, lz)) holes |= 2
+        const flags = (data.hasCeilHole(lx, lz) ? FLAG_CEIL_HOLE : 0) |
+          (data.hasFloorHole(lx, lz) ? FLAG_FLOOR_HOLE : 0)
+        if (!flags) continue
+        holes |= flags
+        slab ??= new Uint8Array(CHUNK * CHUNK)
+        slab[cIdx(lx, lz)] = flags
+        if (flags & FLAG_CEIL_HOLE) openings.push(cx * CHUNK + lx, cz * CHUNK + lz)
       }
     }
-    const rec = { key, cx, cy, cz, data, holes, oi: ownerIndex(cx, cy, cz) }
+    const rec = { key, cx, cy, cz, data, holes, slab, openings, oi: ownerIndex(cx, cy, cz) }
     this._records.set(key, rec)
     const current = this._slots.get(rec.oi)
     if (!current || this._prefers(rec, current)) {
@@ -300,6 +340,8 @@ export class LightGrid {
   }
 
   _map(rec) {
+    this._preparedJob = null
+    this._holeCache.clear()
     this._slots.set(rec.oi, rec)
     const o = rec.oi * 4
     this.owner[o] = ownerTag(rec.cx)
@@ -308,15 +350,23 @@ export class LightGrid {
     this.owner[o + 3] = 255
     this._pushDirty('owner', rec.oi % OWNER_W, Math.floor(rec.oi / OWNER_W), 1, 1)
     this._writeCells(rec)
+    this.paneCount += rec.panes.length
+    invalidateWindows(this, rec)
     this._invalidateAround(rec)
   }
 
   _unmap(rec, removed) {
+    this._preparedJob = null
+    this._holeCache.clear()
     this._slots.delete(rec.oi)
     const o = rec.oi * 4
     this.owner.fill(0, o, o + 4)
     this._pushDirty('owner', rec.oi % OWNER_W, Math.floor(rec.oi / OWNER_W), 1, 1)
     this._clearCells(rec)
+    this.paneCount -= rec.panes.length
+    this._windowDirty.delete(rec)
+    clearWindowPlane(this, rec)
+    invalidateWindows(this, rec)
     this._remaskAround(rec)
     this._jobs.delete(rec.key)
     // Lists around a vanished chunk reference its fixtures and its walls.
@@ -329,6 +379,8 @@ export class LightGrid {
 
   _writeCells(rec) {
     const { data, cx, cy, cz } = rec
+    rec.panes = []
+    rec.fixtures = []
     for (let lz = 0; lz < CHUNK; lz++) {
       for (let lx = 0; lx < CHUNK; lx++) {
         const gx = cx * CHUNK + lx
@@ -339,9 +391,9 @@ export class LightGrid {
         const hi = hIdx(lx, lz)
         this.edge[e] = edgeCode(data.wallV[vi], data.passageV[vi], data.wallFeatureV[vi])
         this.edge[e + 1] = edgeCode(data.wallH[hi], data.passageH[hi], data.wallFeatureH[hi])
-        let flags = FLAG_LOADED
-        if (data.hasCeilHole(lx, lz)) flags |= FLAG_CEIL_HOLE
-        if (data.hasFloorHole(lx, lz)) flags |= FLAG_FLOOR_HOLE
+        if (this.edge[e] === EDGE_WINDOW) recordPane(rec, 0, lx, lz)
+        if (this.edge[e + 1] === EDGE_WINDOW) recordPane(rec, 1, lx, lz)
+        let flags = FLAG_LOADED | (rec.slab?.[cIdx(lx, lz)] ?? 0)
         const col = data.cols[cIdx(lx, lz)]
         if (col === COLUMN_STANDARD) flags |= FLAG_COLUMN
         else if (col === COLUMN_MONUMENTAL) flags |= FLAG_PIER
@@ -368,7 +420,14 @@ export class LightGrid {
       this.lamp[e + 2] = Math.min(255, Math.round(this._tint[2] * TINT_SCALE * 255))
       // Bad-tube bit: the same wear/circuit answer mesh.js tags the lamp with.
       this.lamp[e + 3] = encodeFlicker(lampIsBad(data, l.lx, l.lz), hash3i(0xf11c, gx, gz, cy) & 127)
+      if (!(this.edge[e + 2] & FLAG_LAMP)) {
+        rec.fixtures.push({ lx: gx, lz: gz, ly: cy, lxw: wx, lzw: wz, lampY: layerY(cy) + LAMP_Y, e, tint: 0 })
+      }
       this.edge[e + 2] |= FLAG_LAMP
+    }
+    for (const fixture of rec.fixtures) {
+      const e = fixture.e
+      fixture.tint = (this.lamp[e] + this.lamp[e + 1] * 2.4 + this.lamp[e + 2] * 0.3) / (3.7 * 255 * TINT_SCALE)
     }
     this._writeOcc(rec)
     const [x0, z0] = this._chunkRect(rec)
@@ -577,8 +636,10 @@ export class LightGrid {
     job.rect[2] = Math.max(job.rect[2], rect[2])
     job.rect[3] = Math.max(job.rect[3], rect[3])
     job.lists ||= lists
-    // A widened job restarts its row cursor (its inputs changed too).
-    if (grew) job.row = null
+    // Inputs in a previously baked row may also change inside an existing
+    // rectangle. Never publish a partial solve from the previous snapshot.
+    if (grew || (lists && rect[1] < job.row)) job.row = null
+    if (this._preparedJob === job) this._preparedJob = null
   }
 
   get pending() {
@@ -695,11 +756,15 @@ export class LightGrid {
   }
 
   _runJob(job, deadline = Infinity, now = () => performance.now()) {
-    // Residency may have changed since the last slice: hole answers are only
-    // cached within one slice.
-    this._holeCache.clear()
-    this._buildLocal(job.rec)
-    if (job.lists) this._gatherJobLamps(job.rec)
+    // Consecutive slices reuse the same halo. Every mapping change and
+    // every switch to another job invalidates this single-entry cache.
+    if (this._preparedJob !== job) {
+      this._buildLocal(job.rec)
+      if (job.lists) this._gatherJobLamps(job.rec)
+      this._giScratch.rows = 0
+      this._giScratch.iteration = 0
+      this._preparedJob = job
+    }
     const { rec, rect } = job
     const [lx0, lz0, lx1, lz1] = rect
     const gx0 = rec.cx * CHUNK
@@ -711,10 +776,11 @@ export class LightGrid {
         for (let lx = lx0; lx <= lx1; lx++) this._buildList(gx0 + lx, gz0 + lz, rec.cy)
         this._pushCellDirty(['list'], gx0 + lx0, gz0 + lz, rec.cy, lx1 - lx0 + 1, 1)
         job.row++
-        if (job.row <= lz1 && now() >= deadline) return false
+        if (deadline !== Infinity && now() >= deadline) return false
       }
     }
-    this._solveGI(rec, rect)
+    if (!this._solveGI(rec, rect, deadline, now)) return false
+    this._preparedJob = null
     this.stats.jobs++
     this.revision++
     return true
@@ -1186,50 +1252,40 @@ export class LightGrid {
   _gatherJobLamps(rec) {
     const out = this._jobLamps
     out.length = 0
-    // Holed cells of every slab light could cross from this chunk column,
-    // keyed by the slab's lower floor: a cross-floor segment must cross each
-    // intermediate slab inside one of them.
     this._jobHoles.clear()
-    const hx0 = rec.cx * CHUNK - REF_REACH
-    const hz0 = rec.cz * CHUNK - REF_REACH
-    const hspan = CHUNK + REF_REACH * 2
-    for (let f = rec.cy - REF_FLOOR_REACH; f < rec.cy + REF_FLOOR_REACH; f++) {
-      const cells = []
-      for (let z = 0; z < hspan; z++) {
-        for (let x = 0; x < hspan; x++) {
-          const t = this._texel(hx0 + x, hz0 + z, f)
-          if (t >= 0 && this.edge[t * 4 + 2] & FLAG_CEIL_HOLE) cells.push(hx0 + x, hz0 + z)
-        }
-      }
-      if (cells.length) this._jobHoles.set(f, cells)
-    }
     const x0 = rec.cx * CHUNK - REF_REACH
     const z0 = rec.cz * CHUNK - REF_REACH
-    const span = CHUNK + REF_REACH * 2
+    const x1 = x0 + CHUNK + REF_REACH * 2
+    const z1 = z0 + CHUNK + REF_REACH * 2
     for (let df = -REF_FLOOR_REACH; df <= REF_FLOOR_REACH; df++) {
       const ly = rec.cy + df
-      if (df !== 0 && !this._holesBetween(rec.cx, rec.cz, rec.cy, ly)) continue
-      const lampY = layerY(ly) + LAMP_Y
-      for (let z = 0; z < span; z++) {
-        for (let x = 0; x < span; x++) {
-          const lx = x0 + x
-          const lz = z0 + z
-          const t = this._texel(lx, lz, ly)
-          if (t < 0 || !(this.edge[t * 4 + 2] & FLAG_LAMP)) continue
-          const le = t * 4
-          out.push({
-            lx,
-            lz,
-            ly,
-            df,
-            lxw: (lx + 0.5) * CELL,
-            lzw: (lz + 0.5) * CELL,
-            lampY,
-            tint: (this.lamp[le] + this.lamp[le + 1] * 2.4 + this.lamp[le + 2] * 0.3) / (3.7 * 255 * TINT_SCALE),
-          })
+      const gather = df === 0 || this._holesBetween(rec.cx, rec.cz, rec.cy, ly)
+      const slab = df < REF_FLOOR_REACH
+      if (!gather && !slab) continue
+      let cells = null
+      for (let cz = rec.cz - 1; cz <= rec.cz + 1; cz++) {
+        for (let cx = rec.cx - 1; cx <= rec.cx + 1; cx++) {
+          const near = this._recordAt(cx * CHUNK, cz * CHUNK, ly)
+          if (!near) continue
+          if (slab) {
+            const gaps = near.openings
+            for (let i = 0; i < gaps.length; i += 2) {
+              const x = gaps[i], z = gaps[i + 1]
+              if (x >= x0 && x < x1 && z >= z0 && z < z1) (cells ??= []).push(x, z)
+            }
+          }
+          if (gather) {
+            for (const lamp of near.fixtures) {
+              if (lamp.lx >= x0 && lamp.lx < x1 && lamp.lz >= z0 && lamp.lz < z1) out.push(lamp)
+            }
+          }
         }
       }
+      if (cells) this._jobHoles.set(ly, cells)
     }
+    // Selection uses a strict > comparison. Keep the former floor / row /
+    // column scan order for ties, even across wrapping chunk boundaries.
+    out.sort((a, b) => a.ly - b.ly || a.lz - b.lz || a.lx - b.lx)
     return out
   }
 
@@ -1260,7 +1316,7 @@ export class LightGrid {
       const dC = Math.hypot(L.lxw - cxw, L.lampY - (base + 1.0), L.lzw - czw)
       if (n >= this._entries.length) this._entries.push({ ref: 0, vis: 0, w: 0 })
       const entry = this._entries[n++]
-      entry.ref = encodeRef(dx, dz, L.df)
+      entry.ref = encodeRef(dx, dz, L.ly - cy)
       entry.vis = vis
       entry.w = (vis / VIS_FULL) * physicalAttenuation(Math.max(dC, 0.5)) * L.tint
     }
@@ -1416,12 +1472,9 @@ export class LightGrid {
       const r = (lamp[lt * 4] / 255 / TINT_SCALE) * k
       const g = (lamp[lt * 4 + 1] / 255 / TINT_SCALE) * k
       const b = (lamp[lt * 4 + 2] / 255 / TINT_SCALE) * k
-      const faces = [Math.max(0, ix), Math.max(0, -ix), Math.max(0, iy), Math.max(0, -iy), Math.max(0, iz), Math.max(0, -iz)]
-      for (let f = 0; f < 6; f++) {
-        out[f * 3] += r * faces[f]
-        out[f * 3 + 1] += g * faces[f]
-        out[f * 3 + 2] += b * faces[f]
-      }
+      if (ix) addIncident(out, ix > 0 ? 0 : 3, Math.abs(ix), r, g, b)
+      if (iy) addIncident(out, iy > 0 ? 6 : 9, Math.abs(iy), r, g, b)
+      if (iz) addIncident(out, iz > 0 ? 12 : 15, Math.abs(iz), r, g, b)
     })
     return out
   }
@@ -1439,7 +1492,7 @@ export class LightGrid {
     return (Math.max(0, o.hi - o.lo) / WALL_H) * o.t
   }
 
-  _solveGI(rec, rect) {
+  _solveGI(rec, rect, deadline, now) {
     // Expand by one cell: propagation reads neighbours and the shader's
     // stencil interpolates across the rect border.
     const lx0 = Math.max(0, rect[0] - 1)
@@ -1452,100 +1505,77 @@ export class LightGrid {
     const cy = rec.cy
     const gx0 = rec.cx * CHUNK + lx0
     const gz0 = rec.cz * CHUNK + lz0
-    const E = new Float32Array(cells * 18) // per face: floor/ceiling/wall emission terms
-    const open = new Float32Array(cells * 4)
-    const holes = new Uint8Array(cells)
-    const D = new Float32Array(18)
-    const aF = this.albedo.floor
-    const aC = this.albedo.ceiling
-    const aW = this.albedo.wall
-    for (let z = 0; z < h; z++) {
+    const work = this._giScratch
+    const { fixed, weight, source, D, A } = work
+    const M = this._giM
+    // Factor each incoming face into a fixed term (its own wall or
+    // a neighbour outside this solve) and a link to a local cell. Preserve
+    // Float32 rounding of face emissions, openness and every Jacobi step.
+    while (work.rows < h) {
+      const z = work.rows++
       for (let x = 0; x < w; x++) {
         const i = z * w + x
         const gx = gx0 + x
         const gz = gz0 + z
+        const t = texelIndex(gx, gz, cy)
+        const flags = this.edge[t * 4 + 2]
         this._directCube(gx, gz, cy, D)
-        const o = i * 18
-        for (let c = 0; c < 3; c++) {
-          E[o + c] = aW[c] * D[c] // west wall (faces +X)
-          E[o + 3 + c] = aW[c] * D[1 * 3 + c] // east wall (faces -X)
-          E[o + 6 + c] = aF[c] * D[2 * 3 + c] // floor (faces +Y)
-          E[o + 9 + c] = aC[c] * D[3 * 3 + c] // ceiling (faces -Y)
-          E[o + 12 + c] = aW[c] * D[4 * 3 + c] // north wall (faces +Z)
-          E[o + 15 + c] = aW[c] * D[5 * 3 + c] // south wall (faces -Z)
-        }
-        for (let s = 0; s < 4; s++) open[i * 4 + s] = this._sideOpen(gx, gz, cy, s)
-        holes[i] = this._flags(gx, gz, cy) & (FLAG_CEIL_HOLE | FLAG_FLOOR_HOLE)
-      }
-    }
-    const M = this._giM
-    // Texel of each cell's six neighbours (4 sides, up, down), resolved on
-    // first use: residency cannot change inside one solve, and every
-    // iteration and colour channel asks for the same ones. -2 = not asked yet.
-    const nbr = new Int32Array(cells * 6).fill(-2)
-    const sideTerm = (i, gx, gz, side, c) => {
-      const op = open[i * 4 + side]
-      const wallE = E[i * 18 + WALL_FACE_OFFSET[side] + c]
-      if (op <= 0) return wallE
-      let nt = nbr[i * 6 + side]
-      if (nt === -2) {
-        const nx = gx + (side === 0 ? -1 : side === 1 ? 1 : 0)
-        const nz = gz + (side === 2 ? -1 : side === 3 ? 1 : 0)
-        nt = nbr[i * 6 + side] = this._texel(nx, nz, cy)
-      }
-      const nm = nt >= 0 ? M[nt * 3 + c] : 0
-      return op * nm + (1 - op) * wallE
-    }
-    const vertTerm = (i, gx, gz, up, c) => {
-      const face = up ? E[i * 18 + 9 + c] : E[i * 18 + 6 + c]
-      const bit = up ? FLAG_CEIL_HOLE : FLAG_FLOOR_HOLE
-      if (!(holes[i] & bit)) return face
-      const slot = i * 6 + (up ? 4 : 5)
-      let nt = nbr[slot]
-      if (nt === -2) nt = nbr[slot] = this._texel(gx, gz, cy + (up ? 1 : -1))
-      return nt >= 0 ? M[nt * 3 + c] : 0
-    }
-    // Jacobi relaxation of the mean cell radiosity across open edges only:
-    // light cannot cross a wall because walls contribute their own reflection
-    // instead of the neighbour's value.
-    const next = new Float32Array(cells * 3)
-    for (let iter = 0; iter < 3; iter++) {
-      for (let z = 0; z < h; z++) {
-        for (let x = 0; x < w; x++) {
-          const i = z * w + x
-          const gx = gx0 + x
-          const gz = gz0 + z
+        for (let c = 0; c < 3; c++) work.prev[i * 3 + c] = M[t * 3 + c]
+        for (let side = 0; side < 6; side++) {
+          const slot = i * 6 + side
+          const nx = x + FACE_X[side]
+          const nz = z + FACE_Z[side]
+          const op = side < 4
+            ? Math.fround(this._sideOpen(gx, gz, cy, side))
+            : Number(!!(flags & (side === 4 ? FLAG_CEIL_HOLE : FLAG_FLOOR_HOLE)))
+          const local = op > 0 && side < 4 && nx >= 0 && nx < w && nz >= 0 && nz < h
+          const nt = op && !local ? this._texel(gx0 + nx, gz0 + nz, cy + FACE_Y[side]) : -1
+          source[slot] = local ? (nz * w + nx) * 3 : 0
+          weight[slot] = local ? op : 0
+          const albedo = side < 4 ? this.albedo.wall : side === 4 ? this.albedo.ceiling : this.albedo.floor
           for (let c = 0; c < 3; c++) {
-            let s = vertTerm(i, gx, gz, true, c) + vertTerm(i, gx, gz, false, c)
-            for (let side = 0; side < 4; side++) s += sideTerm(i, gx, gz, side, c)
-            next[i * 3 + c] = s / 6
+            const emission = Math.fround(albedo[c] * D[FACE_OFFSET[side] + c])
+            fixed[slot * 3 + c] = (nt < 0 ? 0 : op * M[nt * 3 + c]) + (1 - op) * emission
           }
         }
       }
-      for (let z = 0; z < h; z++) {
-        for (let x = 0; x < w; x++) {
-          const i = z * w + x
-          const m = texelIndex(gx0 + x, gz0 + z, cy) * 3
-          M[m] = next[i * 3]
-          M[m + 1] = next[i * 3 + 1]
-          M[m + 2] = next[i * 3 + 2]
+      if (deadline !== Infinity && now() >= deadline) return false
+    }
+    // Neither the propagating mean nor the GPU faces are visible to other
+    // jobs until all three iterations are complete. A change of residency
+    // or work order simply discards this one private working rectangle.
+    const incoming = (slot, c) => fixed[slot * 3 + c] + weight[slot] * work.prev[source[slot] + c]
+    while (work.iteration < 3) {
+      for (let i = 0; i < cells; i++) {
+        const start = i * 6
+        for (let c = 0; c < 3; c++) {
+          let sum = incoming(start + 4, c) + incoming(start + 5, c)
+          for (let side = 0; side < 4; side++) sum += incoming(start + side, c)
+          work.next[i * 3 + c] = sum / 6
         }
       }
+      const old = work.prev
+      work.prev = work.next
+      work.next = old
+      work.iteration++
+      if (deadline !== Infinity && now() >= deadline) return false
     }
-    // Ambient cube: irradiance arriving at surfaces facing each axis.
-    const A = new Float32Array(18)
+    // Publish the complete rectangle in one bounded operation.
     for (let z = 0; z < h; z++) {
       for (let x = 0; x < w; x++) {
         const i = z * w + x
         const gx = gx0 + x
         const gz = gz0 + z
+        const m = texelIndex(gx, gz, cy) * 3
+        const start = i * 6
         for (let c = 0; c < 3; c++) {
-          const west = sideTerm(i, gx, gz, 0, c)
-          const east = sideTerm(i, gx, gz, 1, c)
-          const north = sideTerm(i, gx, gz, 2, c)
-          const south = sideTerm(i, gx, gz, 3, c)
-          const ceil = vertTerm(i, gx, gz, true, c)
-          const floor = vertTerm(i, gx, gz, false, c)
+          M[m + c] = work.prev[i * 3 + c]
+          const west = incoming(start, c)
+          const east = incoming(start + 1, c)
+          const north = incoming(start + 2, c)
+          const south = incoming(start + 3, c)
+          const ceil = incoming(start + 4, c)
+          const floor = incoming(start + 5, c)
           const avgSide = (west + east + north + south) * 0.25
           const vert = (ceil + floor) * 0.25
           A[c] = 0.5 * east + vert + 0.1 * avgSide // +X facing sees the east
@@ -1560,6 +1590,7 @@ export class LightGrid {
       }
     }
     this._pushCellDirty(['gi'], gx0, gz0, cy, w, h)
+    return true
   }
 
   _writeGI(t, A) {
@@ -1572,9 +1603,12 @@ export class LightGrid {
     const lzn = L(5)
     // Hemisphere chroma (luminance-normalised colour): the upper half is
     // dominated by the ceiling face, the lower by the floor bounce.
-    const side = [0, 1, 2].map((c) => (A[c] + A[3 + c] + A[12 + c] + A[15 + c]) * 0.125)
-    const up = [0, 1, 2].map((c) => A[6 + c] + side[c])
-    const dn = [0, 1, 2].map((c) => A[9 + c] + side[c])
+    const { up, down: dn } = this._giScratch
+    for (let c = 0; c < 3; c++) {
+      const side = (A[c] + A[3 + c] + A[12 + c] + A[15 + c]) * 0.125
+      up[c] = A[6 + c] + side
+      dn[c] = A[9 + c] + side
+    }
     const upL = Math.max(lum(up[0], up[1], up[2]), 1e-6)
     const dnL = Math.max(lum(dn[0], dn[1], dn[2]), 1e-6)
     const o = t * GI_TEXELS * 4
@@ -1620,7 +1654,7 @@ export class LightGrid {
 
   _markAllDirty() {
     this._pushDirty('edge', 0, 0, GRID_W, GRID_H)
-    this._pushDirty('lamp', 0, 0, GRID_W, GRID_H)
+    this._pushDirty('lamp', 0, 0, GRID_W, GRID_H * 2)
     this._pushDirty('list', 0, 0, GRID_W, GRID_H)
     this._pushDirty('gi', 0, 0, GRID_W * GI_TEXELS, GRID_H)
     this._pushDirty('occ', 0, 0, GRID_W, GRID_H)
@@ -1630,6 +1664,7 @@ export class LightGrid {
   // Hand the accumulated texel rectangles to the uploader and forget them.
   // Each list is flat [x, y, w, h, ...].
   takeDirty() {
+    flushWindows(this)
     const out = this._dirty
     this._dirty = { edge: [], lamp: [], list: [], gi: [], occ: [], owner: [] }
     return out

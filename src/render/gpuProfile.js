@@ -38,7 +38,9 @@ export const PRESET_COST_WEIGHT = Object.freeze({ low: 0.5, medium: 0.7, high: 1
 //    no longer needs DRS at its ceiling), the in-session guard stores its
 //    evidence as a raised score, and profiles v1 guard drops may have stored
 //    for good on a device that was never over budget are dropped.
-export const BENCH_VERSION = 2
+// 3: separate shaft resolution and local reflections change the cost at
+// the reference resolution and the slope at larger backing sizes.
+export const BENCH_VERSION = 3
 
 // The benchmark renders at 1280x720; scores are normalised to it.
 export const REFERENCE_MP = 0.92

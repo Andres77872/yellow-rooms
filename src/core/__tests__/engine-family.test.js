@@ -697,8 +697,9 @@ describe('multipass renderer.info accounting', () => {
     engine.state.phase = Phase.PLAYING
     engine._tick = vi.fn()
 
-    engine._animate()
-    engine._animate()
+    // Two due frames even when the default frame limit is active.
+    engine._animate(1000)
+    engine._animate(1000 + 1000 / 60)
 
     expect(info.reset).toHaveBeenCalledTimes(2)
     expect(perfSamples).toEqual([

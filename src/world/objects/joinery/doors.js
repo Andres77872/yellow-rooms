@@ -369,6 +369,7 @@ function pushKitLeaf(out, door, { hinge, face }, sinks) {
         const a = u + su0 * right
         const b = u + su1 * right
         metal(Math.min(a, b), Math.max(a, b), 1.6 + sy0, 1.6 + sy1, p0 + 0.006, p0 + 0.009, METAL_BLACK)
+        out[out.length - 1].roomDigit = true
       }
     }
     metal(-0.014, 0.014, 1.456, 1.484, p0, p0 + 0.016)

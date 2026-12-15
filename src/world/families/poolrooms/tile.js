@@ -1166,6 +1166,7 @@ function lampBasin(map, vols, anomaly, refuge) {
     return false
   }
   const cands = []
+  const byCell = new Array(N * N)
   for (let gz = 0; gz < N; gz++) {
     for (let gx = 0; gx < N; gx++) {
       const i = gz * N + gx
@@ -1191,7 +1192,9 @@ function lampBasin(map, vols, anomaly, refuge) {
           vs.push(v)
         }
       }
-      cands.push({ gx, gz, d, ks, vs, spill, live: true })
+      const candidate = { gx, gz, d, ks, vs, spill, live: true }
+      byCell[i] = candidate
+      cands.push(candidate)
     }
   }
   // The cells a candidate lifts, less the drained pool floor it would light
@@ -1245,7 +1248,14 @@ function lampBasin(map, vols, anomaly, refuge) {
     fixture[gz * N + gx] = 1
     for (let j = 0; j < best.ks.length; j++) lit[best.ks[j]] = 1
     best.live = false
-    for (const c of cands) if (c.live && Math.max(Math.abs(c.gx - gx), Math.abs(c.gz - gz)) <= 2 && sees(gx, gz, coverAt(c.gx - gx, c.gz - gz)[3])) c.live = false
+    // The crowd rule only invalidates this 5x5 neighbourhood. Keep the
+    // original row order, tie-breaks and line-of-sight test.
+    for (let z = Math.max(0, gz - 2); z <= Math.min(LAST, gz + 2); z++) {
+      for (let x = Math.max(0, gx - 2); x <= Math.min(LAST, gx + 2); x++) {
+        const c = byCell[z * N + x]
+        if (c?.live && sees(gx, gz, coverAt(x - gx, z - gz)[3])) c.live = false
+      }
+    }
     hung++
   }
   return hung

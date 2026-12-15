@@ -115,8 +115,8 @@ The [library guide](docs/blender-library.md) maps the 65 shipped models and
 
 ## Rendering and runtime quality
 
-The renderer is a custom multipass deferred toon pipeline with analytic lamps,
-flashlight, and fog. Post-process targets omit unused depth attachments,
+The deferred renderer supports physical and Classic shading with analytic
+lamps, flashlight and fog. Post-process targets omit unused depth attachments,
 non-overlapping half-resolution effects share compatible scratch storage, AO
 and shadow masks use filtered `R8`, view normals use `RGBA8` beside the HDR
 color attachment, and the outline reuses the expired lighting target. A
@@ -129,10 +129,9 @@ keeps each streamed chunk and complete tall-structure vista under the existing
 visibility contract, but removes decorative and then silhouette child batches
 at fog-coupled horizontal chunk rings. Static chunk transforms are frozen after
 mounting, and floor-aware lamp queries address only nearby keyed chunks while
-preserving stair and tall-structure spill rules. Title and pause backdrops keep
-RAF-driven input and animation responsive while limiting full deferred
-submissions to 30 FPS; gameplay, transitions, death effects, and active
-diagnostics remain display-rate. The disposable title world synchronously
+preserving stair and tall-structure spill rules. Title and pause backdrops
+animate at up to 30 FPS and hold the settled frame after eight and three
+seconds respectively. Input stays live. The disposable title world synchronously
 prewarms only its fog-visible radius-2/current-floor seed, then fills the normal
 streaming box within the per-frame count/time budget; playable levels retain
 the full ready-before-control prewarm. An inline boot
@@ -147,6 +146,17 @@ and capture replay also retain synchronous loading. See
 detail-profile, instrumentation, and benchmark contracts.
 
 ### Camera, readability and performance checks
+
+**Frame Rate Limit** starts at 60 FPS on new profiles. Saved limits, including
+Off, survive upgrades. On a 144 Hz display, **½ Refresh** targets 72 FPS.
+Auto uses the selected cadence to budget GPU work.
+
+Under **Advanced settings**, **Window Light** casts the frames and blinds
+of illuminated rooms onto nearby surfaces. **Reflections → Local** reflects
+real lighting fixtures and lit windows even off screen. **High** adds nearby
+geometry on glass and polished finishes. These enhancements apply to the
+physical looks. Use **Shaft Resolution → Auto** to reduce the cost of filtered
+light shafts on large displays while keeping the rest of the frame sharp.
 
 **Reduce Flicker** softens tube changes and replaces animated transition and death static with a steady fade.
 **Noise Off** also removes that static. For recording, **Camera Texture → Light** limits sensor noise and

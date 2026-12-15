@@ -25,12 +25,14 @@ import { SIGNAL_FRAG, SMEAR_FRAG } from './shaders/signal.js'
 import { MOTION_BLUR_FRAG } from './shaders/motionBlur.js'
 import { createLampDataTexture, packLampData } from './shaders/lampData.js'
 import { AutoExposure } from './AutoExposure.js'
+import { packHDR } from './capabilities.js'
 import { FlashlightShadow } from './FlashlightShadow.js'
 import { GridLightTextures, createPlaceholderGridTextures } from './GridLightTextures.js'
 import {
   AMBIENT_FAMILY,
   ATT_PHYSICAL,
   DEFAULT_LOOK,
+  LOOK_SEMI_REALISTIC,
   OCCLUSION_V2,
   SHADING_PBR,
   TONE_AGX,
@@ -43,6 +45,7 @@ import {
   FOG_COLOR,
   FOG_DENSITY,
   PANEL_COLOR,
+  PANEL_GLOW,
   LIGHT_RANGE,
   LIGHT_INTENSITY,
   LAMP_QUERY_R,
@@ -223,8 +226,9 @@ function fsMaterial(fragmentShader, uniforms) {
 }
 
 export class DeferredRenderer {
-  constructor(renderer, scene, camera) {
+  constructor(renderer, scene, camera, { packedHDR = false } = {}) {
     this.renderer = renderer
+    this.packedHDR = packedHDR
     this.scene = scene
     this.camera = camera
     renderer.setClearColor(0x000000, 1)
@@ -293,7 +297,7 @@ export class DeferredRenderer {
     this._initDebug()
     this.exposure = new AutoExposure({
       tLit: this.litRT.texture,
-      tColor: this.gColor,
+      tMaterial: this.gMaterial,
       tDepth: this.depthTex,
     })
 
@@ -342,6 +346,9 @@ export class DeferredRenderer {
       // LightField's lampFlicker profile (setFlickerProfile). Safe by default.
       uBadStrobe: { value: new THREE.Vector2(FLICKER_SAFE.badRate, FLICKER_SAFE.badLo) },
       uGridOn: { value: 0 },
+      uWindowColor: { value: new THREE.Vector3() },
+      uReflections: { value: 0 },
+      uLampGlow: { value: PANEL_GLOW },
       // Look: fixture source height (floor-local) and soft-shadow size,
       // shared by every pass that shades or shadows fixtures.
       uSourceY: { value: WALL_H - 0.5 },
@@ -437,7 +444,7 @@ export class DeferredRenderer {
     vu.uTraceLights.value = q.vol.traceLights ?? 0
     vu.uTraceEvery.value = Math.max(1, q.vol.traceEvery ?? 2)
     vu.uTraceDist.value = q.vol.traceDist ?? 0
-    this.volBlur = !!q.vol.blur
+    this._resizeShafts()
     this.bloomEnabled = !!q.bloom
     this.bloomTail = !!q.bloomTail
     this.fxaaEnabled = !!q.fxaa
@@ -670,6 +677,7 @@ export class DeferredRenderer {
     // Emissive tube brightness (Engine._updateFlicker multiplies it in) and
     // the troffer face (the panel material's uniform, via panelPattern).
     this.panelGlow = look.lights.panelGlow
+    gu.uLampGlow.value = PANEL_GLOW * this.panelGlow
     this.panelPattern = look.lights.panelPattern
     lu.uLampIntensity.value = LIGHT_INTENSITY * look.lampPower
     lu.uCelHard.value = look.celHard
@@ -680,7 +688,6 @@ export class DeferredRenderer {
     lu.uEntityFill.value = look.entityFill
     lu.uBounce.value = LAMP_BOUNCE * look.lampBounce
     lu.uGI.value = look.gi
-    lu.uHemi.value = look.hemiAmbient
     lu.uSpecK.value = look.specular
     lu.uLampAO.value = LAMP_AO_MIX * look.lampAO
     lu.uFlashIntensity.value = FLASH_INTENSITY * look.flashPower
@@ -724,6 +731,10 @@ export class DeferredRenderer {
     const lu = this.lightUniforms
     const sky = lu.uAmbSky.value.copy(linVec(pal?.ambientSky ?? AMBIENT_SKY))
     const ground = lu.uAmbGround.value.copy(linVec(pal?.ambientGround ?? AMBIENT_GROUND))
+    // Preserve the palette's reference colours across looks. Adjust only
+    // the amount of available fill on dark pipe galleries and office halls.
+    const gain = pal?.ceiling?.style === 'vault' ? 1.85 : pal?.wall?.style === 'wallpaper' ? 1.2 : 1
+    lu.uHemi.value = this.look.hemiAmbient * (this.look.id === LOOK_SEMI_REALISTIC ? gain : 1)
     const tint = this.look?.shadow.ambientTint ?? AMBIENT_FAMILY
     if (tint === AMBIENT_FAMILY) return
     const o = this._scratchColor.setRGB(tint[0], tint[1], tint[2])
@@ -979,11 +990,9 @@ export class DeferredRenderer {
   // --- stage init ----------------------------------------------------------
 
   _initGBuffer(dw, dh) {
-    // G-buffer v2 (ADR-001 §3): HDR albedo+matID, compact view normal +
-    // perceptual roughness, and a material target (metalness, material AO,
-    // legacy gloss). gColor must remain RGBA16F: emissive panels exceed 1.0
-    // and matID uses 0/1/2. RGBA8 normals: <0.38° worst-case direction error,
-    // and the lighting pass renormalizes. 4 extra bytes/pixel over v1.
+    // The class lives in gMaterial.a in BOTH layouts. The albedo and
+    // emissive panels need non-negative HDR RGB only. Leave signed data,
+    // depth, temporal history and the glass blend target at full precision.
     const depthTexture = new THREE.DepthTexture(dw, dh)
     depthTexture.type = THREE.UnsignedIntType
     this.gBuffer = new THREE.WebGLRenderTarget(dw, dh, {
@@ -997,9 +1006,7 @@ export class DeferredRenderer {
     this.gColor = this.gBuffer.textures[0]
     this.gNormal = this.gBuffer.textures[1]
     this.gMaterial = this.gBuffer.textures[2]
-    // Three allocates MRT attachments from each texture's own descriptor, so
-    // changing this before the first render produces a mixed RGBA16F + RGBA8
-    // framebuffer (capabilities.js probes exactly this layout at boot).
+    if (this.packedHDR) packHDR(this.gColor)
     this.gNormal.type = THREE.UnsignedByteType
     this.gMaterial.type = THREE.UnsignedByteType
     this.depthTex = depthTexture
@@ -1154,6 +1161,7 @@ export class DeferredRenderer {
       uLampCount: this.visibleLamps.uLampCount,
       uLampColor: { value: linVec(PANEL_COLOR) },
       uLampIntensity: { value: LIGHT_INTENSITY },
+      uRoomFill: { value: new THREE.Vector3(1, 1, 1) },
       tPathLighting: { value: null },
       uPathMode: { value: 0 },
       uLampFlicker: { value: 1 }, // Engine._updateFlicker dips this with the fluorescent hum
@@ -1308,6 +1316,28 @@ export class DeferredRenderer {
     this.volBlur = false
   }
 
+  // The depth-aware upsample and both separable blur passes must share the
+  // producer's texel grid. Each size already has a disjoint bloom scratch.
+  _resizeShafts() {
+    const { width, height } = this.gBuffer
+    const vol = this.quality?.vol
+    const nativeShort = this._nativeShort ?? Math.min(width, height)
+    const quarter = vol?.resolution === 'quarter' ||
+      (vol?.resolution === 'auto' && vol.enabled && nativeShort >= 1080)
+    // Even the 16-step tier needs a depth-aware filter at quarter size.
+    // Restore that tier's native blur choice when returning to half size.
+    this.volBlur = !!vol?.enabled && (quarter || !!vol.blur)
+    const scale = quarter ? 0.25 : VOL_SCALE
+    const { w, h } = this._halfRes(width, height, scale)
+    if (this.volRT.width !== w || this.volRT.height !== h) {
+      this.volRT.setSize(w, h)
+      this._identityRT.delete(this.volRT)
+    }
+    this.volBlurTmpRT = this._effectScratch(width, height, scale, 'hdr')
+    this.volUniforms.uScale.value = scale
+    this.compositeUniforms.uVolScale.value = scale
+  }
+
   _initBloom(dw, dh) {
     const { w: bw, h: bh } = this._halfRes(dw, dh, BLOOM_SCALE)
     this.bloomPreRT = new THREE.WebGLRenderTarget(bw, bh, HALF_RT_OPTS)
@@ -1328,7 +1358,7 @@ export class DeferredRenderer {
     this.bloomTail = false
     this.bloomPreUniforms = {
       tLit: { value: this.litRT.texture },
-      tColor: { value: this.gColor },
+      tMaterial: { value: this.gMaterial },
       tDepth: { value: this.depthTex },
       uThreshold: { value: BLOOM_THRESHOLD },
       uKnee: { value: BLOOM_KNEE },
@@ -1349,6 +1379,21 @@ export class DeferredRenderer {
     this.sceneRT = new THREE.WebGLRenderTarget(dw, dh, HDR_RT_OPTS)
     this.compositeUniforms = {
       tInput: { value: this.litRT.texture },
+      tNormal: { value: this.gNormal },
+      tMaterial: { value: this.gMaterial },
+      uProj: { value: new THREE.Matrix4() },
+      uUpView: this.cameraUniforms.uUpView,
+      uReflections: this.gridUniforms.uReflections,
+      uCamToWorld: this.cameraUniforms.uCamToWorld,
+      uFogDensity: this.lightUniforms.uFogDensity,
+      uLampColor: this.lightUniforms.uLampColor,
+      uLampFlicker: this.lightUniforms.uLampFlicker,
+      uLampGlow: this.gridUniforms.uLampGlow,
+      uTime: this.gridUniforms.uTime,
+      uBadStrobe: this.gridUniforms.uBadStrobe,
+      uGridOn: this.gridUniforms.uGridOn,
+      tGridEdge: this.gridUniforms.tGridEdge,
+      tGridLamp: this.gridUniforms.tGridLamp,
       tVol: { value: this.volRT.texture },
       tBloom: { value: this.bloomRT.texture },
       tBloomWide: { value: this.bloomWideRT.texture },
@@ -1356,6 +1401,8 @@ export class DeferredRenderer {
       tDepth: { value: this.depthTex },
       uProjInverse: { value: new THREE.Matrix4() },
       uVolScale: { value: VOL_SCALE },
+      uHasShafts: { value: true },
+      uHasBloom: { value: true },
       uVolIntensity: { value: VOL_INTENSITY },
       uBloomIntensity: { value: BLOOM_INTENSITY },
       uBloomWide: { value: BLOOM_WIDE_INTENSITY },
@@ -1369,6 +1416,7 @@ export class DeferredRenderer {
     this.outlineUniforms = {
       tDiffuse: { value: this.sceneRT.texture },
       tColor: { value: this.gColor },
+      tMaterial: { value: this.gMaterial },
       tNormal: { value: this.gNormal },
       tDepth: { value: this.depthTex },
       uProjInverse: { value: new THREE.Matrix4() },
@@ -1648,7 +1696,7 @@ export class DeferredRenderer {
       lit: [this.litRT.texture, 1],
       occ: [this.lightUniforms.tOcc.value, this.lightUniforms.uOccScale.value],
       contact: [this.lightUniforms.tContact.value, this.lightUniforms.uOccScale.value],
-      vol: [this.volRT.texture, VOL_SCALE],
+      vol: [this.volRT.texture, this.volUniforms.uScale.value],
       scene: [this.sceneRT.texture, 1],
     }[read]
     // The frame just rendered left every target valid: the post passes that
@@ -1708,9 +1756,10 @@ export class DeferredRenderer {
     return this.outlineEnabled && allowsInk(this.look)
   }
 
-  // No args: dimensions come from the renderer (size * pixelRatio) via _dims(),
-  // which Engine updates (setSize + setPixelRatio) before calling this.
-  setSize() {
+  // Pick the shaft scale from the native backing size. A DRS down-step
+  // must never increase the number of rays by crossing the auto threshold.
+  setSize(nativeShort = null) {
+    this._nativeShort = nativeShort
     const { dw, dh } = this._dims()
     // Every target below reallocates its storage, so nothing retains an
     // identity fill across the resize.
@@ -1732,8 +1781,7 @@ export class DeferredRenderer {
     const sh = this._halfRes(dw, dh, SHADOW_SCALE)
     this.shadowBlurRT.setSize(sh.w, sh.h)
     this.shadowBlurUniforms.uTexel.value.set(1 / sh.w, 1 / sh.h)
-    const vol = this._halfRes(dw, dh, VOL_SCALE)
-    this.volRT.setSize(vol.w, vol.h)
+    this._resizeShafts()
     const b = this._halfRes(dw, dh, BLOOM_SCALE)
     this.bloomPreRT.setSize(b.w, b.h)
     this.bloomRT.setSize(b.w, b.h)
@@ -1823,6 +1871,25 @@ export class DeferredRenderer {
 
     const gridOn = this.gridActive
     this.gridUniforms.uGridOn.value = gridOn ? 1 : 0
+    // The committed shader and look change together after async linking.
+    // Keep diagnostic buffers and Classic free of the physical accents.
+    const physical = this.look?.shading === SHADING_PBR && !this.lightUniforms.uLightDebug.value
+    const reflections = physical && this.quality?.reflectionQuality
+    this.gridUniforms.uReflections.value = reflections === 'high' ? 2 : reflections === 'local' ? 1 : 0
+    const tint = this.gridUniforms.uWindowColor.value
+    const windows = physical && gridOn && this.quality?.windowLight
+    const pool = this.palette?.floor?.style === 'mosaic'
+    // Keep the palette stable when transmission is toggled or the last
+    // pane leaves the streaming radius. Only the sampling gate changes.
+    const fill = this.lightUniforms.uRoomFill.value
+    if (physical && gridOn && pool) fill.set(0.50, 0.58, 0.61)
+    else fill.set(1, 1, 1)
+    if (windows && this.grid.grid.paneCount) {
+      // Amber cuts through the blue pool glaze. Other families use a
+      // quieter warm white suited to their fluorescent sources.
+      if (pool) tint.set(1, 0.55, 0.22)
+      else tint.set(0.6, 0.41, 0.24)
+    } else tint.set(0, 0, 0)
     const syncStart = this.measureCpu && performance.now()
     if (gridOn) this.grid.sync()
     if (this.measureCpu) this.syncMs = performance.now() - syncStart
@@ -1938,7 +2005,7 @@ export class DeferredRenderer {
     r.setRenderTarget(this.volRT)
     this.volQuad.render(r)
     if (!this.volBlur) return
-    // Depth-aware separable blur (high/ultra) through the shared scratch.
+    // Depth-aware separable blur through the shared scratch.
     const bu = this.volBlurUniforms
     bu.tVol.value = this.volRT.texture
     bu.uDir.value.set(1, 0)
@@ -2006,6 +2073,14 @@ export class DeferredRenderer {
     u.uLampCount = this.visibleLamps.uLampCount
     u.uLampColor = this.lightUniforms.uLampColor
     u.uLampFlicker = this.lightUniforms.uLampFlicker
+    u.uWindowColor = this.gridUniforms.uWindowColor
+    u.uReflections = this.gridUniforms.uReflections
+    u.uLampGlow = this.gridUniforms.uLampGlow
+    u.uTime = this.gridUniforms.uTime
+    u.uBadStrobe = this.gridUniforms.uBadStrobe
+    u.uGridOn = this.gridUniforms.uGridOn
+    u.tGridEdge = this.gridUniforms.tGridEdge
+    u.tGridLamp = this.gridUniforms.tGridLamp
     this._applyGlassPalette()
   }
 
@@ -2022,6 +2097,7 @@ export class DeferredRenderer {
     const { scene, camera } = this
     const u = this._glassMat.uniforms
     u.tDepth.value = this.depthTex
+    u.tNormal.value = this.gNormal
     u.tScene.value = this.litRT.texture
     u.uResolution.value.set(this.gBuffer.width, this.gBuffer.height)
     const mask = camera.layers.mask
@@ -2038,6 +2114,9 @@ export class DeferredRenderer {
   }
 
   _composite() {
+    this.compositeUniforms.uHasShafts.value = !this._identityRT.has(this.volRT)
+    this.compositeUniforms.uHasBloom.value = this.bloomEnabled
+    this.compositeUniforms.uProj.value.copy(this.camera.projectionMatrix)
     this.compositeUniforms.uProjInverse.value.copy(this._projInv)
     this.renderer.setRenderTarget(this.sceneRT)
     this.compositeQuad.render(this.renderer)

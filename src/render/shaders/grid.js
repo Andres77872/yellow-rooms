@@ -102,7 +102,32 @@ export const GRID_UNIFORMS_GLSL = /* glsl */ `
   uniform float uPenumbraScale;  // look: x panel size for every soft shadow
 `
 
-export const GRID_GLSL = /* glsl */ `
+export const GRID_FLICKER_GLSL = /* glsl */ `
+  uint gPcg(uint v){
+    uint s = v * 747796405u + 2891336453u;
+    uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+  }
+
+  // GPU twin of lampCharacter.lampFlicker: the identity byte carries the
+  // bad-tube bit and a phase id; speed and phase derive from it. The bad-tube
+  // rate and floor are a uniform, not baked constants, so the reduceFlicker
+  // setting (photosensitivity) retunes them without a shader rebuild.
+  float gFlicker(int fb, ivec3 cell){
+    float pid = float(fb & 127);
+    if (fb >= 128){
+      uint stepT = uint(floor(uTime * uBadStrobe.x));
+      uint h = gPcg(uint(cell.x) * 73856093u ^ uint(cell.y) * 19349663u ^ uint(cell.z) * 83492791u ^ stepT * 2654435761u);
+      float n = float(h & 65535u) / 65535.0;
+      return uBadStrobe.y + (1.0 - uBadStrobe.y) * n * n;
+    }
+    float phase = pid / 127.0 * 6.2831853;
+    float speed = 13.0 + fract(pid * 0.61803398875) * 11.0;
+    return 1.0 - ${glslFloat(LAMP_FLICKER_AMP)} * (0.5 + 0.5 * sin(uTime * speed + phase));
+  }
+`
+
+export const GRID_ADDRESS_GLSL = /* glsl */ `
   #define G_W ${GRID_W}
   #define G_FLOORS ${GRID_FLOORS}
   #define G_CELL ${glslFloat(CELL)}
@@ -139,6 +164,10 @@ export const GRID_GLSL = /* glsl */ `
     vec4 e = texelFetch(tGridEdge, gTexel(gx, gz, cy), 0);
     return (gByte(e.b) & ${FLAG_LOADED}) != 0 && gByte(e.a) == (cy & 255);
   }
+`
+
+export const GRID_GLSL = /* glsl */ `
+  ${GRID_ADDRESS_GLSL}
 
   // Edge texel of a cell, or the "unloaded" texel (all open) when the slot
   // holds another floor's data.
@@ -403,28 +432,7 @@ export const GRID_GLSL = /* glsl */ `
   // look's source height; cell/df locate it for cross-floor and furniture.
   struct GridLight { vec3 pos; vec3 tint; float vis; bool partial; bool sameFloor; float flicker; int df; };
 
-  uint gPcg(uint v){
-    uint s = v * 747796405u + 2891336453u;
-    uint w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
-    return (w >> 22u) ^ w;
-  }
-
-  // GPU twin of lampCharacter.lampFlicker: the identity byte carries the
-  // bad-tube bit and a phase id; speed and phase derive from it. The bad-tube
-  // rate and floor are a uniform, not baked constants, so the reduceFlicker
-  // setting (photosensitivity) retunes them without a shader rebuild.
-  float gFlicker(int fb, ivec3 cell){
-    float pid = float(fb & 127);
-    if (fb >= 128){
-      uint stepT = uint(floor(uTime * uBadStrobe.x));
-      uint h = gPcg(uint(cell.x) * 73856093u ^ uint(cell.y) * 19349663u ^ uint(cell.z) * 83492791u ^ stepT * 2654435761u);
-      float n = float(h & 65535u) / 65535.0;
-      return uBadStrobe.y + (1.0 - uBadStrobe.y) * n * n;
-    }
-    float phase = pid / 127.0 * 6.2831853;
-    float speed = 13.0 + fract(pid * 0.61803398875) * 11.0;
-    return 1.0 - ${glslFloat(LAMP_FLICKER_AMP)} * (0.5 + 0.5 * sin(uTime * speed + phase));
-  }
+  ${GRID_FLICKER_GLSL}
 
   // Number of valid entries in a list texel (entries are packed front to
   // back, so the first empty one ends the list).

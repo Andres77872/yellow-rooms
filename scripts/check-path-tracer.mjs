@@ -1,17 +1,20 @@
 // Run against a fresh production build. --software exercises the entire
 // WebGPU/WebGL bridge on SwiftShader, never as a performance benchmark.
+// --vulkan selects the same Linux hardware path as check-browser.mjs.
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { preview } from 'vite'
 
 const software = process.argv.includes('--software')
+const vulkan = process.argv.includes('--vulkan')
 const server = await preview({ preview: { host: '127.0.0.1', port: 0 } })
 const origin = new URL(server.resolvedUrls.local[0]).origin
 let browser
 try {
   browser = await chromium.launch({
     executablePath: process.env.CHROME_PATH || '/usr/bin/google-chrome',
-    args: software ? ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-angle=swiftshader'] : [],
+    args: software ? ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--use-angle=swiftshader']
+      : vulkan ? ['--enable-gpu', '--use-angle=vulkan', '--enable-features=Vulkan'] : [],
   })
   const page = await browser.newPage({ viewport: software ? { width: 640, height: 360 } : { width: 1280, height: 720 } })
   const errors = []

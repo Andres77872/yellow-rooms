@@ -22,9 +22,9 @@ import {
 // producer and every consumer move together (ADR-001 §3 "version all
 // producers and consumers together").
 
-// v2 (chapter 14): furniture occupancy texture; the owner texture is retired
-// from the GPU (the edge texel's LOADED flag + floor tag carry ownership).
-export const GRID_SCHEMA_VERSION = 2
+// v3: the lamp atlas has a second plane for cosmetic window transmission.
+// The first plane and all gameplay queries keep their existing encoding.
+export const GRID_SCHEMA_VERSION = 3
 
 // Toroidal residency window. Streaming keeps chunks within UNLOAD_RADIUS (5)
 // of the player: at most 11 distinct chunk columns per axis, so a 12-chunk

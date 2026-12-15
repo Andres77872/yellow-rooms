@@ -390,7 +390,7 @@ describe('GL context restore', () => {
     const grid = {
       list: new Uint32Array(n),
       edge: new Uint8Array(n),
-      lamp: new Uint8Array(n),
+      lampAtlas: new Uint8Array(n * 2),
       gi: new Uint16Array(n * GI_TEXELS),
       occ: new Uint32Array(n),
       queue: [],

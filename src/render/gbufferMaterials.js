@@ -4,7 +4,9 @@ import { familyPalette } from '../world/familyPalette.js'
 import { MAP_FAMILY_OFFICE } from '../world/mapTypes.js'
 import { byFamily } from '../world/families/registry.js'
 import { CELL, LAYER_H, WALL_H } from '../world/constants.js'
-import { SURFACE_MAX_LAYERS, ZONE_MAP_SIZE, worldSurfaceSet } from '../world/surfaceSet.js'
+import {
+  SURFACE_MAX_LAYERS, ZONE_GUTTER_X, ZONE_GUTTER_Z, ZONE_LAYER_MASK, ZONE_MAP_SIZE, ZONE_POOL, ZONE_SEWER, worldSurfaceSet,
+} from '../world/surfaceSet.js'
 import { buildSurfaceArrays, disposeSurfaceArrays, surfaceSteps } from './surfaceArrays.js'
 import { createGlassMaterial } from './glassMaterial.js'
 import { blankDecalTexture, buildDecalAtlas, decalSteps } from './decalAtlas.js'
@@ -14,11 +16,11 @@ import { MIN_ROUGHNESS, surfaceStyle } from './surfaces.js'
 import { LANDMARK_GLSL } from './shaders/landmark.js'
 import { BEVEL_GLSL } from './bevel.js'
 
-// G-buffer materials for the deferred pipeline — G-buffer v2
+// G-buffer materials for the deferred pipeline
 // (engine-improvement ADR-001 §3). Each writes three MRT targets:
-//   location 0  gColor    = vec4(albedoLinear.rgb, matID)          RGBA16F
+//   location 0  gColor    = albedoLinear.rgb                       R11G11B10F / RGBA16F
 //   location 1  gNormal   = vec4(viewNormal*0.5+0.5, roughness)    RGBA8
-//   location 2  gMaterial = vec4(metalness, materialAO, gloss, 1)  RGBA8
+//   location 2  gMaterial = vec4(metalness, materialAO, gloss, matID / 3) RGBA8
 // matID: 0 = lit surface, 1 = emissive (passed through), 2 = entity.
 // roughness: PERCEPTUAL roughness after geometric specular anti-aliasing.
 // materialAO: baked/cavity occlusion (1 = open; distinct from screen SSAO).
@@ -307,17 +309,33 @@ const ZONE_PARS = /* glsl */ `
   // and missing tiles only on tiled ceilings, on their own tile grid (never
   // in a lamp's cell). Strength follows the room's wear; a pristine room only
   // gets the macro drift.
-  void zoneWear(inout vec3 albedo, inout float rough, inout float ao, vec3 wp, vec3 an, float along, float yl, float wear, float lamp, float pitch){
+  void zoneWear(inout vec3 albedo, inout float rough, inout float ao, inout vec3 normal,
+                vec3 wp, vec3 an, float along, float yl, float wear, float lamp, float pitch, int wet){
     bool vertical = an.y < 0.5;
     vec2 mp = vertical ? vec2(along, yl) : wp.xz;
     albedo *= 0.95 + 0.1 * zFbm(mp * 0.37 + wp.y * 0.013);
     if (uZoneSlot < 0.5) {
-      float grime = smoothstep(0.5, 0.85, zFbm(wp.xz * 0.45 + 3.0)) * wear;
+      float traffic = zFbm(wp.xz * 0.45 + 3.0);
+      float grime = smoothstep(0.5, 0.85, traffic) * wear;
       albedo *= 1.0 - 0.28 * grime;
       rough = min(1.0, rough + 0.12 * grime);
-      float damp = smoothstep(0.66, 0.71, zFbm(wp.xz * 0.16 + 11.3)) * wear;
+      float low = zFbm(wp.xz * 0.16 + 11.3);
+      float damp = smoothstep(0.66, 0.71, low) * wear;
       albedo *= 1.0 - 0.22 * damp;
       rough *= mix(1.0, 0.55, damp);
+      // A continuous film over the concrete, thinning away from the
+      // actual drain. Reuse both wear fields; no animated normal map.
+      if (wet != 0 && normal.y > 0.75 && abs(yl) < 0.05) {
+        vec2 cell = abs(fract(wp.xz / ${glslFloat(CELL)}) - 0.5) * ${glslFloat(CELL)};
+        float channel = wet == ${ZONE_GUTTER_X} ? cell.y : (wet == ${ZONE_GUTTER_Z} ? cell.x : 2.0);
+        float edge = 1.0 - smoothstep(0.28, 1.1, channel);
+        float pool = wet == ${ZONE_POOL} ? 0.12 : 0.0;
+        float bias = wet >= ${ZONE_SEWER} ? 0.18 + edge * 0.24 : pool;
+        float film = smoothstep(0.64, 0.75, low * 0.65 + traffic * 0.35 + bias + wear * 0.065);
+        albedo *= 1.0 - 0.24 * film;
+        rough = mix(rough, 0.115 + 0.075 * traffic, film);
+        normal = normalize(mix(normal, vec3(0.0, 1.0, 0.0), 0.93 * film));
+      }
     } else if (uZoneSlot < 1.5) {
       if (!vertical) return;
       float band = (1.0 - smoothstep(0.0, 0.32, yl)) * (0.55 + 0.45 * zNoise(vec2(along * 2.3, 0.0)));
@@ -462,7 +480,7 @@ const FRAG = /* glsl */ `
         // World surface set: this fragment's room picks the array layer.
         vec4 zone = zoneAt(vWorldPos, Nw);
         float zRaw = floor((uZoneSlot < 0.5 ? zone.r : uZoneSlot < 1.5 ? zone.g : zone.b) * 255.0 + 0.5);
-        // The floor byte carries edge flags above its layer index.
+        // Floor edges and moisture live above the layer indices.
         float zLayer = mod(zRaw, 8.0);
         float zStrip = 0.0;
         vec3 zN = Nw;
@@ -507,7 +525,11 @@ const FRAG = /* glsl */ `
       #endif
       #if defined(USE_ZONES) && defined(USE_WORLD_UV)
         float zPitch = uZoneArray > 0.5 ? uLayerTile[int(zLayer)] : 0.0;
-        zoneWear(albedo, rough, matAO, vWorldPos, an, uvw.x * ${glslFloat(CELL)}, yl, zWear, zLamp, zPitch);
+        // Drop-ceiling tiles share a painter name with floor tiles. Their
+        // acoustic finish must not reflect signs suspended below them.
+        if (uZoneSlot > 1.5 && zPitch > 0.0) rough = max(rough, 0.78);
+        int wet = int(zone.g * 255.0 + 0.5) & ${255 ^ ZONE_LAYER_MASK};
+        zoneWear(albedo, rough, matAO, Nw, vWorldPos, an, uvw.x * ${glslFloat(CELL)}, yl, zWear, zLamp, zPitch, wet);
         #ifdef LANDMARK_TRIAL
           applyLandmark(albedo, rough, vWorldPos, yl, aa);
         #endif
@@ -556,9 +578,10 @@ const FRAG = /* glsl */ `
     }
     rough = specularAA(Nw, max(rough, ${glslFloat(MIN_ROUGHNESS)}));
     vec3 Nv = normalize(mat3(viewMatrix) * Nw);
-    gColor = vec4(albedo, uMatID);
+    gColor = vec4(albedo, 1.0);
     gNormal = vec4(Nv * 0.5 + 0.5, rough);
-    gMaterial = vec4(metal, matAO, gloss, 1.0);
+    // IDs 0, 1, 2 land exactly on bytes 0, 85, 170. Clear alpha = 255.
+    gMaterial = vec4(metal, matAO, gloss, uMatID / 3.0);
   }
 `
 

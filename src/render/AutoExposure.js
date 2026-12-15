@@ -47,7 +47,7 @@ const METER_FRAG = /* glsl */ `
   in vec2 vUv;
   out vec4 outColor;
   uniform sampler2D tLit;
-  uniform sampler2D tColor;
+  uniform sampler2D tMaterial;
   uniform sampler2D tDepth;
   uniform vec2 uStep; // quarter of a meter texel in source uv
   uniform float uMeterEmissive;
@@ -63,7 +63,7 @@ const METER_FRAG = /* glsl */ `
     for (int i = 0; i < 4; i++) {
       vec2 uv = mUv + o[i] * uStep;
       float d = texture(tDepth, uv).x;
-      float cls = texture(tColor, uv).a;
+      float cls = texture(tMaterial, uv).a * 3.0;
       bool emissive = cls > 0.5 && cls < 1.5;
       if (d >= 1.0 || (emissive && uMeterEmissive <= 0.0)) continue;
       vec3 c = max(texture(tLit, uv).rgb, vec3(1e-5));
@@ -197,14 +197,14 @@ const RT = { type: THREE.HalfFloatType, depthBuffer: false, minFilter: THREE.Lin
 const RT1 = { type: THREE.FloatType, depthBuffer: false, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }
 
 export class AutoExposure {
-  constructor({ tLit, tColor, tDepth }) {
+  constructor({ tLit, tMaterial, tDepth }) {
     this.meterRT = new THREE.WebGLRenderTarget(2 * METER_SIZE, METER_SIZE, RT)
     this.reduceRTs = [16, 4, 1].map((n) => new THREE.WebGLRenderTarget(2 * n, n, RT))
     this.adaptRTs = [new THREE.WebGLRenderTarget(2, 1, RT1), new THREE.WebGLRenderTarget(2, 1, RT1)]
     this._ping = 0
     this.meterUniforms = {
       tLit: { value: tLit },
-      tColor: { value: tColor },
+      tMaterial: { value: tMaterial },
       tDepth: { value: tDepth },
       uStep: { value: new THREE.Vector2(0.25 / METER_SIZE, 0.25 / METER_SIZE) },
       uMeterEmissive: { value: 0 },

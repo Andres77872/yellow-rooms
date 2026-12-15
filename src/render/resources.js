@@ -8,7 +8,7 @@ export function textureBytes(tex, width = tex.image?.width, height = tex.image?.
     : [THREE.RGFormat, THREE.RGIntegerFormat].includes(tex.format) ? 2 : 4
   const size = [THREE.FloatType, THREE.UnsignedIntType, THREE.IntType].includes(tex.type) ? 4
     : [THREE.HalfFloatType, THREE.ShortType, THREE.UnsignedShortType].includes(tex.type) ? 2 : 1
-  const pixel = tex.isDepthTexture ? 4 : channels * size
+  const pixel = tex.isDepthTexture || tex.type === THREE.UnsignedInt101111Type ? 4 : channels * size
   const layers = tex.image?.depth ?? 1
   let pixels = width * height
   if (tex.generateMipmaps) {

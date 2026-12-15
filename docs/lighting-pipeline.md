@@ -36,7 +36,7 @@ runs during startup and on any pixel without a matching traced surface.
 ## Frame anatomy
 
 ```
-G-buffer v2 (albedo+matID, viewNormal+roughness, metal/materialAO/gloss, depth)
+G-buffer (HDR albedo, viewNormal+roughness, metal/materialAO/gloss/matID, depth)
   ├─ Flashlight    spot map from the hand, world-unit bias; Vogel PCF or PCSS
   │                (R16F blocker attachment); skipped when nothing moved [flash tier]
   ├─ GTAO          half-res XeGTAO slices + bent normal               [AO tier]
@@ -52,10 +52,11 @@ G-buffer v2 (albedo+matID, viewNormal+roughness, metal/materialAO/gloss, depth)
   │                raycast bounce VPL, the torch; crease/box/capsule AO,
   │                multi-bounce, specular occlusion, bent-normal GI; exp² fog
   ├─ Exposure      emissive-aware meter -> 2x1 spring adapt + AWB
-  ├─ Volumetrics   half-res shafts: quadratic steps, near-field torch march,
+  ├─ Volumetrics   half- or quarter-size shafts, near-field torch march,
   │                traced doorway shafts, capsule haze cuts; depth-aware blur
   ├─ Bloom         tight + wide + tail (1/16), emissive clamp        [toggle]
-  ├─ Composite     depth-aware shaft upsample, bloom, halation
+  ├─ Composite     local and screen reflections, depth-aware shafts, bloom
+  ├─ Glass         lit scene + opaque depth, reflection and transmission
   ├─ Outline       colour-traced ink (Classic look only)
   ├─ Motion blur   reprojection, opt-in / Camcorder                  [medium+]
   ├─ Grade         lens + CA, scene-linear WB, exposure, tone mapper (AgX /
@@ -94,17 +95,14 @@ Only the G-buffer has a depth attachment. Every fullscreen HDR, half-resolution,
 and LDR target is created with `depthBuffer: false`, because those passes never
 depth-test and sample the G-buffer depth texture instead.
 
-The MRT uses mixed precision without changing its shader contract: `gColor`
-stays `RGBA16F` because emissive panels deliberately exceed 1.0 and its alpha
-stores material IDs 0/1/2, while normalized view normals use `RGBA8`.
-G-buffer v2 adds a third `RGBA8` attachment (`gMaterial`: metalness, material
-AO, legacy gloss) and moves perceptual roughness into the normal alpha — 4
-more bytes per pixel; `render/capabilities.js` probes this exact layout for
-framebuffer completeness at boot. Sampled
-normals are renormalized by their consumers; the UNORM8 direction error is below
-0.38° and the attachment drops from eight to four bytes per render pixel. That
-saves 7.91 MiB at 1080p (31.64 MiB at 4K), plus G-buffer write and normal-sample
-bandwidth.
+At boot `render/capabilities.js` checks the mixed framebuffer. The default
+layout uses `R11F_G11F_B10F` for non-negative HDR albedo and emissive panels
+when the probe succeeds. The fallback uses `RGBA16F`. Normals and perceptual
+roughness use `RGBA8`. The second `RGBA8` stores metalness, material AO,
+legacy gloss and the material class. Its alpha bytes are 0 for surfaces, 85
+for emissives, 170 for actors and 255 for a cleared pixel. Consumers also
+check depth for empty pixels. The compact layout saves 4 B/pixel, or 31.64 MiB
+at 4K. Lighting, the glass blend and temporal history retain full precision.
 
 The raw AO target, raw shadow target, and bloom horizontal-blur target have
 disjoint lifetimes. `_effectScratchRTs` pools them by both storage class and
@@ -119,6 +117,31 @@ After bloom and composite have consumed the lighting result, the outline writes
 into `litRT`; the debug branch returns before that overwrite, so its lit channel
 still shows the true lighting output. Resize and disposal iterate unique scratch
 targets rather than the effect aliases.
+
+### Window light and reflections
+
+The second plane of the lamp texture stores window transmission in grid
+schema 3. Each edge uses two bits for joinery and three per direction for
+the strongest reachable lamp. A receiver stores the visible segments of one
+plane per axis. Streaming recomputes the affected same-floor halo before
+upload. The original fixture plane, light lists and gameplay queries are
+independent. The projected direction is an artistic choice. This accent
+approximates a bright room behind the glass and ends within two cell rows.
+
+The physical profiles can add local ceiling panel images to polished
+finishes. A reflected ray intersects the emitter plane and checks the
+corresponding fixture, floor owner and intervening grid partitions. High
+also searches the opaque depth buffer for nearby geometry, with up to 11
+steps and four refinements. Confidence falls at silhouettes, grazing hits,
+the screen boundary and the distance limit. Hidden objects and further
+reflections in other panes are unavailable to this screen-space pass.
+Both paths read the pre-composite lighting result and need no history.
+
+Auto uses a quarter of each axis for enabled shafts when the native short
+axis reaches 1080 pixels. All quarter-size shafts use the depth-aware filter.
+Auto keeps half size below that threshold. Explicit
+Half and Quarter are independent of render scale. The depth-aware blur
+borrows the corresponding bloom scratch target before bloom starts.
 
 ## The lamp field
 
@@ -364,8 +387,16 @@ level. Ultra retains
 silhouette batches at every distance, but still removes small decoration beyond
 ring 3.
 
-`ChunkManager` reclassifies residents only after a horizontal chunk transition,
+`ChunkManager` reclassifies rings after a horizontal chunk transition,
 profile change, or family change, and classifies new chunks as they mount.
+In Hotel the 4 mm strokes of raised room numbers occupy the end of the metal
+batch. Once per cell crossing, omit that suffix when the nearest horizontal
+distance from the player cell to the chunk is at least 18 m. A stroke at
+that distance spans 0.33 pixels at the centre of a 2160p view with 72°
+vertical FOV. The brass plate, handles, door and other hardware keep the
+existing detail profile. Changing the instance count updates the shadow
+revision and the path tracer's chunk signature. The buffers and full
+bounding sphere stay resident.
 `render-coupling.test.js` locks the profile boundaries to the analytic fog:
 default decoration reduction starts only after fog dominates, and silhouette
 removal starts only where fog is effectively opaque.
@@ -419,14 +450,12 @@ or atrium, with a quarter-round strip at `WALL_BEVEL`
 
 ### Low-activity cadence
 
-The title and pause phases continue receiving RAF callbacks, camera/flicker
-updates, and immediate input every display refresh, but submit the full deferred
-pipeline on a deadline capped at 30 FPS. This halves menu GPU work on 60 Hz
-displays and removes 75–79% on 120–144 Hz displays. Gameplay, transitions,
-death effects and the F2 toolbox bypass the cap; the FPS monitor (backquote /
-Settings) does not, and reads the capped rate. Resize and settings changes invalidate the deadline so the next RAF always
-draws, and skipped callbacks deliberately retain the previous completed
-`renderer.info` aggregate.
+The title pan draws at up to 30 FPS for eight seconds. Pause draws for
+three seconds. Pending shaders and title streaming extend this interval so
+exposure can settle. The canvas then holds its last frame and the backdrop
+clock stops. Input and the FPS monitor stay live. Resize and setting changes
+invalidate the hold immediately. F2 draws every refresh. Live play,
+transitions and death use the saved frame limit, initially 60 FPS.
 
 ## Debug tooling (F2 → LIGHT tab)
 

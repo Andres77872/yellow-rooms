@@ -5,7 +5,7 @@ import { LOOK_CAMCORDER, LOOK_PROFILES } from '../lookProfile.js'
 
 function makeExposure() {
   const t = new THREE.Texture()
-  return new AutoExposure({ tLit: t, tColor: t, tDepth: t })
+  return new AutoExposure({ tLit: t, tMaterial: t, tDepth: t })
 }
 
 // Runs the adapt pass's spring block (the real GLSL text between the log2

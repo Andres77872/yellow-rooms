@@ -25,11 +25,11 @@ function visibleBelow(node, root) {
   return true
 }
 
-// Signature of what a chunk's record was built from: the detail tier and the
-// furniture batch both swap child meshes in place.
+// The detail tier, furniture and raised hotel numerals can all change a
+// resident chunk's visible geometry in place.
 export function chunkSignature(chunk) {
   return [chunk.group.id, chunk.renderDetail, chunk.bevelDetail, chunk.furnitureModelCount,
-    chunk.renderParts?.furniture?.id, chunk.group.children.length].join('|')
+    chunk.renderParts?.furniture?.id, chunk.renderParts?.hardware?.count, chunk.group.children.length].join('|')
 }
 
 // A geometry attribute as a tightly packed Float32Array of `itemSize`

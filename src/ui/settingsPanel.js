@@ -10,9 +10,11 @@ import {
   dynamicResEnabled,
 } from '../core/Settings.js'
 import { allowsInk, blurBlock, usesSignal } from '../render/lookAccess.js'
-import { LOOK_ORDER, LOOK_PROFILES } from '../render/lookProfile.js'
+import { LOOK_ORDER, LOOK_PROFILES, SHADING_PBR } from '../render/lookProfile.js'
 import {
   PRESET_CHOICES,
+  REFLECTION_QUALITY,
+  SHAFT_RESOLUTIONS,
   TIER_ORDER,
   WORLD_DETAIL_ORDER,
 } from '../core/graphics.js'
@@ -50,9 +52,8 @@ const noiseOpts = NOISE_MODES.map((n) => `<option value="${n}">${n.toUpperCase()
 const frameLimitLabel = (v) => (v === 'off' ? 'OFF' : v === 'half' ? '½ REFRESH' : `${v} FPS`)
 const frameLimitOpts = FRAME_LIMITS.map((v) => `<option value="${v}">${frameLimitLabel(v)}</option>`).join('')
 const FRAME_LIMIT_HINT =
-  'Caps how often the game draws while you play. Lower = less GPU load, heat and power; ' +
-  'the image itself is unchanged. ½ REFRESH stays evenly paced on any display; ' +
-  'a fixed rate is smoothest when it divides your refresh rate.'
+  '60 FPS saves power on fast displays. ½ REFRESH draws on every second refresh. ' +
+  'For even pacing, choose a rate that divides the display refresh rate.'
 const FPS_MONITOR_LABELS = { off: 'OFF', fps: 'FPS', stats: 'FPS + STATS' }
 const fpsMonitorOpts = FPS_MONITOR_MODES
   .map((m) => `<option value="${m}">${FPS_MONITOR_LABELS[m]}</option>`)
@@ -127,6 +128,12 @@ export const SETTINGS_HTML = `
     <label>LAMP SHADOWS <select data-k="shadow">${shadowTierOpts}</select></label>
     <label>FLASHLIGHT SHADOWS <select data-k="flashq">${tierOpts}</select></label>
     <label>LIGHT SHAFTS <select data-k="volq">${tierOpts}</select></label>
+    <label title="Auto reduces the cost of filtered shafts on large displays without changing surface detail.">
+      SHAFT RESOLUTION <select data-k="volRes">${SHAFT_RESOLUTIONS.map(t => `<option value="${t}">${t.toUpperCase()}</option>`).join('')}</select></label>
+    <label title="Transmit light through nearby window frames and blinds.">
+      WINDOW LIGHT <input type="checkbox" data-k="windowLight"></label>
+    <label title="Local reflects light sources. High also reflects nearby geometry on glossy surfaces.">
+      REFLECTIONS <select data-k="reflections">${REFLECTION_QUALITY.map(t => `<option value="${t}">${t.toUpperCase()}</option>`).join('')}</select></label>
     <label>BLOOM <input type="checkbox" data-k="bloom"></label>
     <label>ANTI-ALIASING (FXAA) <input type="checkbox" data-k="fxaa"></label>
     <label>DYNAMIC RESOLUTION <input type="checkbox" data-k="dynres"></label>
@@ -174,6 +181,9 @@ const WIRE = [
   ['shadow', 'change', 'shadowQuality', (el) => el.value],
   ['flashq', 'change', 'flashShadowQuality', (el) => el.value],
   ['volq', 'change', 'volQuality', (el) => el.value],
+  ['volRes', 'change', 'volResolution', (el) => el.value],
+  ['windowLight', 'change', 'windowLight', (el) => el.checked],
+  ['reflections', 'change', 'reflectionQuality', (el) => el.value],
   ['dynres', 'change', 'dynamicRes', (el) => el.checked],
   ['mblur', 'change', 'motionBlur', (el) => el.checked],
   ['bloom', 'change', 'bloom', (el) => el.checked],
@@ -286,6 +296,12 @@ export class SettingsBlock {
     effective(this.el.mblur, 'motionBlur', blurBlock(look, s.get('cameraFx'), s.get('shadowQuality')))
     effective(this.el.fxaa, 'fxaa', usesSignal(look) && 'Camcorder uses its tape signal in place of FXAA.')
     effective(this.el.out, 'outline', !allowsInk(look) && 'Ink outline needs Classic.')
+    this.el.volRes.value = s.get('volResolution')
+    explain(this.el.volRes, s.get('volQuality') === 'off' && 'Shaft resolution needs light shafts.')
+    const classic = look?.shading !== SHADING_PBR
+    effective(this.el.windowLight, 'windowLight', classic && 'Window light is off in Classic.')
+    this.el.reflections.value = classic ? 'off' : s.get('reflectionQuality')
+    explain(this.el.reflections, classic && 'Surface reflections are off in Classic.')
     explain(this.el.dynres, this.el.dynres.title)
     this.el.bloom.checked = s.get('bloom')
     this.el.bob.checked = s.get('bob')

@@ -252,22 +252,26 @@ describe('experimental WebGPU path tracer setting', () => {
 describe('frame rate limit setting', () => {
   beforeEach(() => vi.unstubAllGlobals())
 
-  it('is off by default, so a fresh install keeps its display rate', () => {
-    expect(DEFAULTS.frameLimit).toBe('off')
+  it('caps fresh installs at 60 without overriding stored frame limits', () => {
+    expect(DEFAULTS.frameLimit).toBe(60)
     stubStorage()
-    expect(new Settings().get('frameLimit')).toBe('off')
+    expect(new Settings().get('frameLimit')).toBe(60)
+    for (const frameLimit of FRAME_LIMITS) {
+      stubStorage({ frameLimit })
+      expect(new Settings().get('frameLimit')).toBe(frameLimit)
+    }
   })
 
-  it('stores numbers as numbers and coerces anything else back to off', () => {
+  it('stores numbers as numbers and coerces invalid limits to the default', () => {
     const store = stubStorage()
     const s = new Settings()
     expect(s.set('frameLimit', 60)).toBe(60)
     expect(saved(store).frameLimit).toBe(60)
     expect(new Settings().get('frameLimit')).toBe(60)
     expect(s.set('frameLimit', 'half')).toBe('half')
-    expect(s.set('frameLimit', '60')).toBe('off') // the panel parses first
-    expect(s.set('frameLimit', 45)).toBe('off')
-    expect(s.set('frameLimit', 0)).toBe('off')
+    expect(s.set('frameLimit', '120')).toBe(60) // the panel parses first
+    expect(s.set('frameLimit', 45)).toBe(60)
+    expect(s.set('frameLimit', 0)).toBe(60)
     for (const v of FRAME_LIMITS) expect(s.set('frameLimit', v)).toBe(v)
   })
 

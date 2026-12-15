@@ -1,5 +1,6 @@
 import { DEPTH_PX, IGN, LAMP_ATT, VIEW_PROJ, VIEW_RECON, glslFloat } from './common.js'
 import { GRID_GLSL, GRID_UNIFORMS_GLSL } from './grid.js'
+import { WINDOW_AIR_GLSL } from './windows.js'
 import { LAMP_DATA_GLSL } from './lampData.js'
 import {
   CAPSULE_ENEMIES_MAX,
@@ -11,6 +12,7 @@ import {
   VOL_OCC_NEAR,
   VOL_OCC_FAR,
   VOL_CONTRIB_EPS,
+  VOL_DENSITY,
 } from '../../world/constants.js'
 import { LAMP_Y, PANEL_EQ_R } from '../../world/lightGrid/gridSpec.js'
 
@@ -106,6 +108,7 @@ export function volFrag({ haze = false } = {}) {
   ${VIEW_PROJ}
   ${DEPTH_PX}
   ${GRID_GLSL}
+  ${WINDOW_AIR_GLSL}
 
   // Henyey-Greenstein phase, normalised so the spherical average is ~1.
   float phaseHG(float cosT){
@@ -241,6 +244,8 @@ export function volFrag({ haze = false } = {}) {
     // texel and its fixtures (lamp texel + flicker each) instead of fetching
     // them again. Same values, so the image is unchanged.
     ivec3 mCell = ivec3(-99999);
+    ivec2 masks = ivec2(0);
+    float scatter = 0.0;
     bool mOwned = false;
     int mCount = 0;
     GridLight mL0, mL1, mL2, mL3;
@@ -265,6 +270,7 @@ export function volFrag({ haze = false } = {}) {
           mOwned = gridOwned(gx, gz, cy);
           mCount = 0;
           if (mOwned) {
+            if (uWindowColor.x > 0.0) masks = windowMasks(cell);
             uvec4 L = texelFetch(tGridList, gTexel(gx, gz, cy), 0);
             for (int k = 0; k < 4; k++) {
               if (k >= uMaxLights) break;
@@ -277,6 +283,7 @@ export function volFrag({ haze = false } = {}) {
         }
         if (mOwned) {
           gridSample = true;
+          if (masks != ivec2(0)) scatter += windowScatter(cell, masks, Sw, dirW) * trans * dt;
           bool traceStep = t < uTraceDist && (i - (i / uTraceEvery) * uTraceEvery) == 0;
           for (int k = 0; k < 4; k++) {
             if (k >= mCount) break;
@@ -344,6 +351,7 @@ export function volFrag({ haze = false } = {}) {
     }
     acc = acc * (uLampColor * uLampIntensity * uLampFlicker) + uFlashColor * (fl * uFlashIntensity);
     acc *= uDensity;
+    acc += uWindowColor * (scatter * uLampFlicker * uDensity / ${glslFloat(VOL_DENSITY)});
     outColor = vec4(acc, -P.z);
   }
 `

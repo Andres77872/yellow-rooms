@@ -15,7 +15,8 @@ export const OUTLINE_FRAG = /* glsl */ `
   in vec2 vUv;
   out vec4 outColor;
   uniform sampler2D tDiffuse;
-  uniform sampler2D tColor;      // G-buffer albedo+matID (ink persists on entities)
+  uniform sampler2D tColor;
+  uniform sampler2D tMaterial;   // class: ink persists on entities
   uniform sampler2D tNormal;
   uniform sampler2D tDepth;
   uniform mat4 uProjInverse;     // per-frame, matches the live camera
@@ -59,7 +60,8 @@ export const OUTLINE_FRAG = /* glsl */ `
     // Entities (matID 2) keep a crisp ink silhouette at ANY distance — a black
     // outline lingering in the haze long after the body melts is the point.
     vec4 g = texture(tColor, vUv);
-    bool entity = g.a > 1.5 && g.a < 2.5;
+    float matID = texture(tMaterial, vUv).a * 3.0;
+    bool entity = matID > 1.5 && matID < 2.5;
     float fade = entity ? 1.0 : distFade * fogT * uInkOpacity;
     float edge = clamp(
       smoothstep(uDepthThresh * 0.6, uDepthThresh * 1.4, dd) +

@@ -1,6 +1,7 @@
 import { CEL_BAND, IGN, LAMP_ATT, glslFloat } from './common.js'
 import { BRDF_GLSL } from './brdf.js'
 import { GRID_GLSL, GRID_UNIFORMS_GLSL } from './grid.js'
+import { WINDOW_SURFACE_GLSL } from './windows.js'
 import { LAMP_DATA_GLSL } from './lampData.js'
 import {
   CAPSULE_ENEMIES_MAX,
@@ -101,6 +102,7 @@ export function lightingFrag({
   uniform int uLampCount;        // legacy visible set (tLampData rows)
   uniform vec3 uLampColor;
   uniform float uLampIntensity;
+  uniform vec3 uRoomFill;
   uniform float uLampFlicker;    // per-frame fluorescent dip (1 = steady); driven by Engine
   uniform float uLampRange;
   uniform vec3 uAmbSky;          // family ambient, re-hued by the look (luminance kept)
@@ -123,6 +125,7 @@ export function lightingFrag({
   uniform float uSpecK;          // look: specular multiplier
   uniform float uLampAO;         // share of screen AO applied to direct light (legacy looks)
   uniform float uGridOn;
+  uniform int uReflections;
   uniform float uGI;             // look: cell-graph bounce strength
   uniform float uGIStencil;      // tier: 2x2 wall-aware GI stencil (else own cell)
   uniform float uCeilingLift;    // look: GI boost on down-facing surfaces
@@ -198,6 +201,7 @@ export function lightingFrag({
   ${CEL_BAND}
   ${BRDF_GLSL}
   ${GRID_GLSL}
+  ${pbr ? WINDOW_SURFACE_GLSL : ''}
   ${IGN}
   ${LAMP_ATT}
 
@@ -600,18 +604,19 @@ export function lightingFrag({
     if (depth >= 1.0) { outColor = vec4(fogCol, 1.0); return; }
 
     vec4 c = texture(tColor, vUv);
+    vec4 mTex = texture(tMaterial, vUv);
+    float matID = mTex.a * 3.0;
     float fog = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
 
     // Emissive surfaces (lamps, exit, signs) bypass lighting.
-    if (c.a > 0.5 && c.a < 1.5) {
+    if (matID > 0.5 && matID < 1.5) {
       outColor = vec4(mix(c.rgb, fogCol, fog), 1.0);
       return;
     }
-    bool entity = c.a > 1.5 && c.a < 2.5;
+    bool entity = matID > 1.5 && matID < 2.5;
 
     vec4 nTex = texture(tNormal, vUv);
     vec3 N = normalize(nTex.xyz * 2.0 - 1.0);
-    vec4 mTex = texture(tMaterial, vUv);
     vec3 V = -viewDir;
     float jitter = ign(gl_FragCoord.xy);
     sAlbedo = c.rgb;
@@ -929,6 +934,11 @@ export function lightingFrag({
 
     // Contact (legacy aggregate mask) and legacy AO on the direct term.
     vec3 lampScale = uLampColor * (uLampIntensity * uLampFlicker);
+    #ifdef SHADING_PBR
+      // Preserve headroom for warm transmitted light in pale tiled
+      // interiors. The hand-held light and the actors' fill stay separate.
+      if (!entity) lampScale *= uRoomFill;
+    #endif
     vec3 directScale = lampScale * contactAll * mix(1.0, ao, uLampAO);
 
     // --- World-space AO (crease x furniture box x capsule) ---------------------
@@ -991,6 +1001,9 @@ export function lightingFrag({
     float rimBase = pow(max(1.0 - max(dot(N, V), 0.0), 0.0), ${glslFloat(RIM_POW)});
     float rimGate = mix(1.0, clamp(aLit * 3.0, 0.0, 1.0), uRimLitGate);
     vec3 ambientRad = mix(uAmbGround, uAmbSky, hemi) * uHemi;
+    #ifdef SHADING_PBR
+      if (!entity) ambientRad *= uRoomFill;
+    #endif
 
     // --- Indirect light (GI cube + hemisphere) ------------------------------------
     vec3 indirect = vec3(0.0);
@@ -1095,6 +1108,13 @@ export function lightingFrag({
         col = mix(col, rad, uPathMode == 2 ? 1.0 : share);
       }
     }` : ''}
+    #ifdef SHADING_PBR
+      if (gridPixel && !entity && uWindowColor.x > 0.0) {
+        float pixelWidth = min(0.09, dist * uProjInverse[1][1] / float(textureSize(tDepth, 0).y));
+        col += windowLight(ivec3(gx, gz, gcy), Pw, Nw, sV, sAlbedo * (1.0 - sMetal), sRough, pixelWidth)
+          * (aoTot * uLampFlicker);
+      }
+    #endif
     if (uLightDebug > 0) {
       vec3 heat3 = vec3(0.0);
       if (uLightDebug == 1) {

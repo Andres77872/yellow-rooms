@@ -136,6 +136,9 @@ const IDLE_RENDER_INTERVAL_MS = 1000 / 30
 // build landing): the world behind the dimmed, blurred card is frozen, and
 // only the tube hum and the grain would still move.
 const PAUSE_SETTLE_MS = 3000
+// Let the opening pan establish the space, then keep its last frame while
+// the player reads the menu. Loading, setting changes and resizes wake it.
+const TITLE_SETTLE_MS = 8000
 // A frame-limit deadline counts as reached this early (at most 4 ms, a
 // quarter of the interval): rAF callbacks land with jitter, and a render
 // that waited for the next callback would lose a whole refresh.
@@ -281,7 +284,7 @@ export class Engine {
     this.husk = new Husk(scene, this.materials, this.geom, this.cm)
     this.enemies = [this.stalker, this.pursuer, this.husk]
 
-    this.deferred = new DeferredRenderer(renderer, scene, camera)
+    this.deferred = new DeferredRenderer(renderer, scene, camera, caps)
     // Window panes draw in the renderer's forward glass pass.
     // World-grid lighting: the ChunkManager's headless light lists and
     // cell-graph bounce become the renderer's GPU light source.
@@ -335,6 +338,9 @@ export class Engine {
     // packs belong to the boot milestone. Legacy families have none.
     this._packLoads = Object.create(null)
     this._assetsSettled = Promise.allSettled([furniture, enemies, this.ensureFamilyAssets(this.state.mapFamily)])
+    this._assetsSettled.then(() => {
+      if (!this._disposed && this.state.phase === Phase.TITLE) this._invalidateIdleRender()
+    })
     this._firstFrame = new Promise((resolve) => {
       this._onFirstFrame = resolve
     })
@@ -492,9 +498,7 @@ export class Engine {
         const gpu = !!this.deferred.frameTimer?.supported
         if (gpu !== this._drsGpu) {
           this._drsGpu = gpu
-          // The budget follows the mode (_configureDynamicResolution): gpu
-          // keeps 60 fps, raf the measured display rate.
-          this._drs.configure({ displayHz: gpu ? 60 : (this._displayHz ?? 60) })
+          this._configureFrameBudget()
         }
         this._drs.reset(performance.now())
         this._bench = null
@@ -548,7 +552,10 @@ export class Engine {
     // Measured at the current preset: normalise to 'high' by its cost weight.
     const at = toScore(median, 1)
     const score = at ? at / (PRESET_COST_WEIGHT[cur] ?? 1) : null
-    const { preset } = choosePreset({ score, cls: g.cls, viewportMP: mps, deviceMemory: globalThis.navigator?.deviceMemory })
+    const { preset } = choosePreset({
+      score, cls: g.cls, viewportMP: mps, deviceMemory: globalThis.navigator?.deviceMemory,
+      targetFps: this._autoTargetFps(),
+    })
     g.score = score
     saveGpuProfile(globalThis.localStorage, { key: g.key, score, preset, cls: g.cls, benchVersion: BENCH_VERSION })
     if (preset !== cur) {
@@ -586,6 +593,7 @@ export class Engine {
         score,
         cls,
         viewportMP: this._autoViewportMegapixels(),
+        targetFps: this._autoTargetFps(),
         deviceMemory: globalThis.navigator?.deviceMemory,
       }).preset
     }
@@ -811,7 +819,7 @@ export class Engine {
 
   _applyAllSettings() {
     // Applying the preset resolves every advanced graphics key together.
-    // Repeating that pass for its seven owned keys needlessly resizes the
+    // Repeating that pass for each owned key needlessly resizes the
     // backing canvas and revisits the complete deferred pipeline at boot/reset.
     for (const k of Object.keys(this.settings.data)) {
       if (!GRAPHICS_KEYS.includes(k)) this._runSetting(k, this.settings.get(k))
@@ -870,7 +878,7 @@ export class Engine {
       if (dynamicResEnabled(this.settings) !== !!this._drs) {
         this._configureDynamicResolution({ renderScale: this._renderScale })
         this._applyPixelRatio()
-        this.deferred.setSize()
+        this._resizeDeferred()
       }
     }
     else if (k === 'minimap') this.minimap.setVisible(v)
@@ -882,7 +890,9 @@ export class Engine {
     else if (k === 'frameLimit') {
       this._frameLimit = v
       this._nextFrameAt = null
-      this._drs?.configure({ targetFps: this._drsTargetFps() })
+      this._configureFrameBudget()
+      this._resetDynamicResolution()
+      this._retargetAutoPreset()
     }
     else if (k === 'preset') {
       // A named preset pins every advanced graphics key; 'custom' pins nothing
@@ -915,7 +925,7 @@ export class Engine {
     this._renderScale = q.renderScale
     this._configureDynamicResolution(q)
     this._applyPixelRatio()
-    this.deferred.setSize()
+    this._resizeDeferred()
     this.deferred.applyQuality(q)
     this.cm.setRenderDetailProfile(q.worldDetail)
     this._invalidateIdleRender()
@@ -1696,6 +1706,11 @@ export class Engine {
     return computeEffectivePixelRatio(w, h, dpr, MAX_DPR, 1)
   }
 
+  _resizeDeferred() {
+    const { w, h } = this._viewport()
+    this.deferred.setSize(this._drs ? Math.round(Math.min(w, h) * this._nativeRatio()) : null)
+  }
+
   // DRS ceiling (a fraction of native) for a preset render scale.
   _drsCeiling(renderScale) {
     const { w, h, dpr } = this._viewport()
@@ -1752,27 +1767,49 @@ export class Engine {
       this._drs = new DynamicResolution(params)
       this._drsGpu = !!this.deferred.setFrameTiming?.(true)
     }
-    // Only raf mode reads the display rate: its samples are rAF intervals,
-    // which a 30 Hz cap or a 50 Hz panel stretches. The GPU timer measures
-    // GPU load directly, so gpu mode keeps the 60 fps budget the benchmark
-    // chose presets against, and a low estimate can never lengthen it.
-    this._drs.configure({
-      ...params,
-      displayHz: this._drsGpu ? undefined : this._displayHz,
-      targetFps: this._drsTargetFps(),
-    })
+    this._drs.configure(params)
+    this._configureFrameBudget()
     this._drs.reset(performance.now(), { toCeiling: !resize })
     this._pinnedFor = 0
   }
 
-  // The DRS target under a frame limit: a capped frame may use the whole
-  // capped interval, and raf mode would otherwise read the cap's long
-  // intervals as an overloaded GPU and walk the scale to the floor. Limits
-  // at or above 60 fps keep the 60 fps budget the presets were chosen for.
+  _configureFrameBudget() {
+    const hz = this._displayHz ?? 60
+    this._drs?.configure({
+      displayHz: this._drsGpu ? Math.max(60, hz) : hz,
+      targetFps: this._drsTargetFps(),
+    })
+  }
+
+  // The GPU score measures work per pixel. A new frame budget can change
+  // which preset fits without invalidating that score or a manual choice.
+  _autoTargetFps() {
+    const lim = this._frameLimit ?? this.settings?.get('frameLimit')
+    const hz = this._displayHz ?? 60
+    if (lim === 'half') return hz / 2
+    return typeof lim === 'number' && lim > 0 ? Math.min(lim, Math.max(60, hz)) : 60
+  }
+
+  _retargetAutoPreset() {
+    const g = this.gpu
+    if (!this._drs || !g?.score || this._guardDropped || this.settings.get('preset') !== 'auto') return
+    const { preset } = choosePreset({
+      score: g.score, cls: g.cls, viewportMP: this._autoViewportMegapixels(),
+      deviceMemory: globalThis.navigator?.deviceMemory, targetFps: this._autoTargetFps(),
+    })
+    if (g.autoPreset === preset) return
+    g.autoPreset = preset
+    this._runSetting('preset', 'auto')
+    this.ui.setAutoPreset?.(preset)
+  }
+
+  // Without a GPU timer the p90 interval includes the longer of the two
+  // possible vsync gaps (three refreshes at 60 FPS on a 144 Hz panel).
   _drsTargetFps() {
     const lim = this._frameLimit
-    const fps = lim === 'half' ? (this._displayHz ?? 60) / 2 : typeof lim === 'number' ? lim : Infinity
-    return Math.min(60, fps)
+    const hz = this._displayHz ?? 60
+    if (!this._drsGpu && typeof lim === 'number' && lim > 0) return hz / Math.max(1, Math.ceil((hz - 1) / lim))
+    return this._autoTargetFps()
   }
 
   // Level load and unpause (the DynamicResolution contract): drop the
@@ -1785,18 +1822,18 @@ export class Engine {
   // Display refresh estimate for the raf-mode frame budget. The controller
   // reads rAF intervals there, so a 30 Hz Low Power Mode cap or a 50 Hz panel
   // read as a GPU over a 60 Hz budget and walked it to the floor. Measured
-  // only on the title and pause screens, and only on intervals that follow a
+  // on the title and pause screens or during limited play, on intervals after a
   // callback which submitted nothing: a rendered frame that costs more than a
   // refresh pushes the next callback out by a whole vsync, which on a slow
   // device made every interval ~33 ms and a 60 Hz panel read as 30 Hz. When
   // every callback renders (a 30 Hz cap, or a slow device), _shouldRender
   // skips one due render after DISPLAY_PROBE_STREAK in a row to make a clean
-  // interval. A low percentile errs high, which is harmless: the budget is
-  // 1000 / min(displayHz, 60), so a high reading leaves the 60 fps one.
+  // interval. The lower quartile avoids treating a stray skip as the panel rate.
   _trackDisplayRate(rafMs, phase, rendered) {
     const clean = this._renderStreak === 0
     this._renderStreak = rendered ? (this._renderStreak ?? 0) + 1 : 0
-    if (phase !== Phase.TITLE && phase !== Phase.PAUSED) return
+    const limited = phase === Phase.PLAYING && (this._frameLimit === 'half' || typeof this._frameLimit === 'number')
+    if (!limited && phase !== Phase.TITLE && phase !== Phase.PAUSED) return
     if (!clean) return
     if (!(rafMs > 2 && rafMs < 100)) return // first frame, background tab
     const r = (this._rafIntervals ??= [])
@@ -1811,12 +1848,10 @@ export class Engine {
     this._displayHz = hz
     // Chunk streaming sizes its per-frame budgets to the refresh interval.
     this.cm?.setDisplayRate?.(hz)
-    if (this._drs && !this._drsGpu) {
-      this._drs.configure({ displayHz: hz, targetFps: this._drsTargetFps() })
-      this._pinnedFor = 0
-    } else if (this._drs && this._frameLimit === 'half') {
-      // The ½ REFRESH target is a fraction of the rate just measured.
-      this._drs.configure({ targetFps: this._drsTargetFps() })
+    if (this._drs) {
+      this._configureFrameBudget()
+      this._resetDynamicResolution()
+      this._retargetAutoPreset()
     }
   }
 
@@ -1839,7 +1874,7 @@ export class Engine {
     this._hitch = false
     if (next !== null) {
       this._applyPixelRatio()
-      this.deferred.setSize()
+      this._resizeDeferred()
     }
     // In-session guard (P23): 10 s of live play in which the controller was
     // over budget AT its floor (starved: not CPU-bound, nothing left to
@@ -1864,7 +1899,7 @@ export class Engine {
         const cur = g.autoPreset
         g.autoPreset = order[i - 1]
         if (gpu) {
-          g.score = guardScore(g.score, cur, this._autoViewportMegapixels())
+          g.score = guardScore(g.score, cur, this._autoViewportMegapixels(), this._drsTargetFps())
           saveGpuProfile(globalThis.localStorage, { key: g.key, score: g.score, preset: g.autoPreset, cls: g.cls, benchVersion: BENCH_VERSION })
         }
         this._runSetting('preset', 'auto')
@@ -1888,7 +1923,7 @@ export class Engine {
     // or moving the window between monitors can change every input here.
     this._applyPixelRatio()
     this.renderer.setSize(innerWidth, innerHeight)
-    this.deferred.setSize()
+    this._resizeDeferred()
     this.debugMode.resize(innerWidth, innerHeight)
     this.minimap.resize()
     this._invalidateIdleRender()
@@ -1896,6 +1931,11 @@ export class Engine {
 
   _invalidateIdleRender() {
     this._idleRenderInvalidated = true
+  }
+
+  _idlePending(phase) {
+    return this.deferred?.lightingPending || (phase === Phase.TITLE &&
+      (this.cm?.queue?.length || this.cm?.lightGrid?.pending || this.cm?._furnitureStale))
   }
 
   // TITLE/PAUSED render on a deadline rather than a display-frame divisor, so
@@ -1918,16 +1958,14 @@ export class Engine {
       this._idleRenderPhase = phase
       this._idleRenderInvalidated = false
       this._nextIdleRenderAt = now + IDLE_RENDER_INTERVAL_MS
-      this._idleHoldAt = now + PAUSE_SETTLE_MS
+      this._idleHoldAt = now + (phase === Phase.TITLE ? TITLE_SETTLE_MS : PAUSE_SETTLE_MS)
       return true
     }
 
-    if (phase === Phase.PAUSED) {
-      // A lighting build still compiling will swap in: keep drawing until it
-      // has, and for the settle time after, so exposure re-adapts on screen.
-      if (this.deferred?.lightingPending) this._idleHoldAt = now + PAUSE_SETTLE_MS
-      else if (now >= this._idleHoldAt) return false
-    }
+    // Keep drawing until the last chunk / shader is ready, and allow the
+    // metering to settle before holding the canvas.
+    if (this._idlePending(phase)) this._idleHoldAt = Math.max(this._idleHoldAt, now + PAUSE_SETTLE_MS)
+    else if (now >= this._idleHoldAt) return false
 
     if (now < this._nextIdleRenderAt) return false
     // Display-rate probe: a due render waits one callback when the last few
@@ -1982,7 +2020,9 @@ export class Engine {
     this.pathTrace?.update(p)
     // Freeze the capture clock too, so grain and the tube hum stay put.
     const tracing = !!this.pathTrace?.active
-    if (!this.captureFrozen && !tracing) this._time += dt
+    const holding = (p === Phase.TITLE || p === Phase.PAUSED) && this._idleRenderPhase === p &&
+      !this._idleRenderInvalidated && !this.debugMode.active && now >= this._idleHoldAt && !this._idlePending(p)
+    if (!this.captureFrozen && !tracing && !holding) this._time += dt
     const frozen = (this.debugMode.active && this.debugMode.freeze) || this.captureFrozen || tracing
 
     if (frozen) {
@@ -2016,8 +2056,8 @@ export class Engine {
         }
         this._advance()
       }
-    } else {
-      // TITLE / PAUSED: keep the world rendering behind the overlay.
+    } else if (!holding) {
+      // TITLE / PAUSED: only advance the backdrop while it is live.
       if (p === Phase.TITLE) {
         this._titleYaw += dt * 0.06
         const sp = this._spawn

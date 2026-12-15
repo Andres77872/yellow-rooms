@@ -693,6 +693,20 @@ twelve `MAP_PALETTES` look palettes that those documents name in
 
 ## Performance model
 
+Poolrooms can prepare a full three-storey tile in a module worker ahead of
+the player. On an idle streaming frame, movement selects the leading strip
+one chunk beyond the load radius. The worker transfers only privately baked
+rasters. At most one request is pending. A matching result enters the
+existing bounded tile cache after its descriptors are frozen again.
+Restart, configuration and seed changes discard stale results. A foreground
+miss still builds immediately and wins any race with the worker.
+
+The light grid indexes lit fixtures and ceiling openings by chunk. Jobs
+gather only the intersecting halo, in floor, row and column order. The
+direct-light rows and three bounce iterations yield at budget boundaries.
+One private scratch rectangle holds the intermediate results until the
+complete bounce can be published. Mapping changes discard that scratch.
+
 Chunk builds are synchronous on the main thread, amortized at
 `MAX_BUILDS_PER_FRAME` (4) by `ChunkManager.update`, with a 4 ms elapsed-time
 check after each indivisible build so a slow slice cannot be followed by three

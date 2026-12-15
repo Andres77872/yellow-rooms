@@ -8,6 +8,10 @@ import {
   ZONE_CIRC,
   ZONE_EDGE_E,
   ZONE_EDGE_W,
+  ZONE_GUTTER_X,
+  ZONE_GUTTER_Z,
+  ZONE_SEWER,
+  ZONE_WASHABLE,
   ZONE_HALL,
   ZONE_LAYER_MASK,
   ZONE_MAP_SIZE,
@@ -35,6 +39,9 @@ import {
   CELL_STAIR,
   MAP_FAMILY_HOTEL,
   MAP_FAMILY_OFFICE,
+  SEWER_DIR_NORTH,
+  SEWER_DIR_WEST,
+  SEWER_MODULE_DRY_STRETCH,
   SPACE_CLASS_CIRCULATION,
   SPACE_CLASS_ROOM,
   SPACE_ROLE_BATHROOM,
@@ -228,9 +235,24 @@ describe('chunk zone maps', () => {
     // The lamp cell carries the fixture bit; its neighbour does not.
     expect(texel(2, 2)[3] & 128).toBe(128)
     expect(texel(3, 2)[3] & 128).toBe(0)
+    expect(texel(7, 4)[1] & ~ZONE_LAYER_MASK).toBe(ZONE_WASHABLE)
+    expect(texel(2, 4)[1] & ~ZONE_LAYER_MASK).toBe(0)
     // Without a neighbour the halo repeats the nearest own cell.
     expect(texel(-1, 4)).toEqual(texel(0, 4))
     expect(texel(CHUNK, 4).slice(1)).toEqual(texel(CHUNK - 1, 4).slice(1))
+  })
+
+  it('aligns moisture with gutter directions while preserving dry stretches and layer indices', () => {
+    const d = new ChunkData(0, 0, 0, 0)
+    const set = worldSurfaceSet('sewer', 13)
+    const base = texelOf(buildSurfaceZoneMap(d, set))
+    d.sewerDescriptor = { trunkCount: 3, modules: [
+      { lx: 3, lz: 4, dir: SEWER_DIR_WEST }, { lx: 4, lz: 4, dir: SEWER_DIR_NORTH },
+      { lx: 5, lz: 4, dir: SEWER_DIR_NORTH, kind: SEWER_MODULE_DRY_STRETCH },
+    ] }
+    const wet = texelOf(buildSurfaceZoneMap(d, set))
+    expect([3, 4, 5, 6].map(x => wet(x, 4)[1] & ~ZONE_LAYER_MASK)).toEqual([ZONE_GUTTER_X, ZONE_GUTTER_Z, 0, ZONE_SEWER])
+    for (const x of [3, 4, 5, 6]) expect(wet(x, 4)[1] & ZONE_LAYER_MASK).toBe(base(x, 4)[1] & ZONE_LAYER_MASK)
   })
 
   it('flags a floor change on both sides of the edge, and nowhere else', () => {

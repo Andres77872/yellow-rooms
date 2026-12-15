@@ -84,6 +84,14 @@ describe('capability probe', () => {
     expect(targets.at(-1)).toBe(null) // restored
     gl.checkFramebufferStatus.mockReturnValue(0x8cd5)
     expect(probeDeferredSupport(renderer).ok).toBe(true)
+    gl.R11F_G11F_B10F = 0x8c3a
+    gl.UNSIGNED_INT_10F_11F_11F_REV = 0x8c3b
+    gl.checkFramebufferStatus.mockReturnValueOnce(0x8cd5).mockReturnValueOnce(0x8cd6)
+    expect(probeDeferredSupport(renderer)).toMatchObject({ ok: true, packedHDR: false })
+    expect(probeDeferredSupport(renderer)).toMatchObject({ ok: true, packedHDR: true })
+    expect(targets.at(-3).textures[0].type).toBe(THREE.UnsignedInt101111Type)
+    expect(targets.at(-3).textures.slice(1).every(t => t.type === THREE.UnsignedByteType)).toBe(true)
+    expect(targets.at(-1)).toBe(null)
   })
 })
 

@@ -17,7 +17,7 @@ export const DEBUG_VIEW_FRAG = /* glsl */ `
   void main(){
     vec3 o;
     if (uMode == 1)      o = texture(tColor, vUv).rgb;            // albedo (linear)
-    else if (uMode == 2) o = vec3(texture(tColor, vUv).a * 0.5); // matID {0,1,2}->{0,.5,1}
+    else if (uMode == 2) o = vec3(texture(tMaterial, vUv).a * 1.5); // matID {0,1,2}->{0,.5,1}
     else if (uMode == 3) o = texture(tNormal, vUv).rgb;          // encoded view normal
     else if (uMode == 4) {                                       // linearized depth
       float d = texture(tDepth, vUv).x;

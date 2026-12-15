@@ -310,6 +310,51 @@ export function surfaceDetailTexture(albedo, spec) {
   return tex
 }
 
+// Pigment is not relief. A painted stripe or dark checker has exactly the
+// same glaze as its pale neighbour. Work in the painters' 256-unit space
+// and precompute each axis, including the half-tile running bond. This
+// also skips readback and the luminance + blur scratch for regular tiles.
+function glazedDetail(size, spec, style) {
+  const subway = spec.style === 'subway'
+  const terrazzo = spec.style === 'terrazzo'
+  const vinyl = spec.style === 'vct' || spec.style === 'checker'
+  const large = spec.style === 'tile'
+  const cols = terrazzo ? spec.bays ?? 1 : spec.tiles ?? (large ? 2 : spec.style === 'vct' ? 10 : vinyl ? 8 : 16)
+  const width = DESIGN / cols
+  const height = subway ? 8 : width
+  const inset = vinyl ? 0.5 : large ? 1.5 : subway || terrazzo ? 0.8 : 0.9
+  const slope = vinyl || terrazzo ? 0.028 : large ? 0.095 : subway ? 0.135 : 0.12
+  const axis = (pitch, offset) => {
+    const values = new Float32Array(size * 2)
+    for (let i = 0; i < size; i++) {
+      const local = ((i + 0.5) * DESIGN / size + offset) % pitch
+      const dist = Math.min(local, pitch - local)
+      const bevel = Math.max(0, 1 - Math.abs(dist - inset - 0.35) / 1.45)
+      values[i * 2] = (local < pitch * 0.5 ? -1 : 1) * slope * bevel
+      values[i * 2 + 1] = Math.min(1, Math.max(0, inset + 0.65 - dist))
+    }
+    return values
+  }
+  const straight = axis(width, 0)
+  const shifted = subway ? axis(width, width * 0.5) : straight
+  const rows = subway ? axis(height, 0) : straight
+  const data = new Uint8Array(size * size * 4)
+  const face = style.roughness - 0.035
+  for (let y = 0; y < size; y++) {
+    const offset = Math.floor((y + 0.5) * DESIGN / (size * height)) & 1
+    const colsAt = offset ? shifted : straight
+    for (let x = 0; x < size; x++) {
+      const o = (y * size + x) * 4
+      const grout = Math.max(colsAt[x * 2 + 1], rows[y * 2 + 1])
+      data[o] = 128 + colsAt[x * 2] * 127.5
+      data[o + 1] = 128 + rows[y * 2] * 127.5
+      data[o + 2] = (face + style.lowRoughness * grout * 0.82) * 255 + 0.5
+      data[o + 3] = (1 - style.cavity * grout * 0.7) * 255 + 0.5
+    }
+  }
+  return data
+}
+
 // The detail texels of one painted surface canvas (RGBA8, rows bottom-up).
 // Kernel radii and the height-to-slope gain scale with the canvas size, so a
 // 512 canvas yields the same physical relief as the 256 design.
@@ -318,6 +363,10 @@ export function surfaceDetailData(src, spec, pixels = null) {
   const ctx = src?.getContext?.('2d')
   if (!size || !ctx) return null
   const style = surfaceStyle(spec?.style)
+  if ((spec?.style === 'mosaic' && spec.shape !== 'hex') || spec?.style === 'subway' ||
+      (spec?.style === 'tile' && spec.grout) || spec?.style === 'vct' || spec?.style === 'checker' || spec?.style === 'terrazzo') {
+    return glazedDetail(size, spec, style)
+  }
   const px = pixels ?? ctx.getImageData(0, 0, size, size).data
   const n = size * size
   const scale = size / DESIGN

@@ -43,6 +43,10 @@ function signature(engine) {
   return {
     version: 1, build: import.meta.url.split('/').at(-1), backend: 'webgl2',
     backing: [d.gBuffer?.width ?? 0, d.gBuffer?.height ?? 0],
+    shaftScale: d.volUniforms?.uScale.value ?? null,
+    packedHDR: !!d.packedHDR,
+    reflections: d.quality?.reflectionQuality ?? null,
+    windowLight: !!d.quality?.windowLight,
     landmarks: !!engine.materials?.carpet?.defines?.LANDMARK_TRIAL,
     controls: ['look', 'cameraFx', 'sensor', 'noise', 'motionBlur', 'outline', 'dynamicRes', 'pathTracer', 'surfaceDetail', 'decalDetail']
       .map(k => engine.settings.get(k) ?? null),

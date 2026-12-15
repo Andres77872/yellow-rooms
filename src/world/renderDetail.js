@@ -1,3 +1,5 @@
+import { CHUNK } from './constants.js'
+
 // World-geometry detail is deliberately independent from chunk visibility.
 // A streamed structure slice remains visible as one continuous volume; only
 // its decorative child batches become cheaper as the horizontal chunk ring
@@ -77,4 +79,18 @@ export const BEVEL_DETAIL_RING = 1
 export function bevelDetailForChunk(playerCx, playerCz, chunkCx, chunkCz) {
   const ring = Math.max(Math.abs(chunkCx - playerCx), Math.abs(chunkCz - playerCz))
   return ring <= BEVEL_DETAIL_RING
+}
+
+// Hotel digits have 4 mm strokes. At 18 m a stroke spans 0.33 px at the
+// centre of a 2160p, 72° view. Use the minimum horizontal separation of the
+// whole eye cell and the whole destination chunk, including across storeys.
+// Quantising to the cell gives the same result after a replay or teleport.
+const HOTEL_DIGIT_RANGE_CELLS = 6
+
+export function roomDigitsForChunk(cellX, cellZ, cx, cz) {
+  const x = cx * CHUNK
+  const z = cz * CHUNK
+  const dx = Math.max(0, x - cellX - 1, cellX - (x + CHUNK))
+  const dz = Math.max(0, z - cellZ - 1, cellZ - (z + CHUNK))
+  return dx * dx + dz * dz < HOTEL_DIGIT_RANGE_CELLS ** 2
 }

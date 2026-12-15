@@ -44,6 +44,7 @@ const SNAPSHOT_FRAG = /* glsl */ `
   uniform mat4 uCamToWorld;
   uniform sampler2D tDepth;
   uniform sampler2D tColor;
+  uniform sampler2D tMaterial;
   uniform mat4 uProjInverse;
   uniform vec2 uTraceSize;
   ${DEPTH_PX}
@@ -56,7 +57,7 @@ const SNAPSHOT_FRAG = /* glsl */ `
     vec4 c = texelFetch(tColor, px, 0);
     outGuide = vec4(0.0);
     // Sky, emissives and entities never take traced light.
-    if (d >= 1.0 || c.a > 0.5) { outColor = vec4(0.0, 0.0, 0.0, -1.0); return; }
+    if (d >= 1.0 || texelFetch(tMaterial, px, 0).a != 0.0) { outColor = vec4(0.0, 0.0, 0.0, -1.0); return; }
     vec3 N = normalize(mat3(uCamToWorld) * (texelFetch(tNormal, px, 0).xyz * 2.0 - 1.0));
     outGuide = vec4(N * 0.5 + 0.5, 1.0);
     // The tracer's radiance averages its jittered rays over the whole trace
@@ -71,7 +72,7 @@ const SNAPSHOT_FRAG = /* glsl */ `
         ivec2 q = clamp(ivec2((t + f) * scale), ivec2(0), fs - 1);
         if (texelFetch(tDepth, q, 0).x >= 1.0) continue;
         vec4 s = texelFetch(tColor, q, 0);
-        if (s.a > 0.5) continue;
+        if (texelFetch(tMaterial, q, 0).a != 0.0) continue;
         sum += s.rgb;
         n += 1.0;
       }
@@ -163,7 +164,7 @@ const ACCUMULATE_FRAG = /* glsl */ `
   layout(location=0) out vec4 outColor;
   layout(location=1) out vec4 outGuide;
   uniform sampler2D tDepth;
-  uniform sampler2D tColor;
+  uniform sampler2D tMaterial;
   uniform sampler2D tNormal;
   uniform sampler2D tLight;
   uniform sampler2D tTraceGuide;
@@ -230,7 +231,7 @@ const ACCUMULATE_FRAG = /* glsl */ `
     outColor = vec4(0.0, 0.0, 0.0, -1.0);
     outGuide = vec4(0.0);
     ivec2 px = ivec2(gl_FragCoord.xy);
-    if (texelFetch(tDepth, px, 0).x >= 1.0 || texelFetch(tColor, px, 0).a > 0.5) return;
+    if (texelFetch(tDepth, px, 0).x >= 1.0 || texelFetch(tMaterial, px, 0).a != 0.0) return;
     vec3 Pw = (uCamToWorld * vec4(viewPosPx(px, textureSize(tDepth, 0)), 1.0)).xyz;
     vec3 N = normalize(mat3(uCamToWorld) * (texelFetch(tNormal, px, 0).xyz * 2.0 - 1.0));
     vec2 uv, range, unused;
@@ -321,6 +322,7 @@ export class PathTraceBlend {
     this.snapUniforms = {
       tDepth: { value: null },
       tColor: { value: null },
+      tMaterial: { value: null },
       uProjInverse: { value: new THREE.Matrix4() },
       tNormal: { value: null },
       uCamToWorld: { value: new THREE.Matrix4() },
@@ -330,7 +332,7 @@ export class PathTraceBlend {
     this.atrousUniforms = { tIn: { value: null }, tGuide: { value: null }, uStep: { value: 1 } }
     this.accumUniforms = {
       tDepth: { value: null },
-      tColor: { value: null },
+      tMaterial: { value: null },
       tLight: { value: null },
       tTraceGuide: { value: null },
       tHistGuide: { value: null },
@@ -524,7 +526,7 @@ export class PathTraceBlend {
       const a = this.accumUniforms
       const out = this.histRTs[1 - this._hist]
       a.tDepth.value = deferred.depthTex
-      a.tColor.value = deferred.gColor
+      a.tMaterial.value = deferred.gMaterial
       a.tNormal.value = deferred.gNormal
       a.tHist.value = this.histRTs[this._hist].texture
       a.tHistGuide.value = this.histRTs[this._hist].textures[1]
@@ -556,6 +558,7 @@ export class PathTraceBlend {
       const su = this.snapUniforms
       su.tDepth.value = deferred.depthTex
       su.tColor.value = deferred.gColor
+      su.tMaterial.value = deferred.gMaterial
       su.tNormal.value = deferred.gNormal
       su.uCamToWorld.value.copy(cam.matrixWorld)
       su.uProjInverse.value.copy(deferred._projInv)

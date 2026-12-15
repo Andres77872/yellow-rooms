@@ -4,6 +4,10 @@ import { DeferredRenderer } from '../DeferredRenderer.js'
 import { GRAPHICS_PRESETS, PRESET_ORDER, SHADOW_TIERS, TIER_ORDER, resolveGraphics } from '../../core/graphics.js'
 import { LOOK_ORDER } from '../lookProfile.js'
 import { familyPalette } from '../../world/familyPalette.js'
+import { LightGrid } from '../../world/lightGrid/LightGrid.js'
+import { ChunkData } from '../../world/ChunkData.js'
+import { WALL_WINDOW } from '../../world/mapTypes.js'
+import { createGlassMaterial } from '../glassMaterial.js'
 
 // Quality-tier invariants (engine-improvement chapter 14 P4): tiers remove
 // occlusion and shadow DETAIL, never light energy or mood. Everything that
@@ -51,6 +55,52 @@ function mood(d) {
 }
 
 describe('quality tiers never change the mood', () => {
+  it('shares the window plane, time and reflection controls across surfaces, shafts and glass', () => {
+    const d = makeDeferred()
+    const grid = new LightGrid()
+    const room = new ChunkData(0, 0, 0, 0)
+    room.setV(5, 2, 1, undefined, WALL_WINDOW)
+    room.lamps.push({ lx: 4, lz: 2, lit: true })
+    grid.addChunk(room)
+    const glass = createGlassMaterial()
+    d.setGlassMaterial(glass)
+    d.bindLightGrid(grid)
+    d.applyPalette(familyPalette('poolrooms'))
+    d.setLook('semiRealistic')
+    for (const [preset, value] of [['low', 0], ['medium', 1], ['high', 2], ['ultra', 2], ['cinematic', 2]]) {
+      d.applyQuality(presetQuality(preset))
+      d._updateFrame()
+      expect(d.compositeUniforms.uReflections.value).toBe(value)
+      expect(glass.uniforms.uReflections.value).toBe(value)
+      expect(d.volUniforms.uWindowColor.value.x).toBeGreaterThan(0)
+      expect(glass.uniforms.uWindowColor).toBe(d.lightUniforms.uWindowColor)
+      expect(glass.uniforms.tGridLamp.value.image.data).toBe(grid.lampAtlas)
+      expect(d.compositeUniforms.uBadStrobe).toBe(glass.uniforms.uBadStrobe)
+    }
+    const q = presetQuality('high')
+    d.applyQuality(q)
+    const program = d.lightQuad.material
+    const fill = d.lightUniforms.uRoomFill.value.clone()
+    d.applyQuality({ ...q, windowLight: false, reflectionQuality: 'off' })
+    d._updateFrame()
+    expect(d.lightQuad.material).toBe(program)
+    expect(d.lightUniforms.uWindowColor.value.length()).toBe(0)
+    expect(d.lightUniforms.uRoomFill.value).toEqual(fill)
+    expect(d.compositeUniforms.uReflections.value).toBe(0)
+    d.applyQuality(q)
+    d.setLook('classic')
+    d._updateFrame()
+    expect(glass.uniforms.uWindowColor.value.length()).toBe(0)
+    expect(glass.uniforms.uReflections.value).toBe(0)
+    d.setLook('semiRealistic')
+    d.bindLightGrid(null)
+    d._updateFrame()
+    expect(d.volUniforms.uWindowColor.value.length()).toBe(0)
+    expect(glass.uniforms.uGridOn.value).toBe(0)
+    glass.dispose()
+    d.dispose()
+  })
+
   it('keeps GI, bloom energy, exposure, grade, fog, the torch cone and analytic AO across presets', () => {
     for (const look of LOOK_ORDER) {
       const d = makeDeferred()

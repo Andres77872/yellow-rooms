@@ -50,6 +50,8 @@ export const PRESET_ORDER = ['low', 'medium', 'high', 'ultra', 'cinematic']
 // 'auto' resolves per device (render/gpuProfile.js); 'custom' pins nothing.
 export const PRESET_CHOICES = ['auto', ...PRESET_ORDER, 'custom']
 export const TIER_ORDER = ['off', 'low', 'medium', 'high', 'ultra']
+export const SHAFT_RESOLUTIONS = ['auto', 'half', 'quarter']
+export const REFLECTION_QUALITY = ['off', 'local', 'high']
 export const WORLD_DETAIL_ORDER = RENDER_DETAIL_PROFILE_NAMES
 export const tierRank = (t) => Math.max(0, TIER_ORDER.indexOf(t))
 
@@ -187,22 +189,27 @@ const CINEMATIC = Object.freeze({
 export const GRAPHICS_PRESETS = Object.freeze({
   low: Object.freeze({
     renderScale: 0.75, worldDetail: 'low', aoQuality: 'off', shadowQuality: 'low',
+    volResolution: 'auto', reflectionQuality: 'off', windowLight: true,
     flashShadowQuality: 'low', volQuality: 'off', bloom: true, fxaa: true,
   }),
   medium: Object.freeze({
     renderScale: 1, worldDetail: 'medium', aoQuality: 'low', shadowQuality: 'medium',
+    volResolution: 'auto', reflectionQuality: 'local', windowLight: true,
     flashShadowQuality: 'medium', volQuality: 'low', bloom: true, fxaa: true,
   }),
   high: Object.freeze({
     renderScale: 1, worldDetail: 'high', aoQuality: 'high', shadowQuality: 'high',
+    volResolution: 'auto', reflectionQuality: 'high', windowLight: true,
     flashShadowQuality: 'high', volQuality: 'high', bloom: true, fxaa: true,
   }),
   ultra: Object.freeze({
     renderScale: 1, worldDetail: 'ultra', aoQuality: 'ultra', shadowQuality: 'ultra',
+    volResolution: 'auto', reflectionQuality: 'high', windowLight: true,
     flashShadowQuality: 'ultra', volQuality: 'ultra', bloom: true, fxaa: true,
   }),
   cinematic: Object.freeze({
     renderScale: 1, worldDetail: 'ultra', aoQuality: 'ultra', shadowQuality: 'ultra',
+    volResolution: 'half', reflectionQuality: 'high', windowLight: true,
     flashShadowQuality: 'ultra', volQuality: 'ultra', bloom: true, fxaa: true,
   }),
 })
@@ -281,6 +288,7 @@ export function resolveGraphics(settings, { maxTextureSize = 4096 } = {}) {
   const vol = {
     ...v,
     tier: volTier,
+    resolution: SHAFT_RESOLUTIONS.includes(settings.get('volResolution')) ? settings.get('volResolution') : 'auto',
     steps: clampInt(v.steps, 1, VOL_STEPS_MAX),
     lights: clampInt(v.lights, 1, VOL_LIGHTS_MAX),
     nearSteps: clampInt(v.nearSteps, 0, VOL_NEAR_STEPS_MAX),
@@ -299,6 +307,9 @@ export function resolveGraphics(settings, { maxTextureSize = 4096 } = {}) {
     shadow,
     flash,
     vol,
+    reflectionQuality: REFLECTION_QUALITY.includes(settings.get('reflectionQuality'))
+      ? settings.get('reflectionQuality') : 'local',
+    windowLight: settings.get('windowLight') !== false,
     bloom,
     // The eighth-res bloom tail rides the light-shaft tier: both are the
     // "atmosphere" post, and low/medium fold its weight into the wide veil.

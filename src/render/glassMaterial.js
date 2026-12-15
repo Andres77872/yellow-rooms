@@ -1,6 +1,9 @@
 import * as THREE from 'three'
 import { LAYER_H } from '../world/constants.js'
 import { glslFloat } from './shaders/common.js'
+import { PANEL_IMAGE_GLSL } from './shaders/panelImage.js'
+import { PANE_GLSL } from './shaders/windows.js'
+import { REFLECTION_GLSL } from './shaders/reflections.js'
 import { GLASS_CLEAR, GLASS_CRACKED, GLASS_DIRTY, GLASS_FROSTED, GLASS_LAYER, GLASS_TAPED, GLASS_WIRED } from '../world/glassKinds.js'
 
 // Window glass (forward pass; DeferredRenderer._renderGlass).
@@ -15,9 +18,8 @@ import { GLASS_CLEAR, GLASS_CRACKED, GLASS_DIRTY, GLASS_FROSTED, GLASS_LAYER, GL
 //
 // What a pane adds over the bare aperture it used to be:
 //   * Schlick Fresnel reflection of the lit room: the reflected ray is
-//     probed a fixed 2.5 m out and looked up in the lit buffer when it lands
-//     on screen (grazing views down a gallery, where glass reflects most),
-//     else the family's ambient — cheap, and it reads as glass at once;
+//     intersected with scene depth at High. The family's ambient and
+//     visible ceiling panels remain when the hit leaves the screen;
 //   * per-pane grime from instanceColor (x kind, y seed, z dirt): dust
 //     settling toward the sill, wipe arcs, handprints on dirty panes;
 //   * pane kinds — clear, dirty, frosted privacy glass (a blurred view of
@@ -65,6 +67,7 @@ const VERT = /* glsl */ `
 
 const FRAG = /* glsl */ `
   precision highp float;
+  precision highp int;
   in vec3 vWorldPos;
   in vec3 vNormal;
   in vec2 vPane;
@@ -84,9 +87,10 @@ const FRAG = /* glsl */ `
   // The lit pass's compact view-space lamp set (shaders/lampData.js).
   uniform highp sampler2D tLampData;
   uniform int uLampCount;
-  uniform vec3 uLampColor;
-  uniform float uLampFlicker;
-  uniform float uLampGlow;
+  uniform int uReflections;
+  ${PANEL_IMAGE_GLSL}
+  ${PANE_GLSL}
+  ${REFLECTION_GLSL}
 
   float gh(vec2 p){
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -125,15 +129,21 @@ const FRAG = /* glsl */ `
     float cosT = clamp(dot(N, V), 0.0, 1.0);
     float F = 0.04 + 0.96 * pow(1.0 - cosT, 5.0);
 
-    // Reflection: probe the reflected ray 2.5 m out in the lit buffer.
     vec3 R = reflect(-V, N);
-    vec4 clip = projectionMatrix * viewMatrix * vec4(vWorldPos + R * 2.5, 1.0);
     vec3 refl = uAmbient;
-    if (clip.w > 0.05) {
-      vec2 suv = clip.xy / clip.w * 0.5 + 0.5;
-      vec2 e = smoothstep(vec2(0.0), vec2(0.1), suv) * (1.0 - smoothstep(vec2(0.9), vec2(1.0), suv));
-      vec3 s = texture(tScene, clamp(suv, 0.0, 1.0)).rgb;
-      refl = mix(uAmbient, min(s, vec3(4.0)), e.x * e.y);
+    if (uReflections == 2) {
+      vec3 p = (viewMatrix * vec4(vWorldPos + 0.025 * N, 1.0)).xyz;
+      vec4 hit = traceReflection(tScene, p, mat3(viewMatrix) * R, projectionMatrix, 0.075 + 0.22 * dirt);
+      refl = mix(refl, hit.rgb, hit.a);
+    } else if (uReflections == 0) {
+      // Unmodified base glass for Classic and when enhancements are off.
+      vec4 clip = projectionMatrix * viewMatrix * vec4(vWorldPos + R * 2.5, 1.0);
+      if (clip.w > 0.05) {
+        vec2 suv = clip.xy / clip.w * 0.5 + 0.5;
+        vec2 e = smoothstep(vec2(0.0), vec2(0.1), suv) * (1.0 - smoothstep(vec2(0.9), vec2(1.0), suv));
+        vec3 s = textureLod(tScene, clamp(suv, 0.0, 1.0), 0.0).rgb;
+        refl = mix(uAmbient, min(s, vec3(4.0)), e.x * e.y);
+      }
     }
 
     // Fixture reflections: trace the reflected ray to each lit panel's
@@ -143,7 +153,10 @@ const FRAG = /* glsl */ `
     // grime film adds a faint halo around it.
     mat3 toWorld = transpose(mat3(viewMatrix));
     vec3 glints = vec3(0.0);
-    if (R.y > 0.02) {
+    if (uReflections > 0 && uGridOn > 0.5) {
+      glints = panelImage(vWorldPos + 0.035 * N, R, 0.045 + 0.09 * dirt);
+      refl += glints;
+    } else if (R.y > 0.02) {
       for (int i = 0; i < ${GLASS_LAMP_MAX}; i++) {
         if (i >= uLampCount) break;
         vec3 C = cameraPosition + toWorld * texelFetch(tLampData, ivec2(i, 0), 0).xyz;
@@ -159,8 +172,8 @@ const FRAG = /* glsl */ `
         float halo = (1.0 - smoothstep(0.0, 0.7, edge)) * step(0.0, edge) * 0.06 * (0.3 + dirt);
         glints += ch.rgb * ch.a * (image + halo);
       }
+      refl += glints * uLampColor * uLampFlicker * 3.0;
     }
-    refl += glints * uLampColor * uLampFlicker * uLampGlow;
 
     vec2 pane = vPane;
     vec2 local = vLocal;
@@ -251,6 +264,19 @@ const FRAG = /* glsl */ `
       a = mix(a, 0.92, wire);
     }
 
+    if (uWindowColor.x > 0.0 && abs(N.y) < 0.1) {
+      bool west = abs(N.x) > 0.9;
+      vec2 edge = vWorldPos.xz / G_CELL + (west ? vec2(0.5, 0.0) : vec2(0.0, 0.5));
+      ivec3 cell = ivec3(floor(edge), floor(vWorldPos.y / G_LAYER_H));
+      if (gridOwned(cell.x, cell.y, cell.z)) {
+        vec4 paneData = windowCell(cell);
+        float side = west ? sign(N.x) : sign(N.z);
+        float power = panePower(gByte(west ? paneData.r : paneData.g), side);
+        vec3 axis = normalize(vec3(-windowSlope.x, -0.15, side));
+        float glow = pow(max(0.0, dot(west ? V.zyx : V, axis)), 28.0);
+        col += uWindowColor * (power * (0.18 + glow * 1.6) * (0.4 + 1.6 * dust));
+      }
+    }
     float dist = length(cameraPosition - vWorldPos);
     float fog = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
     float keep = (1.0 - fog) * uStrength;
@@ -264,7 +290,15 @@ export function createGlassMaterial() {
     glslVersion: THREE.GLSL3,
     uniforms: {
       tDepth: { value: null },
+      tNormal: { value: null },
       tScene: { value: null },
+      tGridEdge: { value: null },
+      tGridLamp: { value: null },
+      uGridOn: { value: 0 },
+      uTime: { value: 0 },
+      uBadStrobe: { value: new THREE.Vector2(0, 1) },
+      uReflections: { value: 0 },
+      uWindowColor: { value: new THREE.Vector3() },
       uResolution: { value: new THREE.Vector2(1, 1) },
       uFogColor: { value: new THREE.Color(0, 0, 0) },
       uFogDensity: { value: 0 },

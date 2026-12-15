@@ -10,6 +10,7 @@ import {
   RENDER_DETAIL_REDUCED,
   RENDER_DETAIL_SHELL,
   normalizeRenderDetailLevel,
+  roomDigitsForChunk,
 } from './renderDetail.js'
 import { buildStairCells } from './structures/stairCells.js'
 import { validatedRuntimeStructure } from './structures/contract.js'
@@ -239,6 +240,19 @@ export class Chunk {
     if (p.exit) p.exit.visible = true
 
     this.renderDetail = next
+    return true
+  }
+
+  // The fixed prefix includes the plate, handle, hinges and spy-hole.
+  // Changing count preserves the full bounds and the original GPU buffers.
+  setRoomDigitDetail(cellX, cellZ) {
+    const metal = this.renderParts?.hardware
+    const fixed = metal?.userData?.fixedHardware
+    if (fixed == null) return false
+    const near = cellX == null || roomDigitsForChunk(cellX, cellZ, this.cx, this.cz)
+    const count = near ? metal.instanceMatrix.count : fixed
+    if (metal.count === count) return false
+    metal.count = count
     return true
   }
 

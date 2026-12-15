@@ -39,7 +39,9 @@ export class GridLightTextures {
     this.textures = {
       list: dataTexture(grid.list, GRID_W, GRID_H, THREE.RGBAIntegerFormat, THREE.UnsignedIntType, 'RGBA32UI'),
       edge: dataTexture(grid.edge, GRID_W, GRID_H, THREE.RGBAFormat, THREE.UnsignedByteType),
-      lamp: dataTexture(grid.lamp, GRID_W, GRID_H, THREE.RGBAFormat, THREE.UnsignedByteType),
+      // Two stacked RGBA8 planes share one sampler, including on the
+      // PCSS + path tracing variant. 2 * GRID_H fits WebGL2's 2048 minimum.
+      lamp: dataTexture(grid.lampAtlas, GRID_W, GRID_H * 2, THREE.RGBAFormat, THREE.UnsignedByteType),
       gi: dataTexture(grid.gi, GRID_W * GI_TEXELS, GRID_H, THREE.RGBAFormat, THREE.HalfFloatType),
       // Furniture occupancy (proxy boxes + ring masks). The owner table is
       // CPU-only now: shaders trust the edge texel's LOADED flag + floor tag.

@@ -128,9 +128,25 @@ describe('dynamic resolution under a frame limit', () => {
     return e
   }
 
-  it('keeps the 60 fps budget when uncapped or capped at 60 fps or more', () => {
+  it('raises the GPU target only for an explicit fast limit on a fast display', () => {
     for (const lim of ['off', 60, 120, 144]) expect(withDrs(lim)._drs.budgetMs).toBeCloseTo(1000 / 60, 6)
-    expect(withDrs('half', { displayHz: 160 })._drs.budgetMs).toBeCloseTo(1000 / 60, 6)
+    expect(withDrs('half', { displayHz: 160 })._drs.budgetMs).toBeCloseTo(1000 / 80, 6)
+    expect(withDrs(120, { displayHz: 160 })._drs.budgetMs).toBeCloseTo(1000 / 120, 6)
+    expect(withDrs('off', { displayHz: 160 })._drs.budgetMs).toBeCloseTo(1000 / 60, 6)
+  })
+
+  it('does not lower resolution for the longer vsync gap on timerless panels', () => {
+    for (const hz of [120, 144, 160]) {
+      const e = withDrs(60, { displayHz: hz })
+      e._drsGpu = false
+      e._configureFrameBudget()
+      const stamps = callbacks(e, { hz, seconds: 10 })
+      expect(e._drs.budgetMs).toBeCloseTo(Math.ceil(hz / 60) * 1000 / hz, 6)
+      for (let i = 1; i < stamps.length; i++) {
+        e._drs.sample(stamps[i] - stamps[i - 1], { now: 1e7 + stamps[i], gpu: false })
+      }
+      expect(e._drs.scale).toBe(1)
+    }
   })
 
   it('lets a frame use the whole capped interval below 60 fps', () => {
@@ -177,8 +193,21 @@ describe('pause screen holds its last frame', () => {
     expect(after.at(-1)).toBeLessThanOrEqual(7000 + 3000 + 1e-6)
   })
 
-  it('the title keeps its animated backdrop', () => {
+  it('animates the title opening, then holds the frame until invalidated', () => {
     const e = bareEngine()
     expect(callbacks(e, { hz: 120, seconds: 6, phase: Phase.TITLE }).length).toBeGreaterThan(170)
+    expect(callbacks(e, { hz: 120, seconds: 3, start: 10000, phase: Phase.TITLE })).toHaveLength(0)
+    e._invalidateIdleRender()
+    expect(callbacks(e, { hz: 120, seconds: 1, start: 13000, phase: Phase.TITLE })[0]).toBe(13000)
+  })
+
+  it('waits for title streaming to finish and exposure to settle before holding', () => {
+    const e = bareEngine()
+    e.cm = { queue: [], lightGrid: { pending: 1 } }
+    const frames = callbacks(e, { hz: 60, seconds: 12, phase: Phase.TITLE })
+    expect(frames.at(-1)).toBeGreaterThan(12500)
+    e.cm.lightGrid.pending = 0
+    const settled = callbacks(e, { hz: 60, seconds: 5, start: 13000, phase: Phase.TITLE })
+    expect(settled.at(-1)).toBeLessThanOrEqual(16000)
   })
 })

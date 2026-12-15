@@ -55,7 +55,10 @@ function block(family, cy = 0) {
     const lz = gz - cz * CHUNK
     const o = ((lz + 1) * ZONE_MAP_SIZE + lx + 1) * 4
     const m = maps.get(`${cx},${cz}`)
-    return { d, lx, lz, raw: m[o], floor: m[o] & ZONE_LAYER_MASK, wall: m[o + 1], ceiling: m[o + 2], wear: m[o + 3] & 127, ctx: roomContext(d, lx, lz, set) }
+    // Both material indices occupy the low three bits. Drain orientation
+    // may vary within a space just like a floor's transition strips do.
+    return { d, lx, lz, raw: m[o], floor: m[o] & ZONE_LAYER_MASK, wall: m[o + 1] & ZONE_LAYER_MASK,
+      ceiling: m[o + 2], wear: m[o + 3] & 127, ctx: roomContext(d, lx, lz, set) }
   }
   // Is the edge from (gx, gz) to its east / south neighbour free of walls?
   const open = (gx, gz, east) => {

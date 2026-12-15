@@ -40,7 +40,9 @@ async function measure(family, budget) {
     return [key, digestChunk(c.data), c.zoneBytes && hash(c.zoneBytes), c.apertures, batches]
   })
   const result = { residents: ids.length, chunks: hash(JSON.stringify(ids)) }
-  for (const name of ['list', 'edge', 'lamp', 'gi', 'occ']) result[name] = hash(cm.lightGrid[name])
+  // Window descriptors are coalesced until the first texture upload.
+  cm.lightGrid.takeDirty()
+  for (const name of ['list', 'edge', 'lamp', 'windows', 'gi', 'occ']) result[name] = hash(cm.lightGrid[name])
   cm.reset()
   return result
 }

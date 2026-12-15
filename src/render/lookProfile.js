@@ -198,9 +198,9 @@ export const LOOK_PROFILES = freezeDeep({
     shading: SHADING_PBR,
     attenuation: ATT_PHYSICAL,
     // Physical fixtures: I / (d^2 + 0.25) with a Lambert /pi, shaded from the
-    // visible emitter 0.46 m above the legacy point: 15x the legacy pool
-    // intensity keeps a pool centre where the classic look had it.
-    lampPower: 15,
+    // visible emitter 0.46 m above the legacy point. A narrower diffuser
+    // concentrates the brighter centre while keeping grazing spill low.
+    lampPower: 17.5,
     flashPower: 28,
     volumetric: 0.55,
     celHard: 0,
@@ -210,11 +210,11 @@ export const LOOK_PROFILES = freezeDeep({
     entityRim: 0.45,
     entityFill: 0.55,
     lampBounce: 0,
-    gi: 1,
+    gi: 0.91,
     // The family's dusk ambient stays as a readability floor: unlit rooms
     // are dark, never black (doors, stairs and enemies must stay legible).
-    hemiAmbient: 0.65,
-    specular: 1,
+    hemiAmbient: 0.6,
+    specular: 1.1,
     lampAO: 0,
     outline: false,
     toneMapper: TONE_AGX,
@@ -240,13 +240,13 @@ export const LOOK_PROFILES = freezeDeep({
     bloom: 0.6,
     bloomWide: 0.35,
     grain: 0.6,
-    sensorNoise: 0.7,
+    sensorNoise: 0.18, // keep detail in dark passages; danger grain is independent
     flashBounce: 1,
     lights: {
       sourceDrop: 0.04,
       emitFloor: 0.06,
-      emitPow: 1,
-      ceilingLift: 0.25,
+      emitPow: 1.35,
+      ceilingLift: 0.4,
       panelGlow: 2.5,
       panelPattern: 1,
       torchTint: IDENTITY3,

@@ -247,6 +247,48 @@ const stairSafeClass = (c) => c === CELL_CLASS_RING || c === CELL_CLASS_SOLID
 
 // ---- link planning ------------------------------------------------------------
 
+// The same ordered flight strips are tried in every participant. Store
+// their one-cell halos as half-open rectangles for the summed-area query.
+const FLIGHT_STRIPS = []
+for (let dir = 0; dir < 4; dir++) {
+  for (let lz = 2; lz < CHUNK - 2; lz++) {
+    for (let lx = 2; lx < CHUNK - 2; lx++) {
+      const ex = lx + DX[dir] * 3
+      const ez = lz + DZ[dir] * 3
+      if (ex < 2 || ex >= CHUNK - 2 || ez < 2 || ez >= CHUNK - 2) continue
+      FLIGHT_STRIPS.push({
+        lx, lz, dir, x0: Math.min(lx, ex) - 1, x1: Math.max(lx, ex) + 2,
+        z0: Math.min(lz, ez) - 1, z1: Math.max(lz, ez) + 2,
+      })
+    }
+  }
+}
+
+function flightObstacles(lower, upper, blocked) {
+  const { box, w, h } = lower
+  const stride = w + 1
+  const sum = new Uint32Array(stride * (h + 1))
+  for (const r of blocked) {
+    const x0 = Math.max(r.x0, box.x0) - box.x0
+    const x1 = Math.min(r.x1, box.x1) - box.x0
+    if (x1 < x0) continue
+    for (let z = Math.max(r.z0, box.z0); z <= Math.min(r.z1, box.z1); z++) {
+      const row = (z - box.z0 + 1) * stride + 1
+      sum.fill(1, row + x0, row + x1 + 1)
+    }
+  }
+  for (let z = 0; z < h; z++) {
+    let count = 0
+    for (let x = 0; x < w; x++) {
+      const i = z * w + x
+      const j = (z + 1) * stride + x + 1
+      if (sum[j] || !lower.safe[i] || !upper.safe[i]) count++
+      sum[j] = sum[j - stride] + count
+    }
+  }
+  return sum
+}
+
 // Automatic flight placement for one slab: every straight flight whose strip
 // lies in [2..11]² of one participant chunk and whose halo is stair-safe
 // (ring or solid footprint, no void/bridge/column/core) on BOTH storeys and
@@ -256,38 +298,23 @@ export function autoFlight(desc, lowerCy, placed, pick, { avoid = [], skipChunks
   const k = lowerCy - desc.baseCy
   const lower = levelRaster(desc, k)
   const upper = levelRaster(desc, k + 1)
-  const { box, w } = lower
+  const { box, w, h } = lower
   const touching = placed
     .filter((l) => l.lowerCy === lowerCy - 1 || l.lowerCy === lowerCy || l.lowerCy === lowerCy + 1)
     .map(linkHalo)
-  const blocked = [...touching, ...avoid]
+  const sum = flightObstacles(lower, upper, [...touching, ...avoid])
   const candidates = []
   for (const { cx, cz } of desc.participants) {
     if (skipChunks.some((c) => c.cx === cx && c.cz === cz)) continue
-    const ox = cx * CHUNK
-    const oz = cz * CHUNK
-    for (let dir = 0; dir < 4; dir++) {
-      for (let lz = 2; lz <= 11; lz++) {
-        for (let lx = 2; lx <= 11; lx++) {
-          const ex = lx + DX[dir] * 3
-          const ez = lz + DZ[dir] * 3
-          if (ex < 2 || ex > 11 || ez < 2 || ez > 11) continue
-          const halo = rect(ox + Math.min(lx, ex) - 1, oz + Math.min(lz, ez) - 1, ox + Math.max(lx, ex) + 1, oz + Math.max(lz, ez) + 1)
-          if (!rectInside(halo, box)) continue
-          let ok = true
-          for (let gz = halo.z0; gz <= halo.z1 && ok; gz++) {
-            const row = (gz - box.z0) * w - box.x0
-            for (let gx = halo.x0; gx <= halo.x1; gx++) {
-              if (!lower.safe[row + gx] || !upper.safe[row + gx]) {
-                ok = false
-                break
-              }
-            }
-          }
-          if (!ok || blocked.some((r) => rectsOverlap(r, halo))) continue
-          candidates.push({ cx, cz, lx, lz, dir })
-        }
-      }
+    const ox = cx * CHUNK - box.x0
+    const oz = cz * CHUNK - box.z0
+    for (const s of FLIGHT_STRIPS) {
+      const x0 = ox + s.x0, x1 = ox + s.x1
+      const z0 = oz + s.z0, z1 = oz + s.z1
+      if (x0 < 0 || z0 < 0 || x1 > w || z1 > h) continue
+      const top = z0 * (w + 1), bottom = z1 * (w + 1)
+      if (sum[bottom + x1] - sum[top + x1] !== sum[bottom + x0] - sum[top + x0]) continue
+      candidates.push({ cx, cz, lx: s.lx, lz: s.lz, dir: s.dir })
     }
   }
   if (!candidates.length) return null
@@ -300,7 +327,6 @@ export function autoFlight(desc, lowerCy, placed, pick, { avoid = [], skipChunks
 }
 
 const desc_participantsCount = (d) => d.participants.length
-const rectsOverlap = (a, b) => a.x0 <= b.x1 && b.x0 <= a.x1 && a.z0 <= b.z1 && b.z0 <= a.z1
 
 // ---- descriptor assembly -------------------------------------------------------
 

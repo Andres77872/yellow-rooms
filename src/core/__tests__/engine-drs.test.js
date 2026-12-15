@@ -340,6 +340,28 @@ describe('auto benchmark', () => {
 })
 
 describe('boot preset from a stored score', () => {
+  it('reuses the measurement for a new target, respecting manual presets and the session guard', () => {
+    stubViewport(1920, 1080, 1)
+    const e = bareEngine({ cls: 'discrete', autoPreset: 'ultra', score: 3 })
+    e._displayHz = 144
+    e._frameLimit = 120
+    e._configureDynamicResolution({ renderScale: 1 })
+    e._retargetAutoPreset()
+    expect(e.gpu.autoPreset).toBe('medium')
+    expect(e.gpu.score).toBe(3)
+    e._frameLimit = 60
+    e._guardDropped = true
+    e._retargetAutoPreset()
+    expect(e.gpu.autoPreset).toBe('medium')
+    e._guardDropped = false
+    e.settings.set('preset', 'high')
+    e._retargetAutoPreset()
+    expect(e.gpu.autoPreset).toBe('medium')
+    e.settings.set('preset', 'auto')
+    e._retargetAutoPreset()
+    expect(e.gpu.autoPreset).toBe('ultra')
+  })
+
   const RENDERER = 'ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)'
   const renderer = { getContext: () => ({ RENDERER: 0x1f01, getExtension: () => null, getParameter: () => RENDERER }) }
 

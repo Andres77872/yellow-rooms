@@ -319,6 +319,52 @@ describe('LightGrid wall-aware light lists', () => {
 })
 
 describe('LightGrid job budgeting', () => {
+  it('publishes no half-finished bounce when yielding or changing an adjacent chunk', () => {
+    const g = new LightGrid()
+    const d = chunk(0, 0, 0, (data) => data.lamps.push({ lx: 3, lz: 4, lit: true }))
+    const next = chunk(1, 0, 0, (data) => data.lamps.push({ lx: 0, lz: 6, lit: true }))
+    g.addChunk(d)
+    g.takeDirty()
+    let t = 0
+    const clock = () => t++
+    // First slice through the lists and two of the three private sweeps.
+    for (let i = 0; i < CHUNK * 2 + 2; i++) g.update(0.5, clock)
+    expect(g.pending).toBe(1)
+    expect(g.takeDirty().gi).toEqual([])
+    expect(g.gi.some(Boolean)).toBe(false)
+    expect(g._giM.some(Boolean)).toBe(false)
+    g.addChunk(next)
+    g.flush()
+    const ref = new LightGrid()
+    ref.addChunk(d)
+    ref.addChunk(next)
+    ref.flush()
+    for (const field of ['list', 'gi', '_giM']) {
+      expect(Buffer.from(g[field].buffer).equals(Buffer.from(ref[field].buffer)), field).toBe(true)
+    }
+  })
+
+  it('reuses a sparse halo across slices and invalidates it on eviction', () => {
+    const g = new LightGrid()
+    g.addChunk(chunk(0, 0, 0))
+    g.addChunk(chunk(1, 0, 0, (d) => {
+      d.lamps.push({ lx: 0, lz: 1, lit: true }, { lx: 0, lz: 1, lit: true })
+    }))
+    let t = 0
+    const clock = () => t++
+    g.update(0.5, clock)
+    const first = g._preparedJob
+    expect(g._jobLamps).toHaveLength(1)
+    g.update(0.5, clock)
+    expect(g._preparedJob).toBe(first)
+    g.removeChunk(1, 0, 0)
+    expect(g._preparedJob).toBeNull()
+    g.update(0.5, clock)
+    expect(g._jobLamps).toHaveLength(0)
+    g.flush()
+    expect(g.lightAt((CHUNK - 0.5) * CELL, CELL * 1.5, 0)).toBe(STALKER_AMBIENT)
+  })
+
   it('slices a chunk bake by rows and resumes where it stopped', () => {
     const build = () => {
       const g = new LightGrid()

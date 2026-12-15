@@ -1,8 +1,9 @@
 import { DEPTH_PX } from './common.js'
+import { REFLECT_SURFACES_GLSL } from './reflections.js'
 
 // Composite lit + volumetrics + bloom into a single linear buffer.
 //
-// The half-res shafts come up through a DEPTH-AWARE upsample (chapter 14
+// The lower-resolution shafts use a DEPTH-AWARE upsample (chapter 14
 // P14): the four shaft texels around this pixel (HALF_TEXEL registration)
 // blend bilinearly when their depths (alpha) agree with the full-res depth
 // within 10%, else the nearest-depth texel wins, so a shaft never haloes
@@ -21,12 +22,15 @@ export const COMPOSITE_FRAG = /* glsl */ `
   uniform sampler2D tDepth;
   uniform mat4 uProjInverse;
   uniform float uVolScale;
+  uniform bool uHasShafts;
+  uniform bool uHasBloom;
   uniform float uVolIntensity;
   uniform float uBloomIntensity;
   uniform float uBloomWide;
   uniform float uBloomTail;
   uniform vec4 uHalation;        // rgb tint + strength added from the veil's luminance
   ${DEPTH_PX}
+  ${REFLECT_SURFACES_GLSL}
 
   vec3 volUpsample(){
     ivec2 fs = textureSize(tDepth, 0);
@@ -56,13 +60,16 @@ export const COMPOSITE_FRAG = /* glsl */ `
   }
 
   void main(){
-    vec3 veil = texture(tBloomWide, vUv).rgb * uBloomWide + texture(tBloomTail, vUv).rgb * uBloomTail;
-    float vl = dot(veil, vec3(0.2126, 0.7152, 0.0722));
-    outColor = vec4(
-      texture(tInput, vUv).rgb
-        + volUpsample() * uVolIntensity
-        + texture(tBloom, vUv).rgb * uBloomIntensity
-        + veil + uHalation.rgb * (uHalation.w * vl),
-      1.0);
+    vec3 lit = texture(tInput, vUv).rgb;
+    if (uReflections > 0) lit = reflectSurface(lit, ivec2(gl_FragCoord.xy));
+    if (uHasShafts) lit += volUpsample() * uVolIntensity;
+    if (uHasBloom) {
+      vec3 veil = texture(tBloomWide, vUv).rgb * uBloomWide;
+      if (uBloomTail > 0.0) veil += texture(tBloomTail, vUv).rgb * uBloomTail;
+      float vl = dot(veil, vec3(0.2126, 0.7152, 0.0722));
+      lit += texture(tBloom, vUv).rgb * uBloomIntensity;
+      lit += veil + uHalation.rgb * (uHalation.w * vl);
+    }
+    outColor = vec4(lit, 1.0);
   }
 `

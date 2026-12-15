@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { describe, expect, it, vi } from 'vitest'
 import { DeferredRenderer } from '../DeferredRenderer.js'
+import { GRAPHICS_PRESETS, resolveGraphics } from '../../core/graphics.js'
 import { AO_SCALE, BLOOM_SCALE, SHADOW_SCALE, VOL_SCALE } from '../../world/constants.js'
 
 function makeRenderer(width = 320, height = 180, pixelRatio = 1) {
@@ -15,14 +16,73 @@ function makeRenderer(width = 320, height = 180, pixelRatio = 1) {
   }
 }
 
-function makeDeferred(renderer = makeRenderer()) {
+function makeDeferred(renderer = makeRenderer(), options) {
   const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 100)
   camera.updateProjectionMatrix()
   camera.updateMatrixWorld(true)
-  return new DeferredRenderer(renderer, new THREE.Scene(), camera)
+  return new DeferredRenderer(renderer, new THREE.Scene(), camera, options)
 }
 
 describe('DeferredRenderer render-target lifecycle', () => {
+  it('uses the same class channel in compact and fallback layouts, including after a resize', () => {
+    for (const packedHDR of [false, true]) {
+      const r = makeRenderer()
+      const d = makeDeferred(r, { packedHDR })
+      r.size.width = 641
+      d.setSize()
+      expect(d.gColor.format).toBe(packedHDR ? THREE.RGBFormat : THREE.RGBAFormat)
+      expect(d.gColor.type).toBe(packedHDR ? THREE.UnsignedInt101111Type : THREE.HalfFloatType)
+      expect(d.gMaterial.type).toBe(THREE.UnsignedByteType)
+      for (const u of [d.lightUniforms, d.bloomPreUniforms, d.exposure.meterUniforms, d.compositeUniforms,
+        d.outlineUniforms, d.debugViewUniforms]) expect(u.tMaterial.value).toBe(d.gMaterial)
+      d.dispose()
+    }
+  })
+
+  it('scales only shafts, keeps the matching bloom scratch and survives DRS, odd sizes and overrides', () => {
+    const r = makeRenderer(1919, 1079)
+    const d = makeDeferred(r)
+    const tune = (volResolution, volQuality = 'high') => {
+      const settings = { ...GRAPHICS_PRESETS.high, volResolution, volQuality }
+      d.applyQuality(resolveGraphics({ get: k => settings[k] }))
+    }
+    const check = (scale) => {
+      for (const rt of [d.volRT, d.volBlurTmpRT]) {
+        expect(rt.width).toBe(Math.max(1, Math.floor(d.gBuffer.width * scale)))
+        expect(rt.height).toBe(Math.max(1, Math.floor(d.gBuffer.height * scale)))
+      }
+      expect(d.volBlurTmpRT).toBe(scale === 0.25 ? d.bloomWideTmpRT : d.bloomTmpRT)
+      expect(d.volUniforms.uScale.value).toBe(scale)
+      expect(d.compositeUniforms.uVolScale.value).toBe(scale)
+      expect(d.compositeUniforms.tVol.value).toBe(d.volRT.texture)
+      expect(d.debugViewUniforms.tVol.value).toBe(d.volRT.texture)
+    }
+    tune('auto')
+    check(0.5)
+    d.setSize(1440)
+    check(0.25)
+    expect(d.gBuffer.width).toBe(1919)
+    expect(d.bloomRT.width).toBe(959)
+    expect(d._effectScratchRTs.get('hdr').size).toBe(3)
+    tune('half')
+    check(0.5)
+    tune('auto', 'low')
+    check(0.25)
+    expect(d.volBlur).toBe(true)
+    d.setSize()
+    check(0.5)
+    expect(d.volBlur).toBe(false)
+    d.setSize(1440)
+    tune('auto', 'off')
+    check(0.5)
+    expect(d.volBlur).toBe(false)
+    tune('quarter')
+    check(0.25)
+    r.size.width = r.size.height = 1
+    d.setSize()
+    check(0.25)
+    d.dispose()
+  })
   it('keeps HDR color/material data while compacting normalized view normals', () => {
     const deferred = makeDeferred()
 
