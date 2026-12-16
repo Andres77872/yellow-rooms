@@ -114,8 +114,9 @@ describe('TITLE_HTML', () => {
   })
 
   it('only arrow-navigates the menu buttons, never the text/select fields', () => {
-    const navIds = [...TITLE_HTML.matchAll(/<button id="([^"]+)"[^>]*\bdata-nav\b/g)].map((m) => m[1])
-    expect(navIds).toEqual(['btn-start', 'btn-settings', 'btn-editor'])
+    const navIds = [...TITLE_HTML.matchAll(/<(?:button|a) id="([^"]+)"[^>]*\bdata-nav\b/g)].map((m) => m[1])
+    expect(navIds).toEqual(['btn-start', 'world-mode', 'btn-settings', 'btn-editor'])
+    expect(TITLE_HTML).toContain('href="?world=sewer"')
   })
 })
 

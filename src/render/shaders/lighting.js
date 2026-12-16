@@ -1,7 +1,6 @@
 import { CEL_BAND, IGN, LAMP_ATT, glslFloat } from './common.js'
 import { BRDF_GLSL } from './brdf.js'
 import { GRID_GLSL, GRID_UNIFORMS_GLSL } from './grid.js'
-import { WINDOW_SURFACE_GLSL } from './windows.js'
 import { LAMP_DATA_GLSL } from './lampData.js'
 import {
   CAPSULE_ENEMIES_MAX,
@@ -71,8 +70,7 @@ export function lightingFrag({
   ${flashAnalytic ? '#define FLASH_ANALYTIC' : ''}
   ${bent && occV2 ? '#define BENT' : ''}
   #define FLASH_FILTER ${flashFilter | 0}
-  // Only the analytic torch (kind 2) tests furniture proxies along its
-  // trace: every other build compiles that walk out of gTraceRay.
+  // Only the analytic torch tests boxes in the main grid walk.
   #define TRACE_BOXES(kind) ${flashAnalytic ? '((kind) == 2)' : 'false'}
   #define LIGHT_MAX ${LIGHT_MAX}
   #define LOOP_MAX ${LIGHT_MAX + 2}
@@ -104,6 +102,7 @@ export function lightingFrag({
   uniform float uLampIntensity;
   uniform vec3 uRoomFill;
   uniform float uLampFlicker;    // per-frame fluorescent dip (1 = steady); driven by Engine
+  uniform float uLampGlow;
   uniform float uLampRange;
   uniform vec3 uAmbSky;          // family ambient, re-hued by the look (luminance kept)
   uniform vec3 uAmbGround;
@@ -201,7 +200,6 @@ export function lightingFrag({
   ${CEL_BAND}
   ${BRDF_GLSL}
   ${GRID_GLSL}
-  ${pbr ? WINDOW_SURFACE_GLSL : ''}
   ${IGN}
   ${LAMP_ATT}
 
@@ -264,6 +262,11 @@ export function lightingFrag({
   // shadeFixture on purpose: nothing extra stays live across the trace.
   bool fixtureReaches(vec3 lampPos){
     vec3 toL = lampPos - sP;
+    #ifdef SHADING_PBR
+      // The diffuser faces down. Above its emitting plane only indirect
+      // light and the local bloom of the visible lens can reach the slab.
+      if (toL.y <= 0.0) return false;
+    #endif
     float d = length(toL);
     vec3 L = toL / max(d, 1e-4);
     float ndl = dot(sN, L);
@@ -287,6 +290,7 @@ export function lightingFrag({
     vec3 L = toL / max(d, 1e-4);
     float ndl = dot(sN, L);
     #ifdef SHADING_PBR
+      if (toL.y <= 0.0) return;
       float att = fixtureAtt(d, uLampRange);
       if (att <= 0.0) return;
       // Diffuser profile: full output straight down, uEmitFloor at grazing,
@@ -387,6 +391,37 @@ export function lightingFrag({
       }
     }
     return vis;
+  }
+
+  // Closest approach of P -> light to the upright player. A cheap broad
+  // phase rejects most rays. At the silhouette use the height along the
+  // ray to distinguish legs, shoulders and head. The source's angular
+  // size opens the penumbra as the receiver moves away from the player.
+  float playerVisibility(vec3 p, vec3 lamp, float radius){
+    vec4 player = uCapA[CAPSULE_MAX - 1];
+    vec3 d = lamp - p;
+    float h = uCapB[CAPSULE_MAX - 1].y - p.y;
+    if (d.y < 0.05 || h <= -player.w || p.y < player.y - 0.55) return 1.0;
+    vec2 offset = player.xz - p.xz;
+    float top = clamp((h + player.w * 0.54) / d.y, 0.0, 1.0);
+    float invRun = 1.0 / max(dot(d.xz, d.xz), 0.0001);
+    float t = clamp(dot(offset, d.xz) * invRun, 0.0, top);
+    vec2 delta = offset - t * d.xz;
+    float soft = 0.022 + t * radius;
+    float outer = 0.32 + soft;
+    if (dot(delta, delta) >= outer * outer) return 1.0;
+    float y = p.y + d.y * t - player.y;
+    float leg = 1.0 - smoothstep(0.53, 0.76, y);
+    // Only the lateral separation projects onto the shadow. Viewed
+    // side-on the two legs overlap instead of leaving a bright seam.
+    vec2 side = uCamToWorld[0].xz;
+    vec2 stance = (side - d.xz * (dot(side, d.xz) * invRun)) * (0.108 * leg);
+    vec2 axis = delta - stance * (dot(delta, stance) < 0.0 ? -1.0 : 1.0);
+    float width = mix(0.18, 0.285, smoothstep(0.78, 1.18, y));
+    width = mix(width, 0.092, leg);
+    width = mix(width, 0.117, smoothstep(1.26, 1.41, y));
+    float coverage = 1.0 - smoothstep(width - soft, width + soft, length(axis));
+    return 1.0 - coverage * min(1.0, width / soft);
   }
 
   // Ambient occlusion of the capsules (Quilez sphere occlusion at the axis
@@ -608,9 +643,20 @@ export function lightingFrag({
     float matID = mTex.a * 3.0;
     float fog = 1.0 - exp(-uFogDensity * uFogDensity * dist * dist);
 
-    // Emissive surfaces (lamps, exit, signs) bypass lighting.
+    // Emissive surfaces bypass lighting. Zero alpha keeps a directly
+    // sampled emitter out of the screen-space geometry reflection.
     if (matID > 0.5 && matID < 1.5) {
-      outColor = vec4(mix(c.rgb, fogCol, fog), 1.0);
+      #ifdef SHADING_PBR
+        if (mTex.b > 0.5 && uGridOn > 0.5) {
+          vec3 src = (uCamToWorld * vec4(P, 1.0)).xyz;
+          ivec3 cell = ivec3(floor(src.xz / G_CELL), floor(src.y / G_LAYER_H));
+          if (gridOwned(cell.x, cell.y, cell.z)) {
+            int fb = gByte(texelFetch(tGridLamp, gTexel(cell.x, cell.y, cell.z), 0).a);
+            if (fb != 0) c.rgb *= galleryEmission(cell, -mat3(uCamToWorld) * viewDir) * gFlicker(fb, cell);
+          }
+        }
+      #endif
+      outColor = vec4(mix(c.rgb, fogCol, fog), 1.0 - mTex.b);
       return;
     }
     bool entity = matID > 1.5 && matID < 2.5;
@@ -641,9 +687,43 @@ export function lightingFrag({
     int gz = int(floor(Pl.z / G_CELL));
     bool gridPixel = uGridOn > 0.5 && gridOwned(gx, gz, gcy);
     float base = float(gcy) * G_LAYER_H;
-    uvec4 L = gridPixel ? texelFetch(tGridList, gTexel(gx, gz, gcy), 0) : uvec4(0u);
+    bool needFixtures = gridPixel;
+    #ifdef SHADING_PBR
+      if (uLightDebug == 0 && gCeilingBack(Pw, Nw, gcy)) needFixtures = false;
+    #endif
+    uvec4 L = needFixtures ? texelFetch(tGridList, gTexel(gx, gz, gcy), 0) : uvec4(0u);
     int nLights = gridPixel ? gListCount(L) : min(uLampCount, LIGHT_MAX);
     vec2 H = G_PANEL_HALF * uPenumbraScale;
+
+    #ifdef SHADING_PBR
+      // Find the one ceiling panel a polished surface can mirror. Its
+      // radiance comes from the fixture loop below, including the same
+      // room, furniture, contact and moving occluders as the diffuse light.
+      vec2 mirrorCentre = vec2(0.0);
+      float mirrorWeight = 0.0;
+      vec3 lampImage = vec3(0.0);
+      if (gridPixel && uReflections > 0 && sRough < 0.44 && dist < 22.0 && !entity) {
+        vec3 normal = normalize(mix(Nw, vec3(0.0, 1.0, 0.0), 0.64 * smoothstep(0.965, 0.999, Nw.y)));
+        vec3 ray = reflect(-sV, normal);
+        float t = (base + uSourceY - Pw.y) / max(0.035, ray.y);
+        if (ray.y > 0.035 && t > 0.0 && t < uLampRange) {
+          vec2 hit = Pw.xz + ray.xz * t;
+          ivec2 target = ivec2(floor(hit / G_CELL));
+          vec2 edge = abs(hit - (vec2(target) + 0.5) * G_CELL) - G_PANEL_HALF;
+          float blur = min(0.6, 0.018 + t * (0.0015 + 0.45 * sRough * sRough));
+          float img = 1.0 - smoothstep(-blur, blur, max(edge.x, edge.y));
+          if (img > 0.0) {
+            float f0 = mix(0.045, 0.56, sMetal);
+            float F = f0 + (1.0 - f0) * pow(1.0 - clamp(dot(normal, sV), 0.0, 1.0), 5.0);
+            mirrorWeight = F * img * (1.0 - smoothstep(0.16, 0.44, sRough)) / (1.0 + 3.5 * blur * blur);
+            mirrorWeight *= (1.0 - smoothstep(uLampRange - 3.0, uLampRange, t)) * (1.0 - smoothstep(12.0, 22.0, dist));
+            // Same exact half-cell centre as gridEntry. Match the lamp
+            // during shading, with no second walk over the packed list.
+            mirrorCentre = (vec2(target) + 0.5) * G_CELL;
+          }
+        }
+      }
+    #endif
 
     // --- Occlusion inputs ------------------------------------------------------
     float cellHash = gridPixel ? float((gx * 7 + gz * 13 + gcy * 29) & 255) / 255.0 : 0.0;
@@ -666,6 +746,7 @@ export function lightingFrag({
     int nF = 0;
     bool furnTrunc = false;
     #ifdef FURN
+      uint nearbyBoxes = 0u;
       float fvis[FURN_LIGHTS];
       vec3 fpos[FURN_LIGHTS];
       uint fneed[FURN_LIGHTS];
@@ -673,13 +754,16 @@ export function lightingFrag({
       if (gridPixel) {
         uint ring = gOcc(gx, gz, gcy).w & G_OCC_MASK;
         if (ring != 0u) {
-          nF = min(min(uFurnLights, FURN_LIGHTS), nLights);
+          // A ray rising to the diffuser from above the tallest proxy
+          // cannot intersect a box. Keep the separate AO query active.
+          if (Ptrace.y < base + OCC_MAX_H) nF = min(min(uFurnLights, FURN_LIGHTS), nLights);
+          if (nF > 0 && nF < nLights) nearbyBoxes = ring;
           uint need = 0u;
           for (int k = 0; k < FURN_LIGHTS; k++){
             if (k >= nF) break;
             ivec3 r = gEntryRef(L, k);
             if (r.z != 0) continue;
-            vec3 Lk = vec3((float(gx + r.x) + 0.5) * G_CELL, base + uSourceY, (float(gz + r.y) + 0.5) * G_CELL);
+            vec3 Lk = gFixtureCentre(gx + r.x, gz + r.y, gcy);
             fpos[k] = Lk;
             // Only cells inside the box spanned by the receiver and the
             // emitter pulled toward it to where rays clear the tallest
@@ -763,8 +847,8 @@ export function lightingFrag({
     int traceCand = 0;
     float torchVis = 1.0;
     float vplVis = 1.0;
-    int nLoop = nLights + 2;
     bool flashOn = uFlashOn > 0.5;
+    int nLoop = nLights + (flashOn ? ${flashAnalytic ? '2' : '(uVplOn > 0.5 ? 1 : 0)'} : 0);
     vec3 flashPosW = (uCamToWorld * vec4(uFlashPosV, 1.0)).xyz;
     // The bounce light's geometric term is known before its visibility: where
     // it is zero (surfaces facing away from the hit point, or behind the
@@ -790,6 +874,7 @@ export function lightingFrag({
       }
     #endif
     float furnDbg = 1.0;
+    bool playerNear = uCapN.w > 0 && distance(Pw, uCapBound[CAP_GROUPS - 1].xyz) < 8.0;
     for (int k = 0; k < LOOP_MAX; k++){
       if (k >= nLoop) break;
       int kind = k < nLights ? 0 : k - nLights + 1;
@@ -813,8 +898,8 @@ export function lightingFrag({
       bool caps = false;
       int groups = uCapGroups;
       float contact = 1.0;
+      GridLight gl;
       if (kind == 0) {
-        GridLight gl;
         bool crossTrace = false;
         if (gridPixel) {
           if (!gridEntry(L, k, gx, gz, gcy, gl)) continue;
@@ -925,8 +1010,45 @@ export function lightingFrag({
       #ifdef FURN
         if (kind == 0 && k < nF) { vis *= fvis[k]; if (k == 0) furnDbg = fvis[k]; }
       #endif
-      if (caps) vis *= capsuleShadow(Pw, Lp, lightR, entity, groups);
+      bool mirrorHit = false;
+      float accentVis = 1.0;
+      #ifdef SHADING_PBR
+        if (kind == 0 && gridPixel && gl.sameFloor && (doTrace || !gl.partial)) {
+          // A distant lamp can dominate a reflection or light through
+          // glazing even when closer lights fill the diffuse shadow slots.
+          mirrorHit = mirrorWeight > 0.0 && Lp.xz == mirrorCentre;
+          bool beam = false;
+          if (uGallery > 0.0) {
+            vec3 profile = galleryEmission(ivec3(floor(Lp.xz / G_CELL), gcy), normalize(Pw - Lp));
+            rad *= profile;
+            beam = profile.r > 1.5;
+          }
+          #ifdef FURN
+            if ((mirrorHit || beam) && nearbyBoxes != 0u && k >= nF) {
+              accentVis = gAccentBoxes(Ptrace, Lp, gcy, ivec2(gx, gz), nearbyBoxes);
+            }
+          #endif
+          // The beam illuminates the room. A mirror by itself must
+          // never change the diffuse result when reflections are toggled.
+          if (beam) {
+            vis *= accentVis;
+            accentVis = 1.0;
+            caps = true;
+          }
+        }
+      #endif
+      if (caps || mirrorHit) {
+        float actors = groups > 0 ? capsuleShadow(Pw, Lp, lightR, entity, groups) : 1.0;
+        #ifdef SHADING_PBR
+          if (kind == 0 && playerNear) actors *= playerVisibility(Pw, Lp, lightR);
+        #endif
+        if (caps) vis *= actors;
+        else accentVis *= actors;
+      }
       if (kind == 0) {
+        #ifdef SHADING_PBR
+          if (mirrorHit) lampImage = rad * (vis * contact * mirrorWeight * accentVis);
+        #endif
         shadeFixture(Lp, rad * (vis * contact));
       } else if (kind == 1) vplVis = vis;
       else torchVis = vis;
@@ -1056,6 +1178,7 @@ export function lightingFrag({
       giSpec += mix(uAmbGround, uAmbSky, 0.5 + 0.5 * dot(Rv, uUpView)) * (uHemi * so) * envK;
       vec3 ambient = ambientRad * aoMB;
       vec3 lit = aDiff * directScale + aSpec * directScale * uSpecK
+        + lampImage * uLampColor * (uLampFlicker * uLampGlow * so * 0.85)
         + sAlbedo * (1.0 - sMetal) * (ambient + giDiff) + giSpec * uSpecK
         + flashDiff + flashSpec * uSpecK + flashBounce * aoMB;
       if (entity) {
@@ -1108,13 +1231,6 @@ export function lightingFrag({
         col = mix(col, rad, uPathMode == 2 ? 1.0 : share);
       }
     }` : ''}
-    #ifdef SHADING_PBR
-      if (gridPixel && !entity && uWindowColor.x > 0.0) {
-        float pixelWidth = min(0.09, dist * uProjInverse[1][1] / float(textureSize(tDepth, 0).y));
-        col += windowLight(ivec3(gx, gz, gcy), Pw, Nw, sV, sAlbedo * (1.0 - sMetal), sRough, pixelWidth)
-          * (aoTot * uLampFlicker);
-      }
-    #endif
     if (uLightDebug > 0) {
       vec3 heat3 = vec3(0.0);
       if (uLightDebug == 1) {

@@ -3,12 +3,16 @@ import { GRID_GLSL, REF_DIV, divMagic } from '../shaders/grid.js'
 import {
   GRID_FLOORS,
   GRID_W,
+  LIST_MAX,
   OCC_CELLS,
+  REF_EMPTY,
   REF_FLOOR_REACH,
   REF_REACH,
   REF_SPAN,
+  VIS_FULL,
   decodeRef,
   imod,
+  packEntry,
 } from '../../world/lightGrid/gridSpec.js'
 
 // The grid shaders address every texel through gImod and decode every list
@@ -91,6 +95,24 @@ describe('gRefDecode (multiply-shift)', () => {
   it('refuses a divisor it cannot serve', () => {
     expect(divMagic(9, 1024)).toEqual(REF_DIV.span)
     expect(() => divMagic(3, 2 ** 31)).toThrow()
+  })
+})
+
+describe('gListCount (two packed fixtures per word)', () => {
+  it('counts both halves, including the high bit, and ignores empty references', () => {
+    expect(GRID_GLSL).toContain('min((L >> 10u) & 63u, uvec4(1u)) + min(L >> 26u, uvec4(1u))')
+    for (let size = 0; size <= LIST_MAX; size++) {
+      for (let vis = 1; vis <= VIS_FULL; vis++) {
+        let sum = 0
+        for (let i = 0; i < LIST_MAX; i += 2) {
+          const lo = i < size ? packEntry(i, vis) : REF_EMPTY
+          const hi = i + 1 < size ? packEntry(i + 1, VIS_FULL + 1 - vis) : REF_EMPTY
+          const word = (hi << 16) | lo
+          sum += Math.min((word >>> 10) & 63, 1) + Math.min(word >>> 26, 1)
+        }
+        expect(sum).toBe(size)
+      }
+    }
   })
 })
 

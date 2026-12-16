@@ -1,4 +1,5 @@
-import { describe, it, expect, vi } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { lilyNotes } from '../music/lily.js'
 import { readMidi, writeMidi } from '../music/smf.js'
 import { songFromScore } from '../music/song.js'
@@ -88,7 +89,10 @@ describe('Standard MIDI files', () => {
 })
 
 function fakeBus() {
-  const param = () => ({ value: 0, setValueAtTime: vi.fn(), setTargetAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() })
+  const param = () => ({
+    value: 0, setValueAtTime: vi.fn(), setTargetAtTime: vi.fn(),
+    linearRampToValueAtTime: vi.fn(), cancelScheduledValues: vi.fn(),
+  })
   const created = []
   const node = (extra = {}) => {
     const n = { connect: vi.fn(), disconnect: vi.fn(), gain: param(), frequency: param(), Q: param(), delayTime: param(), ...extra }
@@ -109,63 +113,122 @@ function fakeBus() {
   return { ctx, created, _nodes: nodes, _node: (n) => (nodes.add(n), n), master: {}, convolver: {} }
 }
 
-describe('PA music player', () => {
-  const song = { title: 't', duration: 3, notes: [
-    { time: 0, dur: 1, pitch: 60, vel: 64 },
-    { time: 0.5, dur: 1, pitch: 64, vel: 64 },
-    { time: 2, dur: 1, pitch: 67, vel: 64 },
-  ] }
-
-  it('builds nothing until a song is loaded and its gap has passed', () => {
+describe('layered PA music player', () => {
+  const asset = (url) => new Response(readFileSync(new URL('../../../public' + url.pathname, import.meta.url)))
+  function setup(fetchFile = asset) {
+    vi.stubGlobal('location', { href: 'https://game.test/?world=office' })
+    vi.stubGlobal('fetch', vi.fn(async (url) => fetchFile(url)))
     const bus = fakeBus()
     const music = new MusicPlayer(bus)
-    music.update(100)
+    return { bus, music }
+  }
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('loads the selected pair only, builds lazily and schedules both on the same clock', async () => {
+    const { bus, music } = setup()
+    music.update()
+    await music.setFamily('train')
+    await music.setFamily('train')
+    expect(fetch.mock.calls.map(([url]) => url.pathname)).toEqual([
+      '/music/index.json', '/music/general.mid', '/music/train.mid',
+    ])
+    music.setVolume(0)
+    music.update()
     expect(bus.created).toHaveLength(0)
-    music.songs = [song]
-    music.update(0.016)
-    expect(music.playing).toBe(false)
-    music.update(60)
+    music.setVolume(0.5)
+    const voice = vi.spyOn(music, '_voice')
+    music.update()
     expect(music.playing).toBe(true)
-    expect(bus.created.length).toBeGreaterThan(0)
-  })
-
-  it('schedules notes inside the lookahead window, drops late ones and rests between plays', () => {
-    const bus = fakeBus()
-    const music = new MusicPlayer(bus)
-    music.songs = [song]
-    music._gap = 0
-    music.update(0.016)
-    expect(music.voices).toBe(2) // t0 = 0.1: notes at 0.1 and 0.6 fall inside 0.6 s
-    bus.ctx.currentTime = 5 // a long stall: the 2.1 s note is stale
-    music.update(0.016)
-    expect(music.voices).toBe(2)
-    bus.ctx.currentTime = 6
-    music.update(0.016)
-    expect(music.playing).toBe(false)
-    expect(music._gap).toBeGreaterThan(30)
-    // Ended voices release their budget slot and leave the node registry.
-    const ends = bus.created.filter((n) => n.onended)
-    for (const n of ends) n.onended()
+    const first = voice.mock.calls.filter(([, time]) => time === 0.1)
+    expect(first.map(([n]) => n.channel)).toEqual([1, 1, 2, 3])
+    expect(first.map(([n]) => n.program)).toEqual([89, 89, 4, 12])
+    expect(music.voices).toBe(6) // includes the two eighth notes at t=0.6
+    for (const n of bus.created.filter((n) => n.onended)) n.onended()
     expect(music.voices).toBe(0)
   })
 
-  it('ducks under tension, follows the family and stays silent at zero volume', () => {
-    const bus = fakeBus()
-    const music = new MusicPlayer(bus)
-    music.songs = [song]
-    music._gap = 0
-    music.update(0.016)
+  it('schedules across the exact loop seam once and skips stale notes after a long stall', async () => {
+    const { bus, music } = setup()
+    await music.setFamily('office')
+    const voice = vi.spyOn(music, '_voice').mockImplementation(() => {})
+    music.update()
+    const first = voice.mock.calls.map(([n]) => n)
+    expect(first.length).toBeGreaterThan(1)
+    voice.mockClear()
+    bus.ctx.currentTime = 191.6
+    music.update()
+    music.update()
+    expect(voice.mock.calls).toEqual(first.map((n) => [n, 192.1]))
+    voice.mockClear()
+    bus.ctx.currentTime = 192 * 200 + 0.1
+    music.update()
+    expect(voice.mock.calls).toEqual(first.map((n) => [n, bus.ctx.currentTime]))
+  })
+
+  it('reuses the common layer and ignores late responses after a switch or disposal', async () => {
+    const wait = Promise.withResolvers()
+    const { music } = setup(async (url) => {
+      if (url.pathname.endsWith('office.mid')) await wait.promise
+      return asset(url)
+    })
+    const office = music.setFamily('office')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(3))
+    await music.setFamily('hotel')
+    expect(fetch).toHaveBeenCalledTimes(4)
+    const hotel = music._song
+    expect(hotel.notes.some(n => n.program === 11)).toBe(true)
+    wait.resolve()
+    await office
+    expect(music._song).toBe(hotel)
+    const pending = music.setFamily('playplace')
+    music.dispose()
+    await pending
+    music.update()
+    expect(music._song).toBeNull()
+    expect(music.playing).toBe(false)
+  })
+
+  it.each(['general', 'tower'])('keeps playing if %s.mid is missing or invalid', async (id) => {
+    const { music } = setup((url) => url.pathname.endsWith(id + '.mid')
+      ? new Response('missing', { status: id === 'general' ? 404 : 200 })
+      : asset(url))
+    await music.setFamily('tower')
+    music.update()
+    expect(music.playing).toBe(true)
+    expect([...new Set(music._song.notes.map((n) => n.channel))].sort())
+      .toEqual(id === 'general' ? [2, 3] : [0, 1])
+  })
+
+  it('can recover on the next level after an unavailable catalogue', async () => {
+    const { music } = setup()
+    fetch.mockResolvedValueOnce(new Response('', { status: 503 }))
+    await music.setFamily('office')
+    music.update()
+    expect(music.playing).toBe(false)
+    await music.setFamily('office')
+    music.update()
+    expect(music.playing).toBe(true)
+  })
+
+  it('ducks both parts, releases old voices on family change and stays silent at zero', async () => {
+    const { bus, music } = setup()
+    await music.setFamily('office')
+    music.update()
     const level = music._graph.level.gain.setTargetAtTime
     music.setTension(0)
     const calm = level.mock.calls.at(-1)[0]
     music.setTension(1)
     expect(level.mock.calls.at(-1)[0]).toBeLessThan(calm * 0.2)
-    music.setFamily(MAP_FAMILY_SEWER)
+    const active = bus.created.filter((n) => n.onended)
+    await music.setFamily(MAP_FAMILY_SEWER)
+    for (const n of active) expect(n.stop).toHaveBeenLastCalledWith(0.1)
     const sewerLp = music._graph.lp.frequency.setTargetAtTime.mock.calls.at(-1)[0]
-    music.setFamily(MAP_FAMILY_OFFICE)
+    await music.setFamily(MAP_FAMILY_OFFICE)
     expect(music._graph.lp.frequency.setTargetAtTime.mock.calls.at(-1)[0]).toBeGreaterThan(sewerLp)
     music.setVolume(0)
     expect(level.mock.calls.at(-1)[0]).toBe(0)
+    music.update()
+    expect(music.playing).toBe(false)
   })
 })
 

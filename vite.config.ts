@@ -25,6 +25,7 @@ function editorRoute(): Plugin {
 // Vanilla JS + Three.js app — no framework plugin needed.
 export default defineConfig({
   plugins: [editorRoute()],
+  server: { host: '0.0.0.0' },
   // The WebGPU stack lives exclusively in the ES module worker.
   worker: { format: 'es' },
   build: {
@@ -49,8 +50,8 @@ export default defineConfig({
         // across game/editor deploys instead of re-downloading it with every
         // world-gen change folded into the same file.
         //
-        // WebGPU, BVH and the tracer now exist only in the separate
-        // worker graph. The page loads its WebGL blend on demand.
+        // WebGPU and the tracer live in the separate worker graph.
+        // The spatial entry also uses BVH for 3D surface contacts.
         codeSplitting: {
           groups: [
             {

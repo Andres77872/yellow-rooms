@@ -61,7 +61,7 @@ export const COMPOSITE_FRAG = /* glsl */ `
 
   void main(){
     vec3 lit = texture(tInput, vUv).rgb;
-    if (uReflections > 0) lit = reflectSurface(lit, ivec2(gl_FragCoord.xy));
+    if (uReflections == 2) lit = reflectSurface(lit, ivec2(gl_FragCoord.xy));
     if (uHasShafts) lit += volUpsample() * uVolIntensity;
     if (uHasBloom) {
       vec3 veil = texture(tBloomWide, vUv).rgb * uBloomWide;

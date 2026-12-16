@@ -3,8 +3,8 @@ import { lightingFrag } from '../shaders/lighting.js'
 import { CONTACT_FRAG } from '../shaders/contact.js'
 import { GRID_GLSL } from '../shaders/grid.js'
 import { volFrag } from '../shaders/volumetric.js'
-import { CELL } from '../../world/constants.js'
-import { OCC_OFFSETS } from '../../world/lightGrid/gridSpec.js'
+import { CELL, LAYER_H, LIGHT_RANGE, WALL_H } from '../../world/constants.js'
+import { EMITTER_Y, OCC_OFFSETS, PANEL_HALF_X, PANEL_HALF_Z } from '../../world/lightGrid/gridSpec.js'
 
 // Regressions of the chapter 14 review of the lighting pass GLSL (unified
 // light loop, furniture prepass, cross-floor trace, crease AO, contact
@@ -100,6 +100,8 @@ describe('lights that cannot reach the pixel', () => {
   })
 
   it('rejects only what shadeFixture would multiply by zero', () => {
+    expect(reach).toMatch(/if \(toL.y <= 0.0\) return false;/)
+    expect(shade).toMatch(/if \(toL.y <= 0.0\) return;/)
     // PBR: past the range window, or N.L <= 0 for both the diffuse direction
     // and the specular representative point (brdfDirect clamps both).
     expect(reach).toMatch(/if \(fixtureAtt\(d, uLampRange\) <= 0\.0\) return false;/)
@@ -125,6 +127,15 @@ describe('lights that cannot reach the pixel', () => {
   it('walks every entry in the debug views (traced count, furniture visibility)', () => {
     expect(LOOP).not.toMatch(/if \(!fixtureReaches\(Lp\)\) continue;/)
     expect(LOOP).toMatch(/if \(uLightDebug == 0 && vplGeo <= 0\.0\) continue;/)
+  })
+
+  it('rejects only downward ceilings that cannot face even a corner of a fixture upstairs', () => {
+    expect(SRC).toContain('if (uLightDebug == 0 && gCeilingBack(Pw, Nw, gcy)) needFixtures = false;')
+    expect(CONTACT_FRAG).toContain('if (gCeilingBack(Pw, Nw, cy))')
+    expect(fnBody(SRC, 'gCeilingBack')).toContain('n.y < -0.99 && h >= uSourceY && h <= G_WALL_H + 0.02')
+    const rise = LAYER_H + EMITTER_Y - (WALL_H + 0.02)
+    const run = LIGHT_RANGE + Math.hypot(PANEL_HALF_X, PANEL_HALF_Z)
+    expect(Math.sqrt(1 - 0.99 ** 2) * run - 0.99 * rise).toBeLessThan(0)
   })
 
   it('skips the bounce light where its geometric term is zero, with the same term it shades with', () => {
@@ -229,11 +240,11 @@ describe('furniture prepass', () => {
 describe('analytic torch boxes (gCellBoxes)', () => {
   const body = fnBody(GRID_GLSL, 'gCellBoxes')
 
-  it('are walked only by builds that have the analytic torch', () => {
-    // A runtime `kind == 2` kept the proxy walk (and its registers) in every
-    // build, though only the F2 analytic torch can ever take it.
+  it('keeps the main walk free of box tests unless the torch uses them', () => {
     expect(SRC).toMatch(/#define TRACE_BOXES\(kind\) \(\(kind\) == 2\)/)
-    expect(lightingFrag({ ...FULL, flashAnalytic: false })).toMatch(/#define TRACE_BOXES\(kind\) false/)
+    expect(lightingFrag({ ...FULL, flashAnalytic: false })).toContain('#define TRACE_BOXES(kind) false\n')
+    expect(LOOP).toContain('if ((mirrorHit || beam) && nearbyBoxes != 0u && k >= nF)')
+    expect(LOOP).toContain('accentVis = gAccentBoxes(')
     expect(LOOP).toMatch(/subRays, TRACE_BOXES\(kind\)\);/)
   })
 
@@ -253,6 +264,18 @@ describe('analytic torch boxes (gCellBoxes)', () => {
 
 describe('contact ownership', () => {
   const owned = fnBody(CONTACT_FRAG, 'owned')
+
+  it('shares one grid march and ignores candidates weaker than the current maximum', () => {
+    const main = fnBody(CONTACT_FRAG, 'main')
+    const grid = main.slice(0, main.indexOf('// No grid data'))
+    expect(grid.match(/\bmarch\(/g)).toHaveLength(1)
+    expect(grid).toContain('if (k == 0) ch.x = v;')
+    expect(grid).toContain('else if (k == 1) ch.y = v;')
+    expect(grid).toContain('vsum += w * v;')
+    const march = fnBody(CONTACT_FRAG, 'march')
+    expect(march).toContain('if (o > max(occ, 0.01) && owned(S)) o = 0.0;')
+    expect(march).toContain('occ = max(occ, o);')
+  })
 
   it('shares the architecture test with the lighting pass', () => {
     expect(owned).toMatch(/if \(gArchSurface\(Sw, cy\)\) return true;/)

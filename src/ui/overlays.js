@@ -527,7 +527,7 @@ export class UI {
       el.style[prop] = value
     }
 
-    setText('level', this.el.level, `LEVEL ${state.level}`)
+    setText('level', this.el.level, exit?.levelLabel ?? `LEVEL ${state.level}`)
     const seedText = state.seedText ? `SEED ${state.seedText}` : ''
     if (c.seed !== seedText) {
       c.seed = seedText
@@ -582,7 +582,7 @@ export class UI {
         'transform',
         `rotate(${(-exit.relAngle).toFixed(3)}rad)`
       )
-      setText('dist', this.el.dist, exitDistText(exit.dist, df, state.mapFamily))
+      setText('dist', this.el.dist, exit.distanceLabel ?? exitDistText(exit.dist, df, state.mapFamily))
     } else {
       setStyle('compassOp', this.el.compass, 'opacity', '0.25')
       setText('dist', this.el.dist, '—')

@@ -150,7 +150,7 @@ export const CONTACT_FRAG = /* glsl */ `
       float o = clamp((dz + rc) / (2.0 * rc), 0.0, 1.0)
         * (1.0 - smoothstep(thick, thick + rc, dz - rc))
         * (1.0 - smoothstep(0.6, 1.0, tRay / maxLen));
-      if (o > 0.01 && owned(S)) o = 0.0;
+      if (o > max(occ, 0.01) && owned(S)) o = 0.0;
       occ = max(occ, o);
       if (occ > 0.99) break;
     }
@@ -178,6 +178,11 @@ export const CONTACT_FRAG = /* glsl */ `
     int gx = int(floor(Pl.x / G_CELL));
     int gz = int(floor(Pl.z / G_CELL));
     if (uGridOn > 0.5 && gridOwned(gx, gz, cy)) {
+      float hash = float((gx * 7 + gz * 13 + cy * 29) & 255) / 255.0;
+      if (gCeilingBack(Pw, Nw, cy)) {
+        outColor = vec4(vec3(1.0), hash);
+        return;
+      }
       uvec4 L = texelFetch(tGridList, gTexel(gx, gz, cy), 0);
       int n = gListCount(L);
       vec2 ch = vec2(1.0);
@@ -186,27 +191,35 @@ export const CONTACT_FRAG = /* glsl */ `
       for (int k = 0; k < G_LIST_MAX; k++){
         if (k >= n || k >= 2 + uExtra) break;
         GridLight gl;
-        if (!gridEntry(L, k, gx, gz, cy, gl)) break;
+        // Dedicated channels need only the endpoint. A stale fixture
+        // cannot consume its channel in the main loop. Only the weighted
+        // aggregate needs the lamp texture, visibility and flicker.
+        if (k < 2) {
+          if (k >= uChannels) continue;
+          ivec3 ref = gEntryRef(L, k);
+          gl.pos = gFixtureCentre(gx + ref.x, gz + ref.y, cy + ref.z);
+        } else if (!gridEntry(L, k, gx, gz, cy, gl)) continue;
+        // A recessed ceiling panel has no back lobe. This pass is only
+        // used by the physical looks. Match the direct-light rejection.
+        if (gl.pos.y <= Pw.y) continue;
         vec3 Lv = (uWorldToCam * vec4(gl.pos, 1.0)).xyz;
         vec3 toL = Lv - P;
-        float d = length(toL);
-        vec3 Ld = toL / max(d, 1e-4);
-        float ndl = dot(Nf, Ld);
-        if (k < 2) {
-          if (k < uChannels && ndl > 0.0) {
-            float v = march(P, Ng, Lv, uMaxDist, jit, fs);
-            if (k == 0) ch.x = v; else ch.y = v;
-          }
-          continue;
+        if (dot(Nf, toL) <= 0.0) continue;
+        float w = 1.0;
+        if (k >= 2) {
+          // Only the weaker lamps share a weighted channel.
+          float d = length(toL);
+          vec3 Ld = toL / max(d, 1e-4);
+          float emit = mix(uEmitFloor, 1.0, pow(clamp(dot(Ld, uUpView), 0.0, 1.0), uEmitPow));
+          w = luma(gl.tint) * gl.flicker * gl.vis * lampAtt(d, uLampRange) * emit * max(dot(Nf, Ld), 0.0);
+          if (w <= 1e-4) continue;
         }
-        // Weaker entries share the aggregate, weighted by what they light.
-        float emit = mix(uEmitFloor, 1.0, pow(clamp(dot(Ld, uUpView), 0.0, 1.0), uEmitPow));
-        float w = luma(gl.tint) * gl.flicker * gl.vis * lampAtt(d, uLampRange) * emit * max(ndl, 0.0);
-        if (w <= 1e-4) continue;
-        wsum += w;
-        vsum += w * march(P, Ng, Lv, uMaxDist, jit, fs);
+        // Share one inlined walk across both types of channel.
+        float v = march(P, Ng, Lv, uMaxDist, jit, fs);
+        if (k == 0) ch.x = v;
+        else if (k == 1) ch.y = v;
+        else { wsum += w; vsum += w * v; }
       }
-      float hash = float((gx * 7 + gz * 13 + cy * 29) & 255) / 255.0;
       outColor = vec4(ch, wsum > 1e-5 ? vsum / wsum : 1.0, hash);
       return;
     }

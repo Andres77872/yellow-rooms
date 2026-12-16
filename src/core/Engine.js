@@ -47,7 +47,7 @@ import { LightField } from '../render/LightField.js'
 import { FLICKER_SAFE, flickerProfile, tubeHum } from '../world/lampCharacter.js'
 import { TorchBounce } from '../render/torchBounce.js'
 import { DynamicResolution, drsCeiling } from '../render/DynamicResolution.js'
-import { PLAYER_CAPSULE, capsuleBound, capsuleSet, transformCapsules } from '../render/enemyOccluders.js'
+import { PLAYER_CAPSULES, capsuleBound, capsuleSet, transformCapsules } from '../render/enemyOccluders.js'
 import { GameState, Phase } from './GameState.js'
 import { FPS_MONITOR_MODES, Settings, dynamicResEnabled } from './Settings.js'
 import {
@@ -1619,7 +1619,7 @@ export class Engine {
       m[12] = p.x
       m[13] = p.y // controller.pos is the feet
       m[14] = p.z
-      const n = transformCapsules([PLAYER_CAPSULE], m, caps, 9 * 8, 3)
+      const n = transformCapsules(PLAYER_CAPSULES, m, caps, 9 * 8, 3)
       counts[3] = n
       bounds.set(capsuleBound(caps, 9 * 8, n, this._bound4), 12)
     }

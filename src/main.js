@@ -2,7 +2,6 @@ import { Settings } from './core/Settings.js'
 import { loadOptionalMaps } from './world/families/optionalMaps.js'
 import { isLiminal } from './world/families/registry.js'
 import { worldConfigForFamilyOrOffice } from './world/mapFamily.js'
-import { Engine } from './core/Engine.js'
 import { BootLoader, painted, settleWithin } from './ui/bootLoader.js'
 
 // The boot screen (index.html) stays up until the title can be shown over a
@@ -72,6 +71,26 @@ function showBootFailure(err) {
   }
 }
 
+// The classic catalogue and the spatial catalogue share IDs. Keep the
+// selected place and any typed seed when switching between the engines.
+function linkNewWorlds(ui) {
+  const link = ui.el.title.querySelector('#world-mode')
+  const { familySelect, seedInput } = ui.el
+  const update = () => {
+    const query = new URLSearchParams({ world: familySelect.value || 'office' })
+    const seed = seedInput.value.trim().slice(0, 128)
+    if (seed) query.set('seed', seed)
+    link.setAttribute('href', '?' + query.toString())
+  }
+  familySelect.addEventListener('change', update)
+  seedInput.addEventListener('input', update)
+  // A return from a run sets the controls programmatically.
+  link.addEventListener('focus', update)
+  link.addEventListener('pointerdown', update)
+  link.addEventListener('click', update)
+  update()
+}
+
 async function boot() {
   const loader = new BootLoader(document.getElementById('boot'))
   if (!hasWebGL2()) {
@@ -89,10 +108,18 @@ async function boot() {
   await painted()
   let engine
   try {
-    const requested = new URLSearchParams(location.search).get('family')?.trim().toLowerCase()
-    if (isLiminal(requested) && (new Settings().get('experimentalMaps') ||
-        !worldConfigForFamilyOrOffice(requested).fellBack)) await loadOptionalMaps()
-    engine = new Engine(document.getElementById('app'))
+    const params = new URLSearchParams(location.search)
+    const app = document.getElementById('app')
+    if (params.has('world')) {
+      const { SpatialEngine } = await import('./spatial/engine.js')
+      engine = new SpatialEngine(app, params)
+    } else {
+      const requested = params.get('family')?.trim().toLowerCase()
+      if (isLiminal(requested) && (new Settings().get('experimentalMaps') ||
+          !worldConfigForFamilyOrOffice(requested).fellBack)) await loadOptionalMaps()
+      const { Engine } = await import('./core/Engine.js')
+      engine = new Engine(app)
+    }
     // expose for debugging in the console
     window.__game = engine
     // The title waits under the boot screen: its arrival (tubes powering on,
@@ -101,6 +128,7 @@ async function boot() {
     loader.stage('lights')
     await painted()
     engine.start()
+    if (!params.has('world')) linkNewWorlds(engine.ui)
   } catch (err) {
     loader.remove()
     showBootFailure(err)

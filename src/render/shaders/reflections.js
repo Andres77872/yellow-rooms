@@ -1,5 +1,3 @@
-import { PANEL_IMAGE_GLSL } from './panelImage.js'
-
 // Bounded first-hit screen-space reflections shared by opaque finishes
 // and forward glass. tDepth and tNormal always refer to opaque geometry.
 // No history, temporal jitter, feedback from sceneRT or implicit gradients.
@@ -53,7 +51,9 @@ export const REFLECTION_GLSL = /* glsl */ `
     // A small conical footprint softens glaze without an HDR mip chain.
     // Limit hot pixels: the deferred fixture term already draws emitters.
     vec2 radius = vec2(proj[0][0], proj[1][1]) * min(0.012, rough * rough * hi * 0.16 / (hi - p.z));
-    vec3 c = textureLod(lit, uv, 0.0).rgb * 2.0;
+    vec4 sampleHit = textureLod(lit, uv, 0.0);
+    if (sampleHit.a < 0.5) return vec4(0.0);
+    vec3 c = sampleHit.rgb * 2.0;
     c += textureLod(lit, uv + radius * vec2(0.87, 0.50), 0.0).rgb;
     c += textureLod(lit, uv + radius * vec2(-0.87, 0.50), 0.0).rgb;
     c += textureLod(lit, uv - radius * vec2(0.0, 1.0), 0.0).rgb;
@@ -65,10 +65,8 @@ export const REFLECT_SURFACES_GLSL = /* glsl */ `
   uniform int uReflections;
   uniform vec3 uUpView;
   uniform mat4 uProj;
-  uniform mat4 uCamToWorld;
   uniform float uFogDensity;
   uniform sampler2D tMaterial;
-  ${PANEL_IMAGE_GLSL}
   ${REFLECTION_GLSL}
 
   vec3 reflectSurface(vec3 base, ivec2 px){
@@ -88,16 +86,12 @@ export const REFLECT_SURFACES_GLSL = /* glsl */ `
     if (facing < 0.025) return base;
     vec3 R = reflect(view, N);
     vec3 origin = P + N * (0.022 - P.z * 0.001);
-    vec3 panel = panelImage((uCamToWorld * vec4(origin, 1.0)).xyz, mat3(uCamToWorld) * R, nr.a);
     float f0 = mix(0.055, 0.60, material.r);
     float F = f0 + (1.0 - f0) * pow(clamp(1.0 - facing, 0.0, 1.0), 5.0);
     float amount = material.g * (1.0 - smoothstep(0.16, 0.44, nr.a));
     amount *= 1.0 - smoothstep(12.0, 22.0, -P.z);
     amount *= exp(-uFogDensity * uFogDensity * dot(P, P));
-    if (uReflections == 2) {
-      vec4 hit = traceReflection(tInput, origin, R, uProj, nr.a);
-      base = mix(base, hit.rgb, min(0.72, F * amount * hit.a));
-    }
-    return base + panel * (F * amount * 0.72);
+    vec4 hit = traceReflection(tInput, origin, R, uProj, nr.a);
+    return mix(base, hit.rgb, min(0.72, F * amount * hit.a));
   }
 `

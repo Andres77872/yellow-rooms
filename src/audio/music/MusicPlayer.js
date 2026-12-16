@@ -1,16 +1,15 @@
-// Background music: public-domain MIDI files (public/music, built by
-// scripts/build-music.mjs) played through a "ceiling PA speaker" somewhere in
-// the building. The music is diegetic: a mono, band-limited, slightly wobbly
-// muzak tape that comes on now and then, sits in the room's own reverb, and
-// shrinks away when something is wrong.
+// Two synchronous instrumental MIDI layers through the building's PA.
+// The common score and the current map share one Web Audio timeline, so
+// loading order, frame rate and tape wobble cannot separate the parts.
 //
 // Signal path (built lazily once a song has loaded, so a context that never
 // fetches music never allocates a node):
-//   FM electric-piano voices -> tape wow/flutter (modulated delay)
+//   FM instruments -> tape wow/flutter (modulated delay)
 //     -> PA speaker (highpass, cone resonance, lowpass, soft clip)
 //     -> level (music volume x family x tension duck) -> master
 //                                                     -> the bus's reverb
 import { readMidi } from './smf.js'
+import { INSTRUMENTS, PROGRAMS } from './instruments.js'
 import {
   MAP_FAMILY_HOTEL,
   MAP_FAMILY_LATTICE,
@@ -26,10 +25,7 @@ const LOOKAHEAD = 0.6
 // Notes older than this when their turn comes (a hidden tab, a long pause)
 // are dropped instead of all firing at once.
 const LATE = 0.15
-// Seconds of silence before the first song and between plays.
-const FIRST_GAP = [6, 14]
-const GAP = [35, 90]
-// Concurrent voices; the score never needs more than ~8.
+// Both layers share the same voice budget, including releases.
 const MAX_MUSIC_VOICES = 16
 const OUTPUT_LEVEL = 0.42
 
@@ -44,7 +40,17 @@ export const FAMILY_PA = Object.freeze({
   [MAP_FAMILY_LATTICE]: { level: 0.6, lp: 2000, send: 0.8 },
 })
 
-const rand = (lo, hi) => lo + Math.random() * (hi - lo)
+async function fetchLayer(root, meta) {
+  if (!meta?.file) return null
+  try {
+    const res = await fetch(new URL(meta.file, root))
+    if (!res.ok) return null
+    const midi = readMidi(await res.arrayBuffer())
+    return midi.notes.length && midi.duration > 0 ? midi : null
+  } catch {
+    return null // The surviving layer can still play.
+  }
+}
 
 export class MusicPlayer {
   // bus: the AudioBus (its context, node registry, master and reverb input).
@@ -54,43 +60,64 @@ export class MusicPlayer {
     this.volume = 0.5
     this.tension = 0
     this.family = MAP_FAMILY_OFFICE
-    this.songs = []
-    this.voices = 0
+    this._voices = new Set()
     this._song = null
     this._next = 0
-    this._t0 = 0
-    this._gap = rand(...FIRST_GAP)
-    this._order = Math.floor(Math.random() * 64) // which song plays first
+    this._t0 = null
+    this._catalog = null
+    this._general = null
     this._loading = null
     this._graph = null
+    this._disposed = false
   }
 
-  // Fetch the manifest and every listed song. Browser only; a missing folder
-  // or a bad file just means no music.
+  // Wait for the level selection before requesting the pair. Only the
+  // catalogue and the common layer need to survive a map change.
   load(base = import.meta.env?.BASE_URL ?? '/') {
-    if (this._loading || typeof fetch !== 'function' || typeof location === 'undefined') return this._loading
-    const url = (path) => new URL(`${base}music/${path}`, location.href).href
-    this._loading = fetch(url('index.json'))
-      .then((r) => (r.ok ? r.json() : { songs: [] }))
-      .then(({ songs = [] }) =>
-        Promise.all(
-          songs.map((meta) =>
-            fetch(url(meta.file))
-              .then((r) => (r.ok ? r.arrayBuffer() : null))
-              .then((buf) => (buf ? { ...meta, ...readMidi(buf) } : null))
-              .catch(() => null),
-          ),
-        ),
-      )
-      .then((loaded) => {
-        this.songs = loaded.filter((s) => s && s.notes.length)
+    if (this._disposed || this._loading || typeof location === 'undefined' || typeof fetch !== 'function') {
+      return this._loading
+    }
+    const family = this.family
+    this._root ??= new URL(`${base}music/`, location.href)
+    this._catalog ??= fetch(new URL('index.json', this._root)).then((res) => {
+      if (!res.ok) throw new Error('Music catalogue unavailable')
+      return res.json()
+    })
+    const request = this._catalog
+      .then(async (catalog) => {
+        if (this._loading !== request) return
+        this._general ??= fetchLayer(this._root, catalog.general)
+        const [general, map] = await Promise.all([
+          this._general,
+          fetchLayer(this._root, catalog.families?.[family]),
+        ])
+        // A newer selection or dispose() can win either fetch.
+        if (this._loading !== request) return
+        if (!general) this._general = null
+        if (general && map && general.duration === map.duration) {
+          const notes = [...general.notes, ...map.notes].sort((a, b) => a.time - b.time)
+          this._song = { notes, duration: general.duration }
+        } else {
+          this._song = general ?? map
+          if (!this._song) this._loading = null
+        }
       })
-      .catch(() => {})
-    return this._loading
+      .catch(() => {
+        // A later level entry can retry after an offline start.
+        if (this._loading !== request) return
+        this._catalog = null
+        this._loading = null
+      })
+    this._loading = request
+    return request
+  }
+
+  get voices() {
+    return this._voices.size
   }
 
   get playing() {
-    return this._song !== null
+    return this._t0 !== null
   }
 
   setVolume(v) {
@@ -106,13 +133,26 @@ export class MusicPlayer {
   }
 
   setFamily(family) {
+    if (this.family === family) return this.load()
     this.family = family
-    if (!this._graph) return
-    const pa = this._pa
-    const t = this.ctx.currentTime
-    this._graph.lp.frequency.setTargetAtTime(pa.lp, t, 1)
-    this._graph.send.gain.setTargetAtTime(pa.send, t, 1)
-    this._applyLevel(1)
+    this._loading = null
+    this._song = null
+    this._t0 = null
+    if (this._graph) {
+      const pa = this._pa
+      const t = this.ctx.currentTime
+      // Fade sustained notes and cancel any strikes already scheduled ahead.
+      for (const { env, sources } of this._voices) {
+        if (env.gain.cancelAndHoldAtTime) env.gain.cancelAndHoldAtTime(t)
+        else env.gain.cancelScheduledValues(t)
+        env.gain.setTargetAtTime(0, t, 0.02)
+        for (const source of sources) source.stop(t + 0.1)
+      }
+      this._graph.lp.frequency.setTargetAtTime(pa.lp, t, 1)
+      this._graph.send.gain.setTargetAtTime(pa.send, t, 1)
+      this._applyLevel(1)
+    }
+    return this.load()
   }
 
   get _pa() {
@@ -155,8 +195,8 @@ export class MusicPlayer {
     flutter.frequency.value = 6.3
     flutter.connect(flutterDepth)
     flutterDepth.connect(tape.delayTime)
-    // A small ceiling speaker: no lows, a honky cone resonance, no air.
-    const hp = biquad('highpass', 330, 0.7)
+    // Keep the shared D3 pedal audible through the small speaker.
+    const hp = biquad('highpass', 145, 0.7)
     const cone = biquad('peaking', 1800, 0.9, 5)
     const lp = biquad('lowpass', this._pa.lp, 0.6)
     // Gentle saturation of an old amp; symmetric, so no DC.
@@ -186,88 +226,80 @@ export class MusicPlayer {
     this._applyLevel(0.5)
   }
 
-  _begin(now) {
-    if (!this.songs.length) return
-    if (!this._graph) this._build()
-    this._song = this.songs[this._order++ % this.songs.length]
-    this._next = 0
-    this._t0 = now + 0.1
-  }
-
-  // Call every frame. Starts a song after the current gap, schedules the
-  // notes that fall inside the lookahead window, and opens the next gap.
-  update(dt) {
-    if (!this.songs.length || this.volume <= 0) return
+  // Advance by the encoded length, including final rests. Schedule across the
+  // seam in the same frame and skip whole missed cycles after a long pause.
+  update() {
+    if (!this._song || this.volume <= 0) return
     const now = this.ctx.currentTime
-    if (!this._song) {
-      this._gap -= dt
-      if (this._gap <= 0) this._begin(now)
-      if (!this._song) return
+    const { notes, duration } = this._song
+    if (!this._graph) this._build()
+    if (this._t0 === null) {
+      this._t0 = now + 0.1
+      this._next = 0
     }
-    const notes = this._song.notes
-    while (this._next < notes.length) {
+    const skipped = Math.floor((now - LATE - this._t0) / duration)
+    if (skipped > 0) {
+      this._t0 += skipped * duration
+      this._next = 0
+    }
+    while (this._t0 <= now + LOOKAHEAD) {
       const n = notes[this._next]
       const at = this._t0 + n.time
       if (at > now + LOOKAHEAD) break
       this._next++
+      if (this._next === notes.length) {
+        this._t0 += duration
+        this._next = 0
+      }
       if (at < now - LATE) continue
-      this._voice(n.pitch, n.vel, Math.max(at, now), n.dur)
-    }
-    if (this._next >= notes.length && now > this._t0 + this._song.duration + 2) {
-      this._song = null
-      this._gap = rand(...GAP)
+      this._voice(n, Math.max(at, now))
     }
   }
 
-  // A two-operator FM electric piano: a sine carrier phase-modulated at the
-  // same frequency, the modulation index falling fast after the strike (the
-  // bright "tine" attack mellowing into a near-sine), plus a quick inharmonic
-  // ping. Low notes ring longer than high ones.
-  _voice(pitch, vel, at, dur) {
+  // The modulator ratio sets the overtones. Struck notes lose brightness
+  // quickly, while bowed and sustained parts bloom into a steadier tone.
+  _voice({ pitch, vel, dur, program }, at) {
     if (this.voices >= MAX_MUSIC_VOICES) return
     const ctx = this.ctx
     const node = (n) => this.bus._node(n)
     const f = 440 * 2 ** ((pitch - 69) / 12)
     const v = vel / 127
-    const amp = 0.2 * v ** 1.5
-    const ring = Math.max(1.1, Math.min(4.5, 3.4 - (pitch - 48) * 0.05))
+    const patch = PROGRAMS.get(program) ?? INSTRUMENTS.keys
+    const struck = patch.attack < 0.1
+    const amp = 0.16 * v ** 1.5
+    const attack = Math.min(patch.attack, dur / 2)
     const end = at + Math.max(0.12, dur)
     const stop = end + 0.6
 
     const carrier = node(ctx.createOscillator())
     carrier.frequency.value = f
     const mod = node(ctx.createOscillator())
-    mod.frequency.value = f
+    mod.frequency.value = f * patch.ratio
     const index = node(ctx.createGain())
-    index.gain.setValueAtTime(f * (0.9 + 1.6 * v), at)
-    index.gain.setTargetAtTime(f * 0.18, at, 0.22)
+    const depth = f * patch.depth * (0.5 + v)
+    index.gain.setValueAtTime(depth, at)
+    index.gain.setTargetAtTime(depth * (struck ? 0.1 : 0.6), at, struck ? 0.18 : 1.4)
     mod.connect(index)
     index.connect(carrier.frequency)
-    const ping = node(ctx.createOscillator())
-    ping.frequency.value = f * 7.02
-    const pingIndex = node(ctx.createGain())
-    pingIndex.gain.setValueAtTime(f * 0.9 * v, at)
-    pingIndex.gain.setTargetAtTime(0, at, 0.03)
-    ping.connect(pingIndex)
-    pingIndex.connect(carrier.frequency)
 
     const env = node(ctx.createGain())
+    env.gain.value = 0
     env.gain.setValueAtTime(0, at)
-    env.gain.linearRampToValueAtTime(amp, at + 0.005)
-    env.gain.setTargetAtTime(amp * 0.05, at + 0.005, ring)
+    env.gain.linearRampToValueAtTime(amp, at + attack)
+    env.gain.setTargetAtTime(amp * 0.05, at + attack, patch.decay)
     env.gain.setTargetAtTime(0, end, 0.09)
     carrier.connect(env)
     env.connect(this._graph.input)
 
-    for (const o of [carrier, mod, ping]) {
+    const voice = { env, sources: [carrier, mod] }
+    for (const o of voice.sources) {
       o.start(at)
       o.stop(stop)
     }
-    this.voices++
-    const nodes = [carrier, mod, ping, index, pingIndex, env]
+    this._voices.add(voice)
     carrier.onended = () => {
-      this.voices--
-      for (const n of nodes) {
+      this._voices.delete(voice)
+      for (const n of [carrier, mod, index, env]) {
         n.disconnect()
         this.bus._nodes.delete(n)
       }
@@ -276,9 +308,13 @@ export class MusicPlayer {
 
   // Stop scheduling (the bus disposes the nodes it registered).
   dispose() {
-    this.songs = []
+    this._disposed = true
+    this._loading = null
+    this._catalog = null
+    this._general = null
     this._song = null
+    this._t0 = null
     this._graph = null
-    this.voices = 0
+    this._voices.clear()
   }
 }

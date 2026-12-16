@@ -79,6 +79,7 @@ export const TITLE_HTML = `
             <select id="family-select" aria-label="map family">${familyOpts}</select></label>
           <div class="world-note" id="family-note"></div>
         </div>
+        <a id="world-mode" class="mi" data-nav href="?world=sewer">NEW WORLDS<span class="mi-caret" aria-hidden="true">▸</span></a>
         <button id="btn-settings" class="mi" data-nav aria-expanded="false" aria-controls="title-settings">SETTINGS<span class="mi-caret" aria-hidden="true">▸</span></button>
         <button id="btn-editor" class="mi" data-nav>MAP EDITOR<span class="mi-caret" aria-hidden="true">▸</span></button>
       </nav>

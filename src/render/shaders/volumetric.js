@@ -1,6 +1,5 @@
 import { DEPTH_PX, IGN, LAMP_ATT, VIEW_PROJ, VIEW_RECON, glslFloat } from './common.js'
 import { GRID_GLSL, GRID_UNIFORMS_GLSL } from './grid.js'
-import { WINDOW_AIR_GLSL } from './windows.js'
 import { LAMP_DATA_GLSL } from './lampData.js'
 import {
   CAPSULE_ENEMIES_MAX,
@@ -12,7 +11,6 @@ import {
   VOL_OCC_NEAR,
   VOL_OCC_FAR,
   VOL_CONTRIB_EPS,
-  VOL_DENSITY,
 } from '../../world/constants.js'
 import { LAMP_Y, PANEL_EQ_R } from '../../world/lightGrid/gridSpec.js'
 
@@ -108,7 +106,6 @@ export function volFrag({ haze = false } = {}) {
   ${VIEW_PROJ}
   ${DEPTH_PX}
   ${GRID_GLSL}
-  ${WINDOW_AIR_GLSL}
 
   // Henyey-Greenstein phase, normalised so the spherical average is ~1.
   float phaseHG(float cosT){
@@ -244,15 +241,19 @@ export function volFrag({ haze = false } = {}) {
     // texel and its fixtures (lamp texel + flicker each) instead of fetching
     // them again. Same values, so the image is unchanged.
     ivec3 mCell = ivec3(-99999);
-    ivec2 masks = ivec2(0);
-    float scatter = 0.0;
     bool mOwned = false;
     int mCount = 0;
     GridLight mL0, mL1, mL2, mL3;
+    // Quadratic intervals in metres. Keep their spacing fixed as a wall
+    // approaches and clip the last interval continuously at its depth.
+    // No change to the dedicated near-field torch integration. Short
+    // paths keep at least eight strata, long corridors the entire budget.
     float N = float(max(uSteps, 1));
+    if (uVolEmit > 0.5 && uGridOn > 0.5) N = min(N, max(8.0, N * sqrt(maxT / 28.0)));
     for (int i = 0; i < STEPS_MAX; i++){
       if (i >= uSteps) break;
       float u0 = (float(i) + jitter) / N;
+      if (u0 >= 1.0) break;
       float u1 = min((float(i) + 1.0 + jitter) / N, 1.0);
       float t = maxT * u0 * u0;
       float dt = maxT * (u1 * u1 - u0 * u0);
@@ -270,26 +271,28 @@ export function volFrag({ haze = false } = {}) {
           mOwned = gridOwned(gx, gz, cy);
           mCount = 0;
           if (mOwned) {
-            if (uWindowColor.x > 0.0) masks = windowMasks(cell);
             uvec4 L = texelFetch(tGridList, gTexel(gx, gz, cy), 0);
             for (int k = 0; k < 4; k++) {
               if (k >= uMaxLights) break;
               GridLight e;
-              if (!gridEntry(L, k, gx, gz, cy, e)) break;
-              if (k == 0) mL0 = e; else if (k == 1) mL1 = e; else if (k == 2) mL2 = e; else mL3 = e;
-              mCount = k + 1;
+              if (!gridEntry(L, k, gx, gz, cy, e)) {
+                if (gEntryBits(L, k) >> 10u == 0u) break;
+                continue;
+              }
+              if (mCount == 0) mL0 = e; else if (mCount == 1) mL1 = e; else if (mCount == 2) mL2 = e; else mL3 = e;
+              mCount++;
             }
           }
         }
         if (mOwned) {
           gridSample = true;
-          if (masks != ivec2(0)) scatter += windowScatter(cell, masks, Sw, dirW) * trans * dt;
           bool traceStep = t < uTraceDist && (i - (i / uTraceEvery) * uTraceEvery) == 0;
           for (int k = 0; k < 4; k++) {
             if (k >= mCount) break;
             GridLight gl;
             if (k == 0) gl = mL0; else if (k == 1) gl = mL1; else if (k == 2) gl = mL2; else gl = mL3;
             vec3 toL = gl.pos - Sw;
+            if (uVolEmit > 0.5 && toL.y <= 0.0) continue;
             float dl = length(toL);
             float vis = gl.vis;
             // Gate on the CHEAP weight before paying for a trace, like the
@@ -316,7 +319,12 @@ export function volFrag({ haze = false } = {}) {
             #endif
             if (w > ${glslFloat(VOL_CONTRIB_EPS)}) {
               float phase = phaseHG(dot(dirW, toL / max(dl, 1e-4)));
-              acc += gl.tint * (w * phase * trans * dt);
+              vec3 tint = gl.tint;
+              if (uGallery > 0.0 && (!gl.partial || (k < uTraceLights && gl.sameFloor && t < uTraceDist))) {
+                vec3 emission = galleryEmission(ivec3(floor(gl.pos.xz / G_CELL), cy + gl.df), -toL / max(dl, 1e-4));
+                tint *= sqrt(emission);
+              }
+              acc += tint * (w * phase * trans * dt);
             }
           }
         }
@@ -351,7 +359,6 @@ export function volFrag({ haze = false } = {}) {
     }
     acc = acc * (uLampColor * uLampIntensity * uLampFlicker) + uFlashColor * (fl * uFlashIntensity);
     acc *= uDensity;
-    acc += uWindowColor * (scatter * uLampFlicker * uDensity / ${glslFloat(VOL_DENSITY)});
     outColor = vec4(acc, -P.z);
   }
 `

@@ -78,7 +78,7 @@ import {
 // (render/GridLightTextures.js wraps them without copying):
 //   edge   RGBA8   west code, north code, cell flags, reserved
 //   lamp   RGBA8   fixture tint * TINT_SCALE, flicker identity (0 = none);
-//                  second plane: decorative window lighting (windowLight.js)
+//                  second plane: glazing and lamp references (windowLight.js)
 //   list   RGBA32UI up to 8 (lamp ref, visibility) entries per cell
 //   gi     RGBA16F ambient cube, three texels per cell
 //   occ    RGBA32UI furniture proxy boxes + ring mask (gridSpec OCC_*)

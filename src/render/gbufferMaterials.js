@@ -3,7 +3,8 @@ import { floorTexture, wallTexture, ceilingTexture, surfaceDetailTexture } from 
 import { familyPalette } from '../world/familyPalette.js'
 import { MAP_FAMILY_OFFICE } from '../world/mapTypes.js'
 import { byFamily } from '../world/families/registry.js'
-import { CELL, LAYER_H, WALL_H } from '../world/constants.js'
+import { BLADE_SIGN_H, BLADE_SIGN_W, CELL, LAYER_H, WALL_H } from '../world/constants.js'
+import { SIGN_TINT } from '../world/objects/dressing/palette.js'
 import {
   SURFACE_MAX_LAYERS, ZONE_GUTTER_X, ZONE_GUTTER_Z, ZONE_LAYER_MASK, ZONE_MAP_SIZE, ZONE_POOL, ZONE_SEWER, worldSurfaceSet,
 } from '../world/surfaceSet.js'
@@ -24,8 +25,8 @@ import { BEVEL_GLSL } from './bevel.js'
 // matID: 0 = lit surface, 1 = emissive (passed through), 2 = entity.
 // roughness: PERCEPTUAL roughness after geometric specular anti-aliasing.
 // materialAO: baked/cavity occlusion (1 = open; distinct from screen SSAO).
-// gloss: the legacy stylised highlight strength, retained so the Classic look
-//   profile renders exactly as before; the PBR profiles ignore it.
+// gloss: the legacy stylised highlight strength on opaque surfaces. For
+//   emissives the channel distinguishes troffers from signs and exits.
 //
 // Instanced unit-box batches (walls, trim, props, signs, leaves, fallback
 // furniture) carry USE_BEVEL: the vertex stage resolves the geometry's
@@ -197,6 +198,19 @@ const VERT_INSTANCED = /* glsl */ `
       vec3 an = abs(normal);
       float thin = scaleSq.x <= scaleSq.y && scaleSq.x <= scaleSq.z ? an.x : scaleSq.y <= scaleSq.z ? an.y : an.z;
       vSurface = vec2(-1.0, step(0.5, thin));
+    #endif
+    #ifdef USE_SIGNS
+      // A hanging information panel used to be a uniformly glowing slab,
+      // including the suspension rods. Identify only this kit, leaving
+      // emergency signs and anomalies independent.
+      bool alongX = scaleSq.x > scaleSq.z;
+      if (abs(max(scaleSq.x, scaleSq.z) - ${glslFloat(BLADE_SIGN_W ** 2)}) < 0.001 &&
+          abs(scaleSq.y - ${glslFloat(BLADE_SIGN_H ** 2)}) < 0.001) {
+        vSurface = vec2(-2.0, alongX ? abs(normal.z) : abs(normal.x));
+        vUv = vec2(alongX ? position.x * sign(normal.z) : -position.z * sign(normal.x), position.y);
+      } else if (distance(vTint, vec3(${SIGN_TINT.frame.map(glslFloat).join(', ')})) < 0.001) {
+        vSurface = vec2(-3.0, 0.0);
+      }
     #endif
     gl_Position = projectionMatrix * modelViewMatrix * instanceMatrix * vec4(pos, 1.0);
   }
@@ -405,7 +419,7 @@ const FRAG = /* glsl */ `
   uniform float uRoughness;  // perceptual roughness (flat path) / scale (map path)
   uniform float uMetalness;
   uniform float uNormalScale;
-  #ifdef USE_TROFFER
+  #if defined(USE_TROFFER) || defined(USE_SIGNS)
     uniform float uPanelPattern; // look: procedural troffer face (0 = flat panel)
   #endif
   #ifdef USE_MAP
@@ -450,6 +464,7 @@ const FRAG = /* glsl */ `
     float metal = uMetalness;
     float matAO = 1.0;
     float gloss = uGloss;
+    float matID = uMatID;
     #ifdef USE_MAP
       vec2 uvw = vUv;
       #ifdef USE_WORLD_UV
@@ -543,6 +558,24 @@ const FRAG = /* glsl */ `
       #endif
     #else
       albedo = uColor * uIntensity * vTint;
+      #ifdef USE_SIGNS
+        if (uPanelPattern > 0.0 && vSurface.x < -1.5) {
+          // Amber information pictogram and backlit strips on a painted
+          // face. No arrows or invented destinations in a generated map.
+          vec2 p = vUv * vec2(${glslFloat(BLADE_SIGN_W)}, ${glslFloat(BLADE_SIGN_H)});
+          vec2 q = p + vec2(0.36, 0.0);
+          float frame = length(q) - 0.091;
+          float info = min(length(q - vec2(0.0, 0.045)) - 0.014, max(abs(q.x) - 0.012, abs(q.y + 0.019) - 0.038));
+          float stripe = min(max(abs(p.x - 0.115) - 0.313, abs(p.y - 0.041) - 0.016),
+                             max(abs(p.x - 0.018) - 0.216, abs(p.y + 0.041) - 0.010));
+          float sd = min(max(frame, -info), stripe);
+          float aa = clamp(fwidth(p).x + fwidth(p).y, 0.001, 0.035);
+          float ink = (1.0 - smoothstep(-aa, aa, sd)) * step(0.98, vSurface.y);
+          matID = ink > 0.01 ? 1.0 : 0.0;
+          albedo = mix(vec3(0.032, 0.05, 0.065), albedo * 0.92, ink);
+          rough = 0.54;
+        }
+      #endif
       #ifdef USE_DECAL
         // Instance colour carries (atlas cell, brightness, roughness).
         float cell = floor(vTint.r + 0.5);
@@ -551,6 +584,7 @@ const FRAG = /* glsl */ `
         rough = vTint.b;
       #endif
       #ifdef USE_TROFFER
+        gloss = 1.0; // emissive class only: distinguish real fixtures from wayfinding signs
         // Procedural troffer face (chapter 14 P19), emissive only, so it adds
         // no lighting cost: a 4 cm metal frame, a 2 cm prismatic lens grid
         // (+-6%), two tube bands along the long axis (+30%) and a 10% end
@@ -581,7 +615,7 @@ const FRAG = /* glsl */ `
     gColor = vec4(albedo, 1.0);
     gNormal = vec4(Nv * 0.5 + 0.5, rough);
     // IDs 0, 1, 2 land exactly on bytes 0, 85, 170. Clear alpha = 255.
-    gMaterial = vec4(metal, matAO, gloss, uMatID / 3.0);
+    gMaterial = vec4(metal, matAO, gloss, matID / 3.0);
   }
 `
 
@@ -1014,6 +1048,8 @@ export function createGBufferMaterials(renderer, family = MAP_FAMILY_OFFICE) {
   // but are NOT in the light field — beacons, not lamps. Steady (no flicker
   // wiring), tinted per instance (exit green / blade amber).
   const signGlow = emissiveMaterial(lin(0xffffff), true, true, false, true)
+  signGlow.defines.USE_SIGNS = ''
+  signGlow.uniforms.uPanelPattern = panel.uniforms.uPanelPattern
   // Collision-real office furniture (procedural fallback): white base tinted
   // per part by the objects/furniture palette (laminate, metal, fabric...).
   const furniture = flatMaterial(lin(0xffffff), 0, true, true, false, 0.22, { roughness: 0.62, bevel: true })

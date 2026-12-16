@@ -2,9 +2,7 @@
 //
 // writeMidi() builds a format-1 file from timed notes (scripts/build-music.mjs
 // renders the public-domain scores to public/music/*.mid); readMidi() parses
-// any format-0/1 file back into notes in SECONDS through its tempo map, which
-// is what the in-game player schedules (audio/music/MusicPlayer.js). Any
-// public-domain .mid dropped into public/music plays the same way.
+// format-0/1 files back into notes in seconds through their tempo map.
 
 export const PPQ = 480
 
@@ -31,7 +29,7 @@ function meta(type, data) {
 }
 
 // Encode absolute-tick events [{ tick, bytes }] into a track chunk.
-function track(events) {
+function track(events, endTick) {
   events.sort((a, b) => a.tick - b.tick || a.order - b.order)
   const body = []
   let last = 0
@@ -39,11 +37,12 @@ function track(events) {
     body.push(...vlq(e.tick - last), ...e.bytes)
     last = e.tick
   }
-  body.push(0, 0xff, 0x2f, 0) // end of track
+  // A rest at the end of a part belongs to the loop, even after note-off.
+  body.push(...vlq(Math.max(0, endTick - last)), 0xff, 0x2f, 0)
   return chunk('MTrk', body)
 }
 
-// song: { title, text: [strings], tempo (quarter bpm), meter: [n, d],
+// song: { title, text: [strings], tempo (quarter bpm), meter: [n, d], loopBeats?,
 //         tracks: [{ name, channel, program, notes: [{ start, dur, pitch, vel }] }] }
 // Note times are in quarter-note beats.
 export function writeMidi(song) {
@@ -55,7 +54,8 @@ export function writeMidi(song) {
     { tick: 0, order: 50, bytes: meta(0x51, [(usPerQuarter >>> 16) & 255, (usPerQuarter >>> 8) & 255, usPerQuarter & 255]) },
     { tick: 0, order: 51, bytes: meta(0x58, [num, Math.log2(den), 24, 8]) },
   ]
-  const chunks = [track(conductor)]
+  const endTick = Math.round((song.loopBeats ?? 0) * PPQ)
+  const chunks = [track(conductor, endTick)]
   for (const t of song.tracks) {
     const ch = t.channel & 15
     const events = [
@@ -69,13 +69,13 @@ export function writeMidi(song) {
       events.push({ tick: on, order: 3, bytes: [0x90 | ch, n.pitch & 127, Math.max(1, Math.min(127, n.vel ?? 64))] })
       events.push({ tick: off, order: 2, bytes: [0x80 | ch, n.pitch & 127, 0] })
     }
-    chunks.push(track(events))
+    chunks.push(track(events, endTick))
   }
   const header = chunk('MThd', [...u16(1), ...u16(chunks.length), ...u16(PPQ)])
   return new Uint8Array([...header, ...chunks.flat()])
 }
 
-// Parse an SMF into { notes: [{ time, dur, pitch, vel, channel, track }],
+// Parse an SMF into { notes: [{ time, dur, pitch, vel, channel, program, track }],
 // duration, title, tracks: [names] } with times in seconds.
 export function readMidi(buffer) {
   const d = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer)
@@ -99,22 +99,25 @@ export function readMidi(buffer) {
   const ntracks = u16r()
   const division = u16r()
   p = hstart + hlen
-  if (division & 0x8000) throw new Error('SMPTE time division is not supported')
+  if (!division || division & 0x8000) throw new Error('unsupported MIDI time division')
 
   const tempos = [{ tick: 0, us: 500000 }]
   const raw = [] // { tick, type: 'on'|'off', pitch, vel, channel, track }
   const names = []
   let title = ''
+  let endTick = 0
   for (let t = 0; t < ntracks && p < d.length; t++) {
     const id = str(4)
     const len = u32r()
     const end = p + len
+    if (end > d.length) throw new Error('truncated MIDI track')
     if (id !== 'MTrk') {
       p = end
       continue
     }
     let tick = 0
     let status = 0
+    const programs = new Uint8Array(16)
     while (p < end) {
       tick += vlqr()
       let b = d[p]
@@ -134,14 +137,21 @@ export function readMidi(buffer) {
           if (t === 0 && !title) title = name
           names[t] = name
         }
-        if (mt === 0x2f) break
+        if (mt === 0x2f) {
+          endTick = Math.max(endTick, tick)
+          break
+        }
       } else if (status === 0xf0 || status === 0xf7) {
-        p += vlqr()
+        const size = vlqr()
+        p += size
       } else if (type === 0x90 || type === 0x80) {
         const pitch = d[p++]
         const vel = d[p++]
-        raw.push({ tick, type: type === 0x90 && vel > 0 ? 'on' : 'off', pitch, vel, channel: status & 15, track: t })
-      } else if (type === 0xc0 || type === 0xd0) {
+        const channel = status & 15
+        raw.push({ tick, type: type === 0x90 && vel > 0 ? 'on' : 'off', pitch, vel, channel, program: programs[channel], track: t })
+      } else if (type === 0xc0) {
+        programs[status & 15] = d[p++]
+      } else if (type === 0xd0) {
         p += 1
       } else {
         p += 2 // aftertouch, controllers, pitch bend
@@ -175,7 +185,7 @@ export function readMidi(buffer) {
         const n = open.get(key)
         n.dur = seconds(e.tick) - n.time
       }
-      const n = { time: seconds(e.tick), dur: 0, pitch: e.pitch, vel: e.vel, channel: e.channel, track: e.track }
+      const n = { time: seconds(e.tick), dur: 0, pitch: e.pitch, vel: e.vel, channel: e.channel, program: e.program, track: e.track }
       open.set(key, n)
       notes.push(n)
     } else if (open.has(key)) {
@@ -185,6 +195,6 @@ export function readMidi(buffer) {
     }
   }
   notes.sort((a, b) => a.time - b.time || a.pitch - b.pitch)
-  const duration = notes.reduce((m, n) => Math.max(m, n.time + n.dur), 0)
+  const duration = notes.reduce((m, n) => Math.max(m, n.time + n.dur), seconds(endTick))
   return { notes, duration, title, tracks: names }
 }

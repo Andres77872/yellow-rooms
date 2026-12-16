@@ -223,8 +223,7 @@ export class AudioBus {
     this.revTone.connect(this.revWet)
     this.revWet.connect(this.master)
 
-    // Public-domain MIDI through a distant PA speaker. Builds its own nodes
-    // only once a song has loaded (see MusicPlayer).
+    // The common and map scores share one clock and one distant speaker.
     this.music = new MusicPlayer(this)
   }
 
@@ -517,7 +516,6 @@ export class AudioBus {
     this._scheduleAmbient()
     this.master.gain.setValueAtTime(0, ctx.currentTime)
     this.master.gain.linearRampToValueAtTime(this._muted ? 0 : this.volume, ctx.currentTime + 1.5)
-    this.music.load()
   }
 
   setVolume(v) {
@@ -525,7 +523,7 @@ export class AudioBus {
     if (this.started) this._applyMaster(0.1)
   }
 
-  // PA music level, on top of the master volume (0 stops new songs).
+  // PA music level for both layers, relative to the master.
   setMusicVolume(v) {
     this.music.setVolume(v)
   }
@@ -952,7 +950,7 @@ export class AudioBus {
       tension: this.tension,
     })
     if (cue === 'distant') this._distantEvent()
-    if (!this._stalled()) this.music.update(dt)
+    if (!this._stalled() && !this._muted) this.music.update()
     // Family texture (drips/creaks/gusts) runs on its own clock; it is scenery,
     // so unlike the fake-outs it doesn't pause for danger.
     this._ambT -= dt

@@ -10,6 +10,21 @@ npm install
 npm run dev
 ```
 
+## Explore the rebuilt maps
+
+Choose a map and seed on the title screen, then open **New Worlds**. You can
+also append `?world=office&seed=0&level=1` to the local URL. This catalogue has
+17 procedural families. Each exit builds the next multi-storey level. **Enter
+the Rooms** starts survival. **Explore** keeps the machinery running without
+the hunter or changes to a saved game. Press **I** and choose **Two routes**
+to compare walks through a single seed. Use **Section** for stacked floors.
+
+The default title, `?family=` URLs and the map editor still use the classic
+streaming engine. See [New Worlds](docs/spatial/README.md) for the web
+runtime, per-map design and [validation commands](docs/spatial/validation.md).
+
+## Verification
+
 Useful verification commands:
 
 ```bash
@@ -70,20 +85,19 @@ and measured geometry reductions.
 
 ## Music
 
-The building's PA speaker plays public-domain pieces from `public/music/`.
-They are Satie's Gymnopédies No. 1 and No. 3, from Mutopia Project editions
-the typesetter placed in the Public Domain. Each score is kept as its
-LilyPond text in `src/audio/music/scores/` and rendered to Standard MIDI
-Files with:
+Classic and New Worlds play two instrumental MIDI layers together. **The
+Lights Stay On** runs under the theme for the active map. All 17 pairs loop
+after 64 bars in 3/4 at 60 BPM. The **Audio → Music** slider controls both.
+The PA fades under threat so footsteps and warnings stay audible.
+
+See the [soundtrack catalogue](docs/soundtrack.md) for each arrangement,
+its source edition and the licence. Rebuild the game files or export a folder
+of combined MIDI scores for an external player with these commands.
 
 ```bash
 npm run build:music
+npm run build:music -- --mixes /tmp/yellow-rooms-mixes
 ```
-
-The game plays every `.mid` listed in `public/music/index.json` through a
-procedural FM electric piano with a tape-and-speaker chain. The MUSIC slider
-under AUDIO sets the level. See
-[chapter 16](docs/engine-improvement/16-surface-variety-and-immersion.md#35-public-domain-music-over-a-pa-speaker).
 
 ## Debug tools
 
@@ -151,12 +165,21 @@ detail-profile, instrumentation, and benchmark contracts.
 Off, survive upgrades. On a 144 Hz display, **½ Refresh** targets 72 FPS.
 Auto uses the selected cadence to budget GPU work.
 
-Under **Advanced settings**, **Window Light** casts the frames and blinds
-of illuminated rooms onto nearby surfaces. **Reflections → Local** reflects
-real lighting fixtures and lit windows even off screen. **High** adds nearby
-geometry on glass and polished finishes. These enhancements apply to the
-physical looks. Use **Shaft Resolution → Auto** to reduce the cost of filtered
-light shafts on large displays while keeping the rest of the frame sharp.
+In the physical looks, **Advanced settings → Window Light** filters each
+lamp through the frame, glass and blinds it crosses. Moving a lamp in a
+generated room changes where the light falls. In **Semi-realistic** the
+player also casts a soft shadow under fixtures. The handheld flashlight
+stays clear of the player's body.
+
+**Reflections → Local** shows visible ceiling panels on glossy finishes
+and glass even when the lamp lies outside the camera view. **High** also
+reflects nearby geometry visible on screen. **Shaft Resolution → Auto**
+reduces the cost of filtered light shafts on large displays while keeping
+the rest of the frame sharp.
+
+After a production build, `npm run check:browser -- --lighting` exercises
+source movement, shadow blockers, glass and reflections in an isolated
+room. See [Window light and reflections](docs/lighting-pipeline.md#window-light-and-reflections).
 
 **Reduce Flicker** softens tube changes and replaces animated transition and death static with a steady fade.
 **Noise Off** also removes that static. For recording, **Camera Texture → Light** limits sensor noise and

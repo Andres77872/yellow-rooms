@@ -484,6 +484,10 @@ try {
     report.soak = await soak(page, output)
   } else if (process.argv.includes('--input')) {
     await inputChecks()
+  } else if (process.argv.includes('--lighting')) {
+    const { lightingTrial } = await import('./lighting-trial.mjs')
+    await open('/?family=poolrooms&seed=perf1&touch=0', 768, 768)
+    report.lighting = await lightingTrial(page, check)
   } else if (process.argv.includes('--gallery')) {
     const { gallery } = await import('./world-gallery.mjs')
     report.worlds = await gallery(page, output)

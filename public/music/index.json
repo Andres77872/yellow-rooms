@@ -1,4 +1,204 @@
 {
+  "general": {
+    "file": "general.mid",
+    "title": "The Lights Stay On",
+    "license": "CC0-1.0",
+    "source": {
+      "composer": "Erik Satie",
+      "work": "Gymnopédie No. 3",
+      "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=39",
+      "license": "Public Domain"
+    }
+  },
+  "families": {
+    "office": {
+      "file": "office.mid",
+      "title": "Please Hold",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "Erik Satie",
+        "work": "Gymnopédie No. 1",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=37",
+        "license": "Public Domain"
+      }
+    },
+    "sewer": {
+      "file": "sewer.mid",
+      "title": "Below the Waterline",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "Frédéric Chopin",
+        "work": "Prelude Op. 28 No. 4",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=921",
+        "license": "Public Domain"
+      }
+    },
+    "tower": {
+      "file": "tower.mid",
+      "title": "Obstruction Lights",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "J. S. Bach",
+        "work": "Prelude in C, BWV 846",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=2206",
+        "license": "Public Domain"
+      }
+    },
+    "lattice": {
+      "file": "lattice.mid",
+      "title": "Load Bearing",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "Frédéric Chopin",
+        "work": "Prelude Op. 28 No. 20",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=472",
+        "license": "Public Domain"
+      }
+    },
+    "hotel": {
+      "file": "hotel.mid",
+      "title": "A Key at Reception",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "Erik Satie",
+        "work": "Gymnopédie No. 1",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=37",
+        "license": "Public Domain"
+      }
+    },
+    "stairwell": {
+      "file": "stairwell.mid",
+      "title": "Floor Minus One",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "P. I. Tchaikovsky",
+        "work": "Old French Song, Op. 39 No. 16",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=2080",
+        "license": "Public Domain"
+      }
+    },
+    "nightlot": {
+      "file": "nightlot.mid",
+      "title": "Last Car in the Rain",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "L. van Beethoven",
+        "work": "Sonata No. 14, Adagio sostenuto",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=2101",
+        "license": "Public Domain"
+      }
+    },
+    "showroom": {
+      "file": "showroom.mid",
+      "title": "Display Model",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "J. S. Bach",
+        "work": "Prelude in C, BWV 846",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=2206",
+        "license": "Public Domain"
+      }
+    },
+    "poolrooms": {
+      "file": "poolrooms.mid",
+      "title": "Caustics",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "Erik Satie",
+        "work": "Gymnopédie No. 3",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=39",
+        "license": "Public Domain"
+      }
+    },
+    "babel": {
+      "file": "babel.mid",
+      "title": "The Missing Volume",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "J. S. Bach",
+        "work": "Prelude in C, BWV 846",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=2206",
+        "license": "Public Domain"
+      }
+    },
+    "suburb": {
+      "file": "suburb.mid",
+      "title": "A Light Upstairs",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "Robert Schumann",
+        "work": "Kinderszenen Op. 15 No. 1",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=354",
+        "license": "Public Domain"
+      }
+    },
+    "terminal": {
+      "file": "terminal.mid",
+      "title": "Gate Without a Number",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "Frédéric Chopin",
+        "work": "Prelude Op. 28 No. 4",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=921",
+        "license": "Public Domain"
+      }
+    },
+    "theater": {
+      "file": "theater.mid",
+      "title": "Curtain Call for an Empty Hall",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "Frédéric Chopin",
+        "work": "Prelude Op. 28 No. 20",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=472",
+        "license": "Public Domain"
+      }
+    },
+    "playplace": {
+      "file": "playplace.mid",
+      "title": "One More Turn",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "Robert Schumann",
+        "work": "Kinderszenen Op. 15 No. 1",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=354",
+        "license": "Public Domain"
+      }
+    },
+    "train": {
+      "file": "train.mid",
+      "title": "Carriage Zero",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "L. van Beethoven",
+        "work": "Sonata No. 14, Adagio sostenuto",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=2101",
+        "license": "Public Domain"
+      }
+    },
+    "house": {
+      "file": "house.mid",
+      "title": "The Room Behind the Clock",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "P. I. Tchaikovsky",
+        "work": "Old French Song, Op. 39 No. 16",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=2080",
+        "license": "Public Domain"
+      }
+    },
+    "funhouse": {
+      "file": "funhouse.mid",
+      "title": "The Wrong Reflection",
+      "license": "CC0-1.0",
+      "source": {
+        "composer": "P. I. Tchaikovsky",
+        "work": "Old French Song, Op. 39 No. 16",
+        "url": "https://www.mutopiaproject.org/cgibin/piece-info.cgi?id=2080",
+        "license": "Public Domain"
+      }
+    }
+  },
   "songs": [
     {
       "id": "gymnopedie1",

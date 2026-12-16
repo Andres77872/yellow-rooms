@@ -1,0 +1,785 @@
+{
+  "call-panel": {
+    "source": "Circulation \u2022 Call panel",
+    "size": [
+      0.202,
+      0.49,
+      0.0615
+    ],
+    "bytes": 40992
+  },
+  "emergency-light": {
+    "source": "Circulation \u2022 Emergency light",
+    "size": [
+      0.494,
+      0.375,
+      0.139
+    ],
+    "bytes": 31624
+  },
+  "porch-lantern": {
+    "source": "Circulation \u2022 Porch lantern",
+    "size": [
+      0.3,
+      0.401,
+      0.4445
+    ],
+    "bytes": 27340
+  },
+  "public-address-horn": {
+    "source": "Circulation \u2022 Public address horn",
+    "size": [
+      0.492,
+      0.521,
+      0.451
+    ],
+    "bytes": 16608
+  },
+  "wall-clock": {
+    "source": "Circulation \u2022 Wall clock",
+    "size": [
+      0.59,
+      0.59,
+      0.173
+    ],
+    "bytes": 162496
+  },
+  "payphone": {
+    "source": "Street and lot \u2022 Payphone",
+    "size": [
+      0.458,
+      0.8983,
+      0.4994
+    ],
+    "bytes": 127900
+  },
+  "road-sign": {
+    "source": "Street and lot \u2022 Road sign",
+    "size": [
+      0.81,
+      2.64,
+      0.147
+    ],
+    "bytes": 25864
+  },
+  "cart-corral": {
+    "source": "Street and lot \u2022 Cart corral",
+    "size": [
+      2.166,
+      1.38,
+      8.246
+    ],
+    "bytes": 144956
+  },
+  "sedan": {
+    "source": "Street and lot \u2022 Sedan \u00b7 Headlights",
+    "size": [
+      2.096,
+      1.4655,
+      4.755
+    ],
+    "bytes": 428036
+  },
+  "power-pylon": {
+    "source": "Skyline \u2022 Power pylon",
+    "size": [
+      9.0,
+      18.4891,
+      4.885
+    ],
+    "bytes": 307296
+  },
+  "water-tower": {
+    "source": "Skyline \u2022 Water tower",
+    "size": [
+      6.2825,
+      14.1152,
+      5.634
+    ],
+    "bytes": 68760
+  },
+  "regional-jet": {
+    "source": "Skyline \u2022 Regional jet",
+    "size": [
+      26.0,
+      9.1091,
+      27.2175
+    ],
+    "bytes": 220536
+  },
+  "control-tower": {
+    "source": "Skyline \u2022 Control tower",
+    "size": [
+      8.5,
+      25.364,
+      8.5
+    ],
+    "bytes": 42808
+  },
+  "instant-camera": {
+    "source": "Suburb and house \u2022 Instant camera",
+    "size": [
+      0.194,
+      0.1205,
+      0.184
+    ],
+    "bytes": 60088
+  },
+  "hedge": {
+    "source": "Suburb and house \u2022 Hedge",
+    "size": [
+      3.162,
+      1.636,
+      0.8487
+    ],
+    "bytes": 119036
+  },
+  "garden-shed": {
+    "source": "Suburb and house \u2022 Garden shed",
+    "size": [
+      6.3824,
+      3.3042,
+      3.3255
+    ],
+    "bytes": 193840
+  },
+  "lawn-sprinkler": {
+    "source": "Suburb and house \u2022 Lawn sprinkler",
+    "size": [
+      0.477,
+      0.21,
+      0.308
+    ],
+    "bytes": 29116
+  },
+  "swing-set": {
+    "source": "Suburb and house \u2022 Swing set",
+    "size": [
+      4.251,
+      2.7679,
+      2.2156
+    ],
+    "bytes": 62060
+  },
+  "library-globe": {
+    "source": "Suburb and house \u2022 Library globe",
+    "size": [
+      0.45,
+      2.08,
+      0.45
+    ],
+    "bytes": 27080
+  },
+  "basketball-hoop": {
+    "source": "Suburb and house \u2022 Basketball hoop",
+    "size": [
+      1.806,
+      3.797,
+      1.076
+    ],
+    "bytes": 93304
+  },
+  "ball-of-thread": {
+    "source": "Suburb and house \u2022 Ball of thread",
+    "size": [
+      0.3434,
+      0.2223,
+      0.2197
+    ],
+    "bytes": 213644
+  },
+  "station-booth": {
+    "source": "Rail and funhouse \u2022 Station booth",
+    "size": [
+      3.18,
+      2.441,
+      2.433
+    ],
+    "bytes": 96348
+  },
+  "still-carousel": {
+    "source": "Rail and funhouse \u2022 Still carousel",
+    "size": [
+      5.988,
+      4.501,
+      5.988
+    ],
+    "bytes": 244320
+  },
+  "poster-frame": {
+    "source": "Rail and funhouse \u2022 Poster frame",
+    "size": [
+      1.211,
+      0.739,
+      0.054
+    ],
+    "bytes": 17004
+  },
+  "pendulum": {
+    "source": "Rail and funhouse \u2022 Pendulum",
+    "size": [
+      0.786,
+      0.937,
+      0.346
+    ],
+    "bytes": 38836
+  },
+  "station-line-map": {
+    "source": "Terminal and retail \u2022 Station line map",
+    "size": [
+      2.66,
+      0.379,
+      0.111
+    ],
+    "bytes": 123464
+  },
+  "checkout": {
+    "source": "Terminal and retail \u2022 Checkout",
+    "size": [
+      1.173,
+      1.504,
+      3.67
+    ],
+    "bytes": 67848
+  },
+  "gate-sign": {
+    "source": "Terminal and retail \u2022 Gate sign",
+    "size": [
+      1.0,
+      0.53,
+      0.0745
+    ],
+    "bytes": 12976
+  },
+  "fids-bank": {
+    "source": "Terminal and retail \u2022 FIDS bank",
+    "size": [
+      4.22,
+      2.9415,
+      0.341
+    ],
+    "bytes": 970196
+  },
+  "department-sign": {
+    "source": "Terminal and retail \u2022 Department sign",
+    "size": [
+      2.0,
+      0.515,
+      0.0745
+    ],
+    "bytes": 15328
+  },
+  "chandelier": {
+    "source": "Theater and mirrors \u2022 Chandelier",
+    "size": [
+      1.78,
+      1.9705,
+      1.7015
+    ],
+    "bytes": 215352
+  },
+  "follow-spot": {
+    "source": "Theater and mirrors \u2022 Follow spot",
+    "size": [
+      0.86,
+      1.844,
+      1.167
+    ],
+    "bytes": 130852
+  },
+  "stage-batten": {
+    "source": "Theater and mirrors \u2022 Stage batten",
+    "size": [
+      8.17,
+      4.02,
+      0.16
+    ],
+    "bytes": 38460
+  },
+  "counterweight-arbor": {
+    "source": "Theater and mirrors \u2022 Counterweight arbor",
+    "size": [
+      0.761,
+      5.161,
+      0.341
+    ],
+    "bytes": 89652
+  },
+  "height-chart": {
+    "source": "Water and play \u2022 Height chart",
+    "size": [
+      0.567,
+      1.824,
+      0.1055
+    ],
+    "bytes": 50148
+  },
+  "bubble-pod": {
+    "source": "Water and play \u2022 Bubble pod",
+    "size": [
+      1.633,
+      1.714,
+      1.857
+    ],
+    "bytes": 104896
+  },
+  "birthday-banner": {
+    "source": "Water and play \u2022 Birthday banner",
+    "size": [
+      4.006,
+      0.8446,
+      0.023
+    ],
+    "bytes": 44312
+  },
+  "prize-wall": {
+    "source": "Water and play \u2022 Prize wall",
+    "size": [
+      3.116,
+      2.62,
+      0.47
+    ],
+    "bytes": 272136
+  },
+  "wash-station": {
+    "source": "Water and play \u2022 Wash station",
+    "size": [
+      1.245,
+      1.4795,
+      1.1585
+    ],
+    "bytes": 68792
+  },
+  "lane-float": {
+    "source": "Water and play \u2022 Lane float",
+    "size": [
+      0.328,
+      0.204,
+      0.204
+    ],
+    "bytes": 26080
+  },
+  "plant-room-pump": {
+    "source": "Water and play \u2022 Plant room pump",
+    "size": [
+      2.1425,
+      2.0,
+      1.012
+    ],
+    "bytes": 171240
+  },
+  "wall-bracket": {
+    "source": "Circulation \u2022 Wall bracket",
+    "size": [
+      0.144,
+      0.1885,
+      0.197
+    ],
+    "bytes": 22792
+  },
+  "lift-landing": {
+    "source": "Circulation \u2022 Lift landing",
+    "size": [
+      1.61,
+      2.298,
+      0.276
+    ],
+    "bytes": 94332
+  },
+  "handrail-terminal": {
+    "source": "Circulation \u2022 Handrail terminal",
+    "size": [
+      0.198,
+      1.1216,
+      0.437
+    ],
+    "bytes": 21448
+  },
+  "bus-shelter": {
+    "source": "Street and lot \u2022 Bus shelter",
+    "size": [
+      4.45,
+      2.4745,
+      1.95
+    ],
+    "bytes": 149372
+  },
+  "fuel-island": {
+    "source": "Street and lot \u2022 Fuel island",
+    "size": [
+      5.0,
+      1.886,
+      1.54
+    ],
+    "bytes": 121656
+  },
+  "traffic-lights": {
+    "source": "Street and lot \u2022 Traffic lights",
+    "size": [
+      0.492,
+      3.525,
+      0.48
+    ],
+    "bytes": 50584
+  },
+  "filling-station": {
+    "source": "Skyline \u2022 Filling station",
+    "size": [
+      10.0,
+      4.457,
+      6.044
+    ],
+    "bytes": 130340
+  },
+  "radio-mast": {
+    "source": "Skyline \u2022 Radio mast",
+    "size": [
+      1.7262,
+      24.2775,
+      2.0211
+    ],
+    "bytes": 175996
+  },
+  "store-pylon": {
+    "source": "Skyline \u2022 Store pylon",
+    "size": [
+      3.58,
+      7.2,
+      0.54
+    ],
+    "bytes": 45796
+  },
+  "attic-hatch": {
+    "source": "Suburb and house \u2022 Attic hatch",
+    "size": [
+      0.928,
+      0.5195,
+      1.315
+    ],
+    "bytes": 33092
+  },
+  "chalk": {
+    "source": "Suburb and house \u2022 Chalk",
+    "size": [
+      0.099,
+      0.0241,
+      0.0236
+    ],
+    "bytes": 11152
+  },
+  "corner-store": {
+    "source": "Suburb and house \u2022 Corner store",
+    "size": [
+      7.2692,
+      3.4766,
+      4.2495
+    ],
+    "bytes": 369280
+  },
+  "trampoline": {
+    "source": "Suburb and house \u2022 Trampoline",
+    "size": [
+      3.112,
+      0.7945,
+      3.112
+    ],
+    "bytes": 48472
+  },
+  "reading-closet": {
+    "source": "Suburb and house \u2022 Reading closet",
+    "size": [
+      1.218,
+      2.166,
+      0.9265
+    ],
+    "bytes": 165824
+  },
+  "laundry-chute": {
+    "source": "Suburb and house \u2022 Laundry chute",
+    "size": [
+      0.628,
+      0.61,
+      0.3035
+    ],
+    "bytes": 29412
+  },
+  "above-ground-pool": {
+    "source": "Suburb and house \u2022 Above ground pool",
+    "size": [
+      4.086,
+      1.1005,
+      4.086
+    ],
+    "bytes": 105092
+  },
+  "tape-measure": {
+    "source": "Suburb and house \u2022 Tape measure",
+    "size": [
+      0.299,
+      0.1095,
+      0.065
+    ],
+    "bytes": 56772
+  },
+  "hanging-strap": {
+    "source": "Rail and funhouse \u2022 Hanging strap",
+    "size": [
+      0.242,
+      0.4984,
+      0.1889
+    ],
+    "bytes": 28576
+  },
+  "midway-booth": {
+    "source": "Rail and funhouse \u2022 Midway booth",
+    "size": [
+      3.824,
+      2.8768,
+      2.2028
+    ],
+    "bytes": 168012
+  },
+  "ride-car": {
+    "source": "Rail and funhouse \u2022 Ride car",
+    "size": [
+      1.324,
+      1.4713,
+      1.795
+    ],
+    "bytes": 71804
+  },
+  "water-tap": {
+    "source": "Rail and funhouse \u2022 Water tap",
+    "size": [
+      0.171,
+      0.4505,
+      0.2971
+    ],
+    "bytes": 23240
+  },
+  "fare-gate-paddles": {
+    "source": "Rail and funhouse \u2022 Fare gate paddles",
+    "size": [
+      1.357,
+      1.046,
+      1.431
+    ],
+    "bytes": 32336
+  },
+  "tunnel-ribs": {
+    "source": "Rail and funhouse \u2022 Tunnel ribs",
+    "size": [
+      5.838,
+      5.838,
+      6.088
+    ],
+    "bytes": 118776
+  },
+  "straight-track": {
+    "source": "Rail and funhouse \u2022 Straight track",
+    "size": [
+      1.283,
+      0.2165,
+      3.797
+    ],
+    "bytes": 79100
+  },
+  "5-seat-beam": {
+    "source": "Terminal and retail \u2022 5 seat beam",
+    "size": [
+      2.96,
+      0.9367,
+      0.5514
+    ],
+    "bytes": 127076
+  },
+  "7-seat-metro-run": {
+    "source": "Terminal and retail \u2022 7 seat metro run",
+    "size": [
+      4.144,
+      0.9367,
+      0.5514
+    ],
+    "bytes": 164368
+  },
+  "belt-and-scanner": {
+    "source": "Terminal and retail \u2022 Belt and scanner",
+    "size": [
+      1.432,
+      1.9875,
+      3.649
+    ],
+    "bytes": 193332
+  },
+  "duty-free": {
+    "source": "Terminal and retail \u2022 Duty free",
+    "size": [
+      2.963,
+      2.47,
+      1.1647
+    ],
+    "bytes": 553108
+  },
+  "full-gate-podium": {
+    "source": "Terminal and retail \u2022 Full gate podium",
+    "size": [
+      2.638,
+      2.521,
+      0.895
+    ],
+    "bytes": 37312
+  },
+  "gondola-run": {
+    "source": "Terminal and retail \u2022 Gondola run",
+    "size": [
+      2.974,
+      2.0,
+      1.104
+    ],
+    "bytes": 390180
+  },
+  "led-panel": {
+    "source": "Terminal and retail \u2022 LED panel",
+    "size": [
+      2.0,
+      0.35,
+      0.0745
+    ],
+    "bytes": 17220
+  },
+  "pallet-rack": {
+    "source": "Terminal and retail \u2022 Pallet rack",
+    "size": [
+      3.264,
+      9.6,
+      1.104
+    ],
+    "bytes": 391708
+  },
+  "queue-stanchion": {
+    "source": "Terminal and retail \u2022 Queue stanchion",
+    "size": [
+      2.174,
+      1.001,
+      0.364
+    ],
+    "bytes": 38604
+  },
+  "split-flap-board": {
+    "source": "Terminal and retail \u2022 Split-flap board",
+    "size": [
+      2.663,
+      1.026,
+      0.271
+    ],
+    "bytes": 736920
+  },
+  "walk-through-arch": {
+    "source": "Terminal and retail \u2022 Walk-through arch",
+    "size": [
+      1.155,
+      2.3445,
+      0.5585
+    ],
+    "bytes": 31444
+  },
+  "auditorium-seat-up": {
+    "source": "Theater and mirrors \u2022 Auditorium seat up",
+    "size": [
+      0.67,
+      1.0133,
+      0.6256
+    ],
+    "bytes": 66900
+  },
+  "call-board": {
+    "source": "Theater and mirrors \u2022 Call board",
+    "size": [
+      1.539,
+      1.05,
+      0.091
+    ],
+    "bytes": 77544
+  },
+  "dressing-room-mirror": {
+    "source": "Theater and mirrors \u2022 Dressing room mirror",
+    "size": [
+      1.276,
+      2.166,
+      0.262
+    ],
+    "bytes": 155028
+  },
+  "iron-curtain": {
+    "source": "Theater and mirrors \u2022 Iron curtain",
+    "size": [
+      8.265,
+      5.695,
+      0.2425
+    ],
+    "bytes": 98452
+  },
+  "plain-mirror": {
+    "source": "Theater and mirrors \u2022 Plain mirror",
+    "size": [
+      1.274,
+      2.166,
+      0.124
+    ],
+    "bytes": 37684
+  },
+  "distorting-mirror": {
+    "source": "Theater and mirrors \u2022 Distorting mirror",
+    "size": [
+      1.274,
+      2.166,
+      0.198
+    ],
+    "bytes": 39648
+  },
+  "foam-roller": {
+    "source": "Water and play \u2022 Foam roller",
+    "size": [
+      2.001,
+      0.73,
+      0.73
+    ],
+    "bytes": 55108
+  },
+  "fortress-gate": {
+    "source": "Water and play \u2022 Fortress gate",
+    "size": [
+      4.84,
+      4.674,
+      1.612
+    ],
+    "bytes": 94156
+  },
+  "noren": {
+    "source": "Water and play \u2022 Noren",
+    "size": [
+      1.907,
+      0.9778,
+      0.1251
+    ],
+    "bytes": 149176
+  },
+  "pool-ladder": {
+    "source": "Water and play \u2022 Pool ladder",
+    "size": [
+      0.662,
+      1.9701,
+      0.8751
+    ],
+    "bytes": 67596
+  },
+  "ticket-counter": {
+    "source": "Water and play \u2022 Ticket counter",
+    "size": [
+      2.513,
+      1.021,
+      0.9089
+    ],
+    "bytes": 66840
+  }
+}

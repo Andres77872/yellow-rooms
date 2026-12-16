@@ -347,6 +347,7 @@ export class DeferredRenderer {
       uBadStrobe: { value: new THREE.Vector2(FLICKER_SAFE.badRate, FLICKER_SAFE.badLo) },
       uGridOn: { value: 0 },
       uWindowColor: { value: new THREE.Vector3() },
+      uGallery: { value: 0 },
       uReflections: { value: 0 },
       uLampGlow: { value: PANEL_GLOW },
       // Look: fixture source height (floor-local) and soft-shadow size,
@@ -733,7 +734,7 @@ export class DeferredRenderer {
     const ground = lu.uAmbGround.value.copy(linVec(pal?.ambientGround ?? AMBIENT_GROUND))
     // Preserve the palette's reference colours across looks. Adjust only
     // the amount of available fill on dark pipe galleries and office halls.
-    const gain = pal?.ceiling?.style === 'vault' ? 1.85 : pal?.wall?.style === 'wallpaper' ? 1.2 : 1
+    const gain = pal?.ceiling?.style === 'vault' ? 3.0 : pal?.wall?.style === 'wallpaper' ? 1.45 : 1
     lu.uHemi.value = this.look.hemiAmbient * (this.look.id === LOOK_SEMI_REALISTIC ? gain : 1)
     const tint = this.look?.shadow.ambientTint ?? AMBIENT_FAMILY
     if (tint === AMBIENT_FAMILY) return
@@ -948,7 +949,7 @@ export class DeferredRenderer {
         u.uCapA.value[i].set(caps[o], caps[o + 1], caps[o + 2], caps[o + 3])
         u.uCapB.value[i].set(caps[o + 4], caps[o + 5], caps[o + 6], caps[o + 7])
       }
-      if (n > 0) groups = g + 1
+      if (n > 0 && g !== CAPSULE_ENEMIES_MAX - 1) groups = g + 1
     }
     this._capGroups = groups
   }
@@ -1384,16 +1385,7 @@ export class DeferredRenderer {
       uProj: { value: new THREE.Matrix4() },
       uUpView: this.cameraUniforms.uUpView,
       uReflections: this.gridUniforms.uReflections,
-      uCamToWorld: this.cameraUniforms.uCamToWorld,
       uFogDensity: this.lightUniforms.uFogDensity,
-      uLampColor: this.lightUniforms.uLampColor,
-      uLampFlicker: this.lightUniforms.uLampFlicker,
-      uLampGlow: this.gridUniforms.uLampGlow,
-      uTime: this.gridUniforms.uTime,
-      uBadStrobe: this.gridUniforms.uBadStrobe,
-      uGridOn: this.gridUniforms.uGridOn,
-      tGridEdge: this.gridUniforms.tGridEdge,
-      tGridLamp: this.gridUniforms.tGridLamp,
       tVol: { value: this.volRT.texture },
       tBloom: { value: this.bloomRT.texture },
       tBloomWide: { value: this.bloomWideRT.texture },
@@ -1874,6 +1866,7 @@ export class DeferredRenderer {
     // The committed shader and look change together after async linking.
     // Keep diagnostic buffers and Classic free of the physical accents.
     const physical = this.look?.shading === SHADING_PBR && !this.lightUniforms.uLightDebug.value
+    if (this._glassMat) this._glassMat.uniforms.uPhysicalGlass.value = this.look?.shading === SHADING_PBR
     const reflections = physical && this.quality?.reflectionQuality
     this.gridUniforms.uReflections.value = reflections === 'high' ? 2 : reflections === 'local' ? 1 : 0
     const tint = this.gridUniforms.uWindowColor.value
@@ -1884,12 +1877,10 @@ export class DeferredRenderer {
     const fill = this.lightUniforms.uRoomFill.value
     if (physical && gridOn && pool) fill.set(0.50, 0.58, 0.61)
     else fill.set(1, 1, 1)
-    if (windows && this.grid.grid.paneCount) {
-      // Amber cuts through the blue pool glaze. Other families use a
-      // quieter warm white suited to their fluorescent sources.
-      if (pool) tint.set(1, 0.55, 0.22)
-      else tint.set(0.6, 0.41, 0.24)
-    } else tint.set(0, 0, 0)
+    const panes = windows && this.grid.grid.paneCount > 0
+    this.gridUniforms.uGallery.value = panes && pool && this.look.id === LOOK_SEMI_REALISTIC ? 68 : 0
+    if (panes) tint.set(1, 0.52, 0.21)
+    else tint.set(0, 0, 0)
     const syncStart = this.measureCpu && performance.now()
     if (gridOn) this.grid.sync()
     if (this.measureCpu) this.syncMs = performance.now() - syncStart
@@ -2074,6 +2065,7 @@ export class DeferredRenderer {
     u.uLampColor = this.lightUniforms.uLampColor
     u.uLampFlicker = this.lightUniforms.uLampFlicker
     u.uWindowColor = this.gridUniforms.uWindowColor
+    u.uGallery = this.gridUniforms.uGallery
     u.uReflections = this.gridUniforms.uReflections
     u.uLampGlow = this.gridUniforms.uLampGlow
     u.uTime = this.gridUniforms.uTime
@@ -2081,6 +2073,10 @@ export class DeferredRenderer {
     u.uGridOn = this.gridUniforms.uGridOn
     u.tGridEdge = this.gridUniforms.tGridEdge
     u.tGridLamp = this.gridUniforms.tGridLamp
+    u.tGridOcc = this.gridUniforms.tGridOcc
+    u.uCapN = this.lightUniforms.uCapN
+    u.uCapA = this.lightUniforms.uCapA
+    u.uCapB = this.lightUniforms.uCapB
     this._applyGlassPalette()
   }
 

@@ -1,4 +1,5 @@
 import { glslFloat } from './common.js'
+import { WINDOW_FILTER_GLSL } from './windows.js'
 import {
   BRIDGE_GUARD_H,
   CELL,
@@ -33,6 +34,7 @@ import {
   OCC_CELLS,
   OCC_COL_RANGE,
   OCC_MASK_BITS,
+  OCC_MAX_H,
   OCC_OFFSETS,
   OCC_ROW_RANGE,
   OCC_T_SHIFT_A,
@@ -166,8 +168,11 @@ export const GRID_ADDRESS_GLSL = /* glsl */ `
   }
 `
 
-export const GRID_GLSL = /* glsl */ `
+// Glass follows the same openings and boxes as direct lighting. Keep
+// list decoding, GI and the receiver AO routines out of that program.
+export const GRID_TRACE_GLSL = /* glsl */ `
   ${GRID_ADDRESS_GLSL}
+  ${WINDOW_FILTER_GLSL}
 
   // Edge texel of a cell, or the "unloaded" texel (all open) when the slot
   // holds another floor's data.
@@ -251,10 +256,22 @@ export const GRID_GLSL = /* glsl */ `
     int c0 = int(floor((along - a - kA) / G_CELL));
     int c1 = int(floor((along + a + kA) / G_CELL));
     vec4 e0 = axis == 0 ? gEdge(line, c0, cy) : gEdge(c0, line, cy);
-    float T = gCellOpenPara(gByte(axis == 0 ? e0.r : e0.g), c0, along, kA, a, y, kV);
+    int code0 = gByte(axis == 0 ? e0.r : e0.g);
+    // Most wall-line crossings are inside a room. The entire emitter
+    // footprint is visible there, with no need for a sliding integral.
+    if (c1 == c0 && code0 == ${EDGE_OPEN}) return 1.0;
+    float T = gCellOpenPara(code0, c0, along, kA, a, y, kV);
+    if (code0 == ${EDGE_WINDOW} && T > 0.0) {
+      T *= paneFilter(ivec3(axis == 0 ? ivec2(line, c0) : ivec2(c0, line), cy), axis, along, y, a + kA, abs(kV));
+    }
     if (c1 != c0) {
       vec4 e1 = axis == 0 ? gEdge(line, c1, cy) : gEdge(c1, line, cy);
-      T += gCellOpenPara(gByte(axis == 0 ? e1.r : e1.g), c1, along, kA, a, y, kV);
+      int code1 = gByte(axis == 0 ? e1.r : e1.g);
+      float share = gCellOpenPara(code1, c1, along, kA, a, y, kV);
+      if (code1 == ${EDGE_WINDOW} && share > 0.0) {
+        share *= paneFilter(ivec3(axis == 0 ? ivec2(line, c1) : ivec2(c1, line), cy), axis, along, y, a + kA, abs(kV));
+      }
+      T += share;
     }
     return clamp(T, 0.0, 1.0);
   }
@@ -361,6 +378,9 @@ export const GRID_GLSL = /* glsl */ `
     vec2 tDelta = vec2(st.x != 0 ? G_CELL / abs(d.x) : 1e9, st.y != 0 ? G_CELL / abs(d.z) : 1e9);
     float T = gColumnSq(c, cy, P.xz, Lp.xz, H, minW, sLo, sHi);
     for (int i = 0; i < 24; i++){
+      #ifdef REFLECTED_PANEL
+        if (!gridOwned(c.x, c.y, cy)) return 0.0;
+      #endif
       if (occBoxes) T *= gCellBoxes(c, cy, P, Lp);
       if (i >= maxIter || c == tc || T < 0.004) break;
       bool xs = tMax.x < tMax.y;
@@ -403,6 +423,63 @@ export const GRID_GLSL = /* glsl */ `
     }
     return T / n;
   }
+`
+
+// A cell mask is enough for the occasional narrow secondary ray. Keep
+// this out of the regular diffuse grid walk and the volumetric program.
+export const ACCENT_BOXES_GLSL = /* glsl */ `
+  // --- Furniture occupancy (chapter 14 P8/P9, gridSpec OCC_*) ---------------
+  #define G_OCC_CELLS ${OCC_CELLS}
+  #define G_OCC_MASK ${OCC_MASK_BITS >>> 0}u
+  const ivec2 G_OCC_OFF[${OCC_CELLS}] = ivec2[${OCC_CELLS}](${OCC_OFFSETS.map(([x, z]) => `ivec2(${x}, ${z})`).join(', ')});
+  const uint G_OCC_COL[25] = uint[25](${uintList(OCC_COL_RANGE)});
+  const uint G_OCC_ROW[25] = uint[25](${uintList(OCC_ROW_RANGE)});
+
+  uvec4 gOcc(int gx, int gz, int cy){ return texelFetch(tGridOcc, gTexel(gx, gz, cy), 0); }
+  // Index of the single set bit of a power of two below 2^25 (GLSL ES 3.00
+  // has no findLSB): the exponent of its exact float.
+  int gBitIndex(uint bit){ return (floatBitsToInt(float(bit)) >> 23) - 127; }
+
+  // Ring cells inside the XZ cell rectangle [lo, hi] (offsets from the
+  // receiver cell, clamped to ring 2).
+  uint gOccRect(ivec2 lo, ivec2 hi){
+    lo = clamp(lo, -2, 2);
+    hi = clamp(hi, -2, 2);
+    return G_OCC_COL[(lo.x + 2) * 5 + hi.x + 2] & G_OCC_ROW[(lo.y + 2) * 5 + hi.y + 2];
+  }
+
+  // Travel only up to the tallest furniture. At most three rows and
+  // three columns of the 5x5 neighbourhood can lie toward the emitter.
+  float gAccentBoxes(vec3 P, vec3 Lp, int cy, ivec2 cell, uint ring){
+    float top = float(cy) * G_LAYER_H + ${glslFloat(OCC_MAX_H)};
+    float f = clamp((top - P.y) / max(0.05, Lp.y - P.y), 0.0, 1.0);
+    ivec2 end = ivec2(floor(mix(P.xz, Lp.xz, f) / G_CELL)) - cell;
+    uint bits = ring & gOccRect(min(ivec2(0), end), max(ivec2(0), end));
+    float vis = 1.0;
+    for (int i = 0; i < 9; i++) {
+      if (bits == 0u || vis <= 0.002) break;
+      uint bit = bits & (0u - bits);
+      bits ^= bit;
+      vis *= gCellBoxes(cell + G_OCC_OFF[gBitIndex(bit)], cy, P, Lp);
+    }
+    return vis;
+  }
+`
+
+export const GRID_GLSL = /* glsl */ `
+  ${GRID_TRACE_GLSL}
+
+  // The underside of an intact ceiling is behind all fixtures on
+  // this floor or below. At -0.99 even the edge of an upper-floor
+  // emitter (>= 3.5 m above, <= 12 m horizontally) faces away.
+  bool gCeilingBack(vec3 p, vec3 n, int cy){
+    float h = p.y - float(cy) * G_LAYER_H;
+    return n.y < -0.99 && h >= uSourceY && h <= G_WALL_H + 0.02;
+  }
+
+  vec3 gFixtureCentre(int x, int z, int cy){
+    return vec3((float(x) + 0.5) * G_CELL, float(cy) * G_LAYER_H + uSourceY, (float(z) + 0.5) * G_CELL);
+  }
 
   // Area fraction of the rectangle [c - h, c + h] (world xz) that lies over
   // holed slab cells (FLAG_CEIL_HOLE) of floor f: how much of a fixture's
@@ -442,12 +519,10 @@ export const GRID_GLSL = /* glsl */ `
     return ((k & 1) == 1 ? (word >> 16u) : word) & 65535u;
   }
   int gListCount(uvec4 L){
-    int n = 0;
-    for (int k = 0; k < G_LIST_MAX; k++){
-      if ((gEntryBits(L, k) >> 10u) == 0u) break;
-      n++;
-    }
-    return n;
+    // Two packed 16-bit entries per word. Empty references have no
+    // visibility bits. Decoding both halves avoids a per-pixel scan.
+    uvec4 count = min((L >> 10u) & 63u, uvec4(1u)) + min(L >> 26u, uvec4(1u));
+    return int(count.x + count.y + count.z + count.w);
   }
   // Relative reference (dx, dz, df) of a 10-bit ref. The two divisions are
   // multiply-shifts (exact for every ref < 1024; grid-shader-math.test.js checks
@@ -460,7 +535,8 @@ export const GRID_GLSL = /* glsl */ `
   // Relative reference of entry k, from the 10-bit ref alone.
   ivec3 gEntryRef(uvec4 L, int k){ return gRefDecode(int(gEntryBits(L, k) & 1023u)); }
 
-  // Decode entry k of a list texel. Returns false past the end of the list.
+  // Decode a live fixture. A retired cross-floor reference can briefly
+  // point into a reassigned vertical slot while the list is being rebaked.
   bool gridEntry(uvec4 L, int k, int gx, int gz, int cy, out GridLight gl){
     uint e = gEntryBits(L, k);
     uint vis = e >> 10u;
@@ -469,10 +545,11 @@ export const GRID_GLSL = /* glsl */ `
     int lx = gx + r.x;
     int lz = gz + r.y;
     int ly = cy + r.z;
+    if (r.z != 0 && !gridOwned(lx, lz, ly)) return false;
     vec4 lt = texelFetch(tGridLamp, gTexel(lx, lz, ly), 0);
     int fb = gByte(lt.a);
     if (fb == 0) return false;
-    gl.pos = vec3((float(lx) + 0.5) * G_CELL, float(ly) * G_LAYER_H + uSourceY, (float(lz) + 0.5) * G_CELL);
+    gl.pos = gFixtureCentre(lx, lz, ly);
     gl.tint = lt.rgb * ${glslFloat(1 / TINT_SCALE)};
     gl.vis = float(vis) / float(G_VIS_FULL);
     gl.partial = vis < G_VIS_FULL;
@@ -759,17 +836,7 @@ export const GRID_GLSL = /* glsl */ `
     return clamp(occ, 0.0, 1.0) * wgt;
   }
 
-  // --- Furniture occupancy (chapter 14 P8/P9, gridSpec OCC_*) ---------------
-  #define G_OCC_CELLS ${OCC_CELLS}
-  #define G_OCC_MASK ${OCC_MASK_BITS >>> 0}u
-  const ivec2 G_OCC_OFF[${OCC_CELLS}] = ivec2[${OCC_CELLS}](${OCC_OFFSETS.map(([x, z]) => `ivec2(${x}, ${z})`).join(', ')});
-  const uint G_OCC_COL[25] = uint[25](${uintList(OCC_COL_RANGE)});
-  const uint G_OCC_ROW[25] = uint[25](${uintList(OCC_ROW_RANGE)});
-
-  uvec4 gOcc(int gx, int gz, int cy){ return texelFetch(tGridOcc, gTexel(gx, gz, cy), 0); }
-  // Index of the single set bit of a power of two below 2^25 (GLSL ES 3.00
-  // has no findLSB): the exponent of its exact float.
-  int gBitIndex(uint bit){ return (floatBitsToInt(float(bit)) >> 23) - 127; }
+  ${ACCENT_BOXES_GLSL}
 
   // Box "which" (0 = A, 1 = B) of an occupancy texel as a world AABB and its
   // light transmission. False when the slot holds no box.
@@ -784,14 +851,6 @@ export const GRID_GLSL = /* glsl */ `
     hi = c + vec3(float((xz >> 8u) & 255u) * ${glslFloat(OCC_UNIT_XZ)}, float(y1) * ${glslFloat(OCC_UNIT_Y)}, float((xz >> 24u) & 255u) * ${glslFloat(OCC_UNIT_XZ)});
     T = float((o.w >> (which == 0 ? ${OCC_T_SHIFT_A}u : ${OCC_T_SHIFT_B}u)) & 7u) * 0.125;
     return true;
-  }
-
-  // Ring cells inside the XZ cell rectangle [lo, hi] (offsets from the
-  // receiver cell, clamped to ring 2).
-  uint gOccRect(ivec2 lo, ivec2 hi){
-    lo = clamp(lo, -2, 2);
-    hi = clamp(hi, -2, 2);
-    return G_OCC_COL[(lo.x + 2) * 5 + hi.x + 2] & G_OCC_ROW[(lo.y + 2) * 5 + hi.y + 2];
   }
 
   float gOverlap(float a0, float a1, float b0, float b1){

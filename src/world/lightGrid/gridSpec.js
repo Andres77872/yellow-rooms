@@ -22,9 +22,9 @@ import {
 // producer and every consumer move together (ADR-001 §3 "version all
 // producers and consumers together").
 
-// v3: the lamp atlas has a second plane for cosmetic window transmission.
+// v4: the lamp atlas's second plane stores pane profiles and real lamp references.
 // The first plane and all gameplay queries keep their existing encoding.
-export const GRID_SCHEMA_VERSION = 3
+export const GRID_SCHEMA_VERSION = 4
 
 // Toroidal residency window. Streaming keeps chunks within UNLOAD_RADIUS (5)
 // of the player: at most 11 distinct chunk columns per axis, so a 12-chunk

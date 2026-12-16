@@ -17,6 +17,7 @@ tiers v2, look schema v2): see
 **Updated 2026-10-02** for authored per-lamp tints and per-map palettes, both
 used by the editor's kind-lab maps: see
 [Authored lamp tint and map palettes](#authored-lamp-tint-and-map-palettes).
+**Updated 2026-12-15** for [source-linked windows, shadows and reflections](#window-light-and-reflections).
 
 The game renders through a custom deferred pipeline (`src/render/DeferredRenderer.js`).
 There are **no three.js lights**. Ceiling fixtures are shaded from the
@@ -48,14 +49,14 @@ G-buffer (HDR albedo, viewNormal+roughness, metal/materialAO/gloss/matID, depth)
   │                normals from the matching G-buffer snapshot [default off]
   ├─ Lighting      unified loop: grid entries (emitter-source, parallelogram
   │                footprint trace through doors/jambs/columns, cross-floor
-  │                slab holes), furniture box coverage, capsule groups, the
+  │                slab holes and glazing), panel images, furniture, actors,
   │                raycast bounce VPL, the torch; crease/box/capsule AO,
   │                multi-bounce, specular occlusion, bent-normal GI; exp² fog
   ├─ Exposure      emissive-aware meter -> 2x1 spring adapt + AWB
   ├─ Volumetrics   half- or quarter-size shafts, near-field torch march,
   │                traced doorway shafts, capsule haze cuts; depth-aware blur
   ├─ Bloom         tight + wide + tail (1/16), emissive clamp        [toggle]
-  ├─ Composite     local and screen reflections, depth-aware shafts, bloom
+  ├─ Composite     High screen reflections, depth-aware shafts, bloom
   ├─ Glass         lit scene + opaque depth, reflection and transmission
   ├─ Outline       colour-traced ink (Classic look only)
   ├─ Motion blur   reprojection, opt-in / Camcorder                  [medium+]
@@ -120,28 +121,79 @@ targets rather than the effect aliases.
 
 ### Window light and reflections
 
-The second plane of the lamp texture stores window transmission in grid
-schema 3. Each edge uses two bits for joinery and three per direction for
-the strongest reachable lamp. A receiver stores the visible segments of one
-plane per axis. Streaming recomputes the affected same-floor halo before
-upload. The original fixture plane, light lists and gameplay queries are
-independent. The projected direction is an artistic choice. This accent
-approximates a bright room behind the glass and ends within two cell rows.
+The second RGBA8 plane of the lamp atlas uses grid schema 4. R and G hold
+two four-bit references per west and north pane for light scattered by the
+glass. Each side can address one of 15 fixture cells. Zero means no visible
+source. B carries the actual joinery and frost flags for both axes. A
+encodes an optional emission direction on a live fixture. The CPU updates
+only the affected same-floor chunk neighbourhood on a residency change.
+The first lamp plane, light lists, gameplay visibility and map format stay
+independent of these visual properties.
 
-The physical profiles can add local ceiling panel images to polished
-finishes. A reflected ray intersects the emitter plane and checks the
-corresponding fixture, floor owner and intervening grid partitions. High
-also searches the opaque depth buffer for nearby geometry, with up to 11
-steps and four refinements. Confidence falls at silhouettes, grazing hits,
-the screen boundary and the distance limit. Hidden objects and further
-reflections in other panes are unavailable to this screen-space pass.
-Both paths read the pre-composite lighting result and need no history.
+**Transmission.** Physical lights start at the diffuser, 4 cm below the
+ceiling. The existing visibility walk clips the source footprint at every
+crossed opening. With Window Light enabled it also filters the footprint
+through trim, mullions, slats and privacy film. The same filter runs on
+traced surface, air and glass rays. The Semi-realistic mosaic palette gives
+a real panel 4.5 m from an unobstructed window a warm directional lobe
+aimed at its lower third. This is an art-directed fixture profile. Its
+direction follows that opening, and its intensity follows the live lamp.
+Partial paths outside a tier's trace budget keep ordinary baked visibility
+and omit the extra accent. A dark or evicted panel contributes no lobe.
+
+**Blockers.** The strongest lamps use projected box coverage, enemy
+capsules and the screen-space detail mask. Semi-realistic also casts a
+first-person shadow from the player's feet and body height. Projected
+leg separation follows the camera heading. The player occupies a separate
+slot so the hand torch and its bounce stay unobstructed by their owner.
+When a mirror or directional lobe depends on a lower-ranked fixture, a
+bounded test walks occupied cells toward the source up to the highest
+proxy. Secondary mirror visibility affects only the reflected image.
+Furniture is approximated by up to two boxes per cell and characters by
+capsules. Fine details outside the camera can therefore have softer or
+missing shadows.
+
+**Reflections.** Local intersects the reflected ray with the actual panel
+plane. On opaque finishes the deferred light loop matches the panel to a
+fixture in the receiver's list, reusing visibility, tint and flicker. The
+image fades by the 11 m light range. Forward glass tests the reflected
+segment up to 18 m against resident cells, partitions, boxes and actors.
+Off preserves the ordinary BRDF and ambient response. The fixed-distance
+environment sample remains exclusive to Classic.
+
+High adds nearby opaque geometry from the depth buffer with up to 11
+steps and four refinements. The gloss byte of emissive G-buffer pixels
+identifies real panels. Their lit-target alpha is zero to exclude hits
+already represented by Local. Signs and exits remain available to the
+screen-space pass. Confidence fades near silhouettes, grazing hits, the
+screen edge and the distance limit. The pass cannot see hidden geometry
+or recurse through multiple panes. No extra render targets or history
+are allocated.
+
+**Cost.** For physical shafts the existing quadratic integration uses
+`min(N, max(8, N × sqrt(distance / 28 m)))` intervals, clipping the final
+interval at the opaque surface. This preserves the separate near-field
+flashlight integration and uses the full budget on long paths. A
+downward-facing ceiling skips the fixture list while retaining indirect
+light and the torch. The first two contact channels use only the fixture
+positions. The aggregate still weights the remaining lights by their
+intensity and flicker. Both channel types use the same contact march.
+Only a sample that could raise its running maximum needs the geometric
+ownership test.
 
 Auto uses a quarter of each axis for enabled shafts when the native short
 axis reaches 1080 pixels. All quarter-size shafts use the depth-aware filter.
 Auto keeps half size below that threshold. Explicit
 Half and Quarter are independent of render scale. The depth-aware blur
 borrows the corresponding bloom scratch target before bloom starts.
+
+**Regression check.** Build with `npm run build`, then run
+`npm run check:browser -- --lighting`. On a Vulkan-capable Linux machine
+append `--vulkan`. The test measures linear HDR before grading in a
+synthetic room using the production renderer. It moves a lamp and actors,
+removes emitters, inserts blockers, compares matte and polished finishes,
+and exercises a five-light reflection outside the primary shadow slots.
+Results are in `$YR_RESULTS/checks.json` or `reports/browser-check/checks.json`.
 
 ## The lamp field
 

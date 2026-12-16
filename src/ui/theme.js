@@ -272,6 +272,7 @@ export const UI_CSS = `
   background:transparent; border:none; color:var(--paper-dim); text-align:left;
   font-size:14px; letter-spacing:.3em;
   transition:color .18s, padding-left .18s, background-color .18s; }
+#p-title a.mi { text-decoration:none; font-family:inherit; font-weight:700; }
 #p-title .mi::before { content:''; position:absolute; left:0; top:22%; bottom:22%; width:2px;
   background:var(--gold); box-shadow:0 0 8px var(--amber-glow);
   transform:scaleY(0); transition:transform .18s; }
@@ -303,6 +304,18 @@ export const UI_CSS = `
   text-align:left; font-size:13px; letter-spacing:.12em; }
 #p-title .world-note { grid-column:1 / -1; min-height:1.7em; padding-top:6px;
   font-size:12px; line-height:1.5; letter-spacing:.02em; color:#e2d8ba; }
+#p-title .walk-summary { margin-top:4px; font-size:11px; font-variant-numeric:tabular-nums;
+  letter-spacing:.045em; color:var(--gold); }
+#p-title .spatial-tools { grid-column:1/-1; display:flex; align-items:center;
+  flex-wrap:wrap; gap:4px 14px; margin-top:4px; }
+#p-title .spatial-tools label { display:flex; align-items:center; color:var(--paper-dim);
+  gap:6px; font-size:10px; letter-spacing:.18em; }
+#p-title .spatial-tools select { width:auto; max-width:9em; padding:5px 3px; font-size:12px;
+  font-variant-numeric:tabular-nums; cursor:pointer; color:var(--paper); }
+#p-title .spatial-tools button { margin:0; padding:5px 0; background:none; border:none;
+  color:var(--gold); font:inherit; font-size:11px; letter-spacing:.16em; cursor:pointer; }
+#p-title .spatial-tools button:hover { color:var(--paper); }
+#p-title .spatial-tools button:disabled { opacity:.42; cursor:wait; }
 
 /* vertical kanji running down the right edge, anime title-card style */
 #p-title .jp-vert { position:absolute; top:50%; right:clamp(16px,4.5vw,72px);
@@ -358,6 +371,7 @@ export const UI_CSS = `
 #p-title:not(.hidden) .menu > :nth-child(2) { animation-delay:.87s; }
 #p-title:not(.hidden) .menu > :nth-child(3) { animation-delay:.94s; }
 #p-title:not(.hidden) .menu > :nth-child(4) { animation-delay:1.01s; }
+#p-title:not(.hidden) .menu > :nth-child(5) { animation-delay:1.08s; }
 #p-title:not(.hidden) .jp-vert { animation-name:title-fade; animation-duration:1.4s;
   animation-delay:.4s; }
 #p-title:not(.hidden) .title-foot { animation-name:title-fade; animation-delay:1.1s; }
@@ -375,12 +389,24 @@ export const UI_CSS = `
   #p-title .jp-vert { display:none; }
   #p-title .title-foot .build { display:none; }
 }
+/* Leave room for navigation and the two-line control legend on laptops. */
+@media (min-width:761px) and (max-height:820px) {
+  #p-title .title-main { gap:2.2vh; padding-top:3vh; padding-bottom:20px; bottom:78px; }
+  #p-title .brand { gap:1.2vh; }
+  #p-title .logo { font-size:10vh; }
+  #p-title .mi { padding:9px 16px; }
+}
+@media (min-width:761px) and (max-height:660px) {
+  #p-title .tagline { display:none; }
+  #p-title .title-main { bottom:68px; }
+  #p-title .title-foot { padding-block:8px; }
+}
 /* short landscape (phones): wordmark left, menu right, no legend */
 @media (max-height:520px) and (min-width:560px) {
   #ui #p-title { background:
     repeating-linear-gradient(0deg, rgba(0,0,0,.07) 0 1px, transparent 1px 3px),
     linear-gradient(90deg, rgba(10,9,5,.9), rgba(10,9,5,.72)); }
-  #p-title .title-main { flex-direction:row; align-items:center; justify-content:center;
+  #p-title .title-main { flex-direction:row; align-items:center; justify-content:center; bottom:0;
     gap:clamp(20px,5vw,64px); width:100%;
     padding:14px max(24px, env(safe-area-inset-right)) 14px max(24px, env(safe-area-inset-left)); }
   #p-title .brand, #p-title .menu { margin:auto 0; }

@@ -1,8 +1,8 @@
 import * as THREE from 'three'
-import { LAYER_H } from '../world/constants.js'
+import { CAPSULE_MAX, LAYER_H } from '../world/constants.js'
 import { glslFloat } from './shaders/common.js'
 import { PANEL_IMAGE_GLSL } from './shaders/panelImage.js'
-import { PANE_GLSL } from './shaders/windows.js'
+import { WINDOW_GLASS_GLSL } from './shaders/windows.js'
 import { REFLECTION_GLSL } from './shaders/reflections.js'
 import { GLASS_CLEAR, GLASS_CRACKED, GLASS_DIRTY, GLASS_FROSTED, GLASS_LAYER, GLASS_TAPED, GLASS_WIRED } from '../world/glassKinds.js'
 
@@ -88,8 +88,9 @@ const FRAG = /* glsl */ `
   uniform highp sampler2D tLampData;
   uniform int uLampCount;
   uniform int uReflections;
+  uniform bool uPhysicalGlass;
   ${PANEL_IMAGE_GLSL}
-  ${PANE_GLSL}
+  ${WINDOW_GLASS_GLSL}
   ${REFLECTION_GLSL}
 
   float gh(vec2 p){
@@ -135,8 +136,8 @@ const FRAG = /* glsl */ `
       vec3 p = (viewMatrix * vec4(vWorldPos + 0.025 * N, 1.0)).xyz;
       vec4 hit = traceReflection(tScene, p, mat3(viewMatrix) * R, projectionMatrix, 0.075 + 0.22 * dirt);
       refl = mix(refl, hit.rgb, hit.a);
-    } else if (uReflections == 0) {
-      // Unmodified base glass for Classic and when enhancements are off.
+    } else if (!uPhysicalGlass) {
+      // The original view-space probe belongs to Classic only.
       vec4 clip = projectionMatrix * viewMatrix * vec4(vWorldPos + R * 2.5, 1.0);
       if (clip.w > 0.05) {
         vec2 suv = clip.xy / clip.w * 0.5 + 0.5;
@@ -156,7 +157,7 @@ const FRAG = /* glsl */ `
     if (uReflections > 0 && uGridOn > 0.5) {
       glints = panelImage(vWorldPos + 0.035 * N, R, 0.045 + 0.09 * dirt);
       refl += glints;
-    } else if (R.y > 0.02) {
+    } else if (!uPhysicalGlass && R.y > 0.02) {
       for (int i = 0; i < ${GLASS_LAMP_MAX}; i++) {
         if (i >= uLampCount) break;
         vec3 C = cameraPosition + toWorld * texelFetch(tLampData, ivec2(i, 0), 0).xyz;
@@ -269,12 +270,8 @@ const FRAG = /* glsl */ `
       vec2 edge = vWorldPos.xz / G_CELL + (west ? vec2(0.5, 0.0) : vec2(0.0, 0.5));
       ivec3 cell = ivec3(floor(edge), floor(vWorldPos.y / G_LAYER_H));
       if (gridOwned(cell.x, cell.y, cell.z)) {
-        vec4 paneData = windowCell(cell);
-        float side = west ? sign(N.x) : sign(N.z);
-        float power = panePower(gByte(west ? paneData.r : paneData.g), side);
-        vec3 axis = normalize(vec3(-windowSlope.x, -0.15, side));
-        float glow = pow(max(0.0, dot(west ? V.zyx : V, axis)), 28.0);
-        col += uWindowColor * (power * (0.18 + glow * 1.6) * (0.4 + 1.6 * dust));
+        int side = (west ? N.x : N.z) > 0.0 ? 1 : -1;
+        col += glassScatter(cell, west, side, vWorldPos, V) * (0.25 + 1.6 * dust);
       }
     }
     float dist = length(cameraPosition - vWorldPos);
@@ -294,11 +291,17 @@ export function createGlassMaterial() {
       tScene: { value: null },
       tGridEdge: { value: null },
       tGridLamp: { value: null },
+      tGridOcc: { value: null },
+      uCapN: { value: new Int32Array(4) },
+      uCapA: { value: Array.from({ length: CAPSULE_MAX }, () => new THREE.Vector4()) },
+      uCapB: { value: Array.from({ length: CAPSULE_MAX }, () => new THREE.Vector4()) },
       uGridOn: { value: 0 },
       uTime: { value: 0 },
       uBadStrobe: { value: new THREE.Vector2(0, 1) },
       uReflections: { value: 0 },
+      uPhysicalGlass: { value: false },
       uWindowColor: { value: new THREE.Vector3() },
+      uGallery: { value: 0 },
       uResolution: { value: new THREE.Vector2(1, 1) },
       uFogColor: { value: new THREE.Color(0, 0, 0) },
       uFogDensity: { value: 0 },

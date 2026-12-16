@@ -49,8 +49,8 @@ const piece = (kind, lx, lz, facing = 0) => ({
 })
 
 describe('occupancy encoding', () => {
-  it('keeps the occupancy layout and proxy height bound in schema 3', () => {
-    expect(GRID_SCHEMA_VERSION).toBe(3)
+  it('keeps the occupancy layout and proxy height bound in schema 4', () => {
+    expect(GRID_SCHEMA_VERSION).toBe(4)
     expect(PROXY_MAX_H).toBeLessThanOrEqual(OCC_MAX_H)
     for (const boxes of Object.values(FURNITURE_PROXIES)) {
       expect(boxes.length).toBeLessThanOrEqual(2)
