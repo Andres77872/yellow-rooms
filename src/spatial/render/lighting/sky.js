@@ -29,6 +29,44 @@ float cloudShade(vec3 p,vec3 lightDir) {
 }
 `
 
+export const shaftGLSL = /* glsl */ `
+// Inside the shaft there is no sky/ground boundary. Integrate over the
+// same intervals for a surface and a miss. At infinity both rays converge
+// to the same air colour. World-space layers slide past the fixed steel.
+uniform vec2 shaftLimits;
+vec3 shaftAir(vec3 c, vec3 eye, vec3 ray, float range) {
+  vec3 radiance=vec3(0.);
+  float transmission=1.;
+  float start=0.;
+  vec2 wind=vec2(.19,-.13)*weatherTime;
+  float forwardLight=pow(max(0.,dot(ray,sunDir)),5.);
+  for(int i=0;i<7;i++){
+    float end=min(range,start+9.+float(i)*3.);
+    float t=(start+end)*.5;
+    vec3 p=eye+ray*t;
+    vec2 uv=p.xz+wind;
+    float bank=layer(uv*.064+p.y*vec2(.058,-.14));
+    float fold=layer(vec2(uv.x-uv.y,p.y*2.4+uv.y*.31)*.127+.79*bank);
+    float fringe=layer(uv*.47+vec2(.081,p.y*.73)+fold*1.87);
+    float steam=smoothstep(.24,.76,bank*.43+fold*.41+fringe*.16);
+    float rim=max(shaftLimits.x-p.y,p.y-shaftLimits.y);
+    float pool=smoothstep(-4.,24.,rim);
+    // Integral of the distance falloff over this segment. The additional
+    // height term conceals the very ends of the well on vertical views.
+    float tau=(end-start)*(density*(.15+.68*density*t)*(.55+.89*steam)+.107*pool);
+    vec3 scatter=haze*(.4+steam*1.09+.19*forwardLight);
+    scatter+=sun*(.009+.042*forwardLight)*steam;
+    scatter*=1.-.31*pool;
+    float tr=exp(-tau);
+    radiance+=transmission*scatter*(1.-tr);
+    transmission*=tr;
+    if(end>=range||transmission<.001)break;
+    start=end;
+  }
+  return radiance+transmission*c;
+}
+`
+
 export const skyGLSL = /* glsl */ `
 vec3 outside(vec3 p,vec3 ray) {
   float height=smoothstep(-.046,.59,ray.y);

@@ -2,21 +2,17 @@ import {
   FPS_MONITOR_MODES,
   FRAME_LIMITS,
   NOISE_MODES,
-  PATH_TRACER_MODES,
-  PATH_TRACE_QUALITY,
   SENS_DEFAULT,
   SENS_MAX,
   SENS_MIN,
   dynamicResEnabled,
 } from '../core/Settings.js'
-import { allowsInk, blurBlock, usesSignal } from '../render/lookAccess.js'
 import { LOOK_ORDER, LOOK_PROFILES, SHADING_PBR } from '../render/lookProfile.js'
 import {
   PRESET_CHOICES,
   REFLECTION_QUALITY,
   SHAFT_RESOLUTIONS,
   TIER_ORDER,
-  WORLD_DETAIL_ORDER,
 } from '../core/graphics.js'
 
 // The settings block lives on BOTH the title and pause cards, so it hooks into
@@ -41,9 +37,6 @@ const tierOpts = TIER_ORDER.map((t) => `<option value="${t}">${t.toUpperCase()}<
 const shadowTierOpts = TIER_ORDER
   .map((t) => `<option value="${t}">${t === 'off' ? 'MINIMAL' : t.toUpperCase()}</option>`)
   .join('')
-const worldDetailOpts = WORLD_DETAIL_ORDER
-  .map((t) => `<option value="${t}">${t.toUpperCase()}</option>`)
-  .join('')
 const lookOpts = LOOK_ORDER
   .map((id) => `<option value="${id}">${LOOK_PROFILES[id].label.toUpperCase()}</option>`)
   .join('')
@@ -62,21 +55,6 @@ const FPS_MONITOR_HINT =
   'Shows the frame rate in the top-left corner. FPS: frames per second and average frame time. ' +
   'FPS + STATS: adds the slowest frame, draw calls, triangles and GPU resources. ' +
   'The backtick key (`) cycles it.'
-const EXPERIMENTAL_MAPS_HINT =
-  'Adds the liminal maps (Stairwell, Night Lot, Poolrooms and the rest) to the MAP list, ' +
-  'under EXPERIMENTAL. They are still in development: layouts, lighting and props can change ' +
-  'between versions, so a seed may not rebuild the same world after an update.'
-const PATH_TRACER_LABELS = { off: 'OFF', viewer: 'VIEWER (P)', realtime: 'REALTIME' }
-const traceQualityOpts = PATH_TRACE_QUALITY.map((q) => `<option value="${q}">${q.toUpperCase()}</option>`).join('')
-const pathTracerOpts = PATH_TRACER_MODES
-  .map((m) => `<option value="${m}">${PATH_TRACER_LABELS[m]}</option>`)
-  .join('')
-
-// Simple view: the knobs a player actually reaches for, plus the
-// photosensitivity toggle, which must never hide behind a click, and the
-// EXPERIMENTAL MAPS opt-in, which unlocks entries of the MAP picker. Every other
-// prop lives in the collapsed ADVANCED section so both cards stay short —
-// nothing is removed, just one click deeper.
 export const SETTINGS_HTML = `
   <div class="group">LOOK</div>
   <label>SENSITIVITY <span class="ctl">
@@ -102,8 +80,6 @@ export const SETTINGS_HTML = `
     REDUCE FLICKER (PHOTOSENSITIVITY) <input type="checkbox" data-k="flicker"></label>
   <label>HIGH CONTRAST HUD <input type="checkbox" data-k="contrast"></label>
   <label>FOOTSTEP CAPTIONS <input type="checkbox" data-k="captions"></label>
-  <div class="group">MAPS</div>
-  <label title="${EXPERIMENTAL_MAPS_HINT}">EXPERIMENTAL MAPS <input type="checkbox" data-k="expMaps"></label>
   <button type="button" class="adv-toggle" data-k="advToggle" aria-expanded="false">
     ADVANCED SETTINGS <span class="caret" aria-hidden="true">▾</span>
   </button>
@@ -116,14 +92,6 @@ export const SETTINGS_HTML = `
       <input type="range" data-k="rscale" min="0.5" max="1" step="0.05">
       <output class="val" data-k="rscaleVal"></output>
     </span></label>
-    <label>WORLD DETAIL <select data-k="worldDetail">${worldDetailOpts}</select></label>
-    <label>ROOM SURFACES <select data-k="surfaces">
-      <option value="auto">AUTO</option><option value="low">256 PX</option><option value="high">512 PX</option>
-    </select></label>
-    <label>SIGNS &amp; DECALS <select data-k="decals">
-      <option value="auto">AUTO</option><option value="low">1024 PX</option><option value="high">2048 PX</option>
-    </select></label>
-    <small class="reason">Surface and sign changes apply on the next level or restart.</small>
     <label>AMBIENT OCCLUSION <select data-k="ao">${tierOpts}</select></label>
     <label>LAMP SHADOWS <select data-k="shadow">${shadowTierOpts}</select></label>
     <label>FLASHLIGHT SHADOWS <select data-k="flashq">${tierOpts}</select></label>
@@ -131,27 +99,21 @@ export const SETTINGS_HTML = `
     <label title="Auto reduces the cost of filtered shafts on large displays without changing surface detail.">
       SHAFT RESOLUTION <select data-k="volRes">${SHAFT_RESOLUTIONS.map(t => `<option value="${t}">${t.toUpperCase()}</option>`).join('')}</select></label>
     <label title="Transmit light through nearby window frames and blinds.">
-      WINDOW LIGHT <input type="checkbox" data-k="windowLight"></label>
+      WINDOW SHADOWS <input type="checkbox" data-k="windowLight"></label>
     <label title="Local reflects light sources. High also reflects nearby geometry on glossy surfaces.">
       REFLECTIONS <select data-k="reflections">${REFLECTION_QUALITY.map(t => `<option value="${t}">${t.toUpperCase()}</option>`).join('')}</select></label>
     <label>BLOOM <input type="checkbox" data-k="bloom"></label>
-    <label>ANTI-ALIASING (FXAA) <input type="checkbox" data-k="fxaa"></label>
+    <label>ANTI-ALIASING <input type="checkbox" data-k="fxaa"></label>
     <label>DYNAMIC RESOLUTION <input type="checkbox" data-k="dynres"></label>
     <div class="group">DISPLAY</div>
     <label>HEAD BOB <input type="checkbox" data-k="bob"></label>
     <label title="Includes lens distortion and color fringing">CAMERA FX <input type="checkbox" data-k="camfx"></label>
-    <label>MOTION BLUR <input type="checkbox" data-k="mblur"></label>
     <label>NOISE <select data-k="noise">${noiseOpts}</select></label>
     <label>CAMERA TEXTURE <select data-k="sensor">
       <option value="style">AS FILMED</option><option value="light">LIGHT</option>
       <option value="subtle">SUBTLE</option><option value="clean">CLEAN</option>
     </select></label>
-    <label>INK OUTLINE <input type="checkbox" data-k="out"></label>
     <label>MINIMAP <input type="checkbox" data-k="map"></label>
-    <div class="group">EXPERIMENTAL</div>
-    <label data-k="pathTracerRow">WEBGPU PATH TRACER <select data-k="pathTracer">${pathTracerOpts}</select></label>
-    <label data-k="traceQualityRow" hidden>TRACING QUALITY <select data-k="traceQuality">${traceQualityOpts}</select></label>
-    <small class="trace-help" data-k="traceHelp"></small>
     <p class="effective" data-k="effective" role="status"></p>
     <button type="button" class="ghost adv-reset" data-k="reset">RESET DEFAULTS</button>
   </div>`
@@ -176,7 +138,6 @@ const WIRE = [
   // Commit on release: every render-scale step reallocates the complete
   // deferred target set, so dragging only previews the label (see below).
   ['rscale', 'change', 'renderScale', (el) => parseFloat(el.value)],
-  ['worldDetail', 'change', 'worldDetail', (el) => el.value],
   ['ao', 'change', 'aoQuality', (el) => el.value],
   ['shadow', 'change', 'shadowQuality', (el) => el.value],
   ['flashq', 'change', 'flashShadowQuality', (el) => el.value],
@@ -185,30 +146,17 @@ const WIRE = [
   ['windowLight', 'change', 'windowLight', (el) => el.checked],
   ['reflections', 'change', 'reflectionQuality', (el) => el.value],
   ['dynres', 'change', 'dynamicRes', (el) => el.checked],
-  ['mblur', 'change', 'motionBlur', (el) => el.checked],
   ['bloom', 'change', 'bloom', (el) => el.checked],
   ['fxaa', 'change', 'fxaa', (el) => el.checked],
   ['bob', 'change', 'bob', (el) => el.checked],
   ['camfx', 'change', 'cameraFx', (el) => el.checked],
-  ['surfaces', 'change', 'surfaceDetail', (el) => el.value],
-  ['decals', 'change', 'decalDetail', (el) => el.value],
   ['sensor', 'change', 'sensor', (el) => el.value],
   ['noise', 'change', 'noise', (el) => el.value],
-  ['out', 'change', 'outline', (el) => el.checked],
   ['contrast', 'change', 'highContrastHud', (el) => el.checked],
   ['captions', 'change', 'pursuitCaptions', (el) => el.checked],
   ['map', 'change', 'minimap', (el) => el.checked],
   ['flicker', 'change', 'reduceFlicker', (el) => el.checked],
-  ['expMaps', 'change', 'experimentalMaps', (el) => el.checked],
-  ['pathTracer', 'change', 'pathTracer', (el) => el.value],
-  ['traceQuality', 'change', 'pathTraceQuality', (el) => el.value],
 ]
-
-const TRACE_HELP = {
-  off: 'VIEWER pauses play for a still. REALTIME traces lighting as you move. Both use extra GPU power.',
-  viewer: 'Press P to freeze the scene. Look around, then hold still to refine the image. Press P again to return.',
-  realtime: 'Press P to compare with regular lighting. Expect grain in motion. Choose Performance for a lighter GPU load.',
-}
 
 // One wired settings card. `onSetting(key, value)` reports a raw edit and
 // `onReset()` the RESET DEFAULTS button; the host re-calls refresh() with the
@@ -234,7 +182,7 @@ export class SettingsBlock {
 
   // Pull every control back from the store. Also the way anything that changes
   // a setting outside this panel (the M key, RESET DEFAULTS) re-syncs widgets.
-  refresh(s, { autoPreset = null, pathTracer = null } = {}) {
+  refresh(s, { autoPreset = null, hdr = null } = {}) {
     const mult = s.get('sensitivity') / SENS_DEFAULT
     this.el.sens.value = mult
     this.el.sensVal.value = `×${mult.toFixed(2)}`
@@ -252,7 +200,6 @@ export class SettingsBlock {
     this.el.fpsMon.value = s.get('fpsMonitor')
     this.el.rscale.value = s.get('renderScale')
     this.el.rscaleVal.value = `${Math.round(s.get('renderScale') * 100)}%`
-    this.el.worldDetail.value = s.get('worldDetail')
     this.el.ao.value = s.get('aoQuality')
     this.el.shadow.value = s.get('shadowQuality')
     this.el.flashq.value = s.get('flashShadowQuality')
@@ -293,9 +240,7 @@ export class SettingsBlock {
       explain(control, why)
       control.checked = !why && s.get(key)
     }
-    effective(this.el.mblur, 'motionBlur', blurBlock(look, s.get('cameraFx'), s.get('shadowQuality')))
-    effective(this.el.fxaa, 'fxaa', usesSignal(look) && 'Camcorder uses its tape signal in place of FXAA.')
-    effective(this.el.out, 'outline', !allowsInk(look) && 'Ink outline needs Classic.')
+    effective(this.el.fxaa, 'fxaa', look.signal.enabled && 'Camcorder uses its tape signal in place of FXAA.')
     this.el.volRes.value = s.get('volResolution')
     explain(this.el.volRes, s.get('volQuality') === 'off' && 'Shaft resolution needs light shafts.')
     const classic = look?.shading !== SHADING_PBR
@@ -308,34 +253,13 @@ export class SettingsBlock {
     this.el.camfx.checked = s.get('cameraFx')
     this.el.noise.value = s.get('noise')
     this.el.sensor.value = s.get('sensor')
-    this.el.surfaces.value = s.get('surfaceDetail')
-    this.el.decals.value = s.get('decalDetail')
     explain(this.el.sensor, s.get('noise') === 'off' && 'Noise Off disables camera texture.')
     this.el.map.checked = s.get('minimap')
     this.el.flicker.checked = s.get('reduceFlicker')
-    this.el.expMaps.checked = s.get('experimentalMaps')
-    // Same rule as DYNAMIC RESOLUTION: the control shows what can run.
-    // Without WebGPU (or on touch) it reads OFF and is locked, and says why;
-    // the stored choice is kept for a browser that has it.
-    const tracerOk = pathTracer?.ok !== false
-    this.el.pathTracer.value = tracerOk ? s.get('pathTracer') : 'off'
-    explain(this.el.pathTracer, !tracerOk && pathTracer.reason)
-    const message = reasons.join(' ')
-    if (this.el.effective.textContent !== message) this.el.effective.textContent = message
-    const mode = this.el.pathTracer.value
-    this.el.traceQualityRow.hidden = mode === 'off'
-    this.el.traceQuality.disabled = mode === 'off'
-    this.el.traceQuality.value = s.get('pathTraceQuality')
-    const help = this.el.traceHelp
-    help.hidden = !tracerOk
-    help.textContent = tracerOk ? TRACE_HELP[mode] : ''
-    if (tracerOk && mode !== 'off' && pathTracer?.error) {
-      help.textContent = `Using regular lighting. ${pathTracer.error}. Press P while playing to retry.`
+    if (hdr === false) reasons.push('8-bit output. HDR effects and temporal smoothing are unavailable.')
+    if (preset === 'cinematic' && this.el.fxaa.checked && hdr) {
+      reasons.push('Cinematic uses temporal anti-aliasing.')
     }
-    this.el.pathTracerRow.title = tracerOk ? help.textContent : `Unavailable: ${pathTracer.reason}`
-    if (tracerOk) {
-      help.id = `${this.el.pathTracer.closest?.('.panel')?.id}-trace-help`
-      this.el.pathTracer.setAttribute?.('aria-describedby', help.id)
-    }
+    this.el.effective.textContent = reasons.join(' ')
   }
 }

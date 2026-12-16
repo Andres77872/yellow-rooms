@@ -19,6 +19,128 @@ import { stairs } from '../stairs.js'
 import { slab } from '../slab.js'
 import { terrain, perimeter } from '../terrain.js'
 import { model, switchbox, threshold } from '../kit.js'
+import { beam, collar, globe, pin, plate } from '../stock.js'
+
+// The canal sees the backs of the houses. A cold window switches on in
+// the same upstairs room on each block when the sprinklers change banks.
+function backLots(b, p, a, w, length, h, apex, index) {
+  const at = local(p, a),
+    rear = a + Math.PI
+  const r = b.random('television ' + p)
+  const eaves = w + 0.53
+  const live = index % 3
+  for (const s of [-1, 1]) {
+    const z = s * w * 0.539
+    for (let y = 0.87; y < h - 1; y += 2.54) {
+      const pane = at(-length - 0.11, y, z)
+      plate(b, 'paint', at(-length - 0.044, y + 0.741, z), 0.114, 1.68, 1.99, a, false)
+      if ((s > 0 && live) || r.chance(0.31)) {
+        b.lamp(
+          at(-length - 0.55, y + 0.76, z),
+          s > 0 ? 0x85cbff : 0xffbd75,
+          12,
+          7,
+          {
+            cue: s > 0 ? 'tv' : 'model',
+            circuit: s > 0 ? live : 0,
+            heading: a + Math.PI / 2,
+            span: 1.66,
+            size: 0.46,
+            pattern: 2,
+            direction: [Math.cos(rear), -0.31, Math.sin(rear)],
+            cutoff: 0.14,
+          },
+          () => box(b, 'litWindow', pane, 0.034, 1.48, 1.82, a, 'detail'),
+        )
+      } else plate(b, 'glass', lift(pane, 0.74), 0.033, 1.48, 1.82, a, false)
+      for (const dx of [-0.446, 0, 0.446])
+        plate(b, 'paint', at(-length - 0.142, y + 0.743, z + dx), 0.054, 1.51, 0.036, a, false)
+      plate(b, 'paint', at(-length - 0.14, y + 0.83, z), 0.059, 0.053, 1.88, a, false)
+      plate(b, 'paint', at(-length - 0.09, y - 0.054, z), 0.234, 0.094, 2.08, a)
+    }
+    const x = -length + 0.39
+    const g = eaves * s
+    beam(b, 'paint', at(-length - 0.42, h - 0.042, g), at(0.43, h - 0.042, g), 0.162, 0.18)
+    beam(b, 'paint', at(-length - 0.42, h, g), at(-length - 0.42, apex, 0), 0.152, 0.168)
+    for (let j = 0; j < 9; j++) {
+      const u = -length + (length * j) / 8
+      beam(b, 'paint', at(u, h - 0.267, w * s), at(u, h - 0.06, g), 0.086, 0.081, false)
+    }
+    tube(
+      b,
+      'trim',
+      [
+        at(x, h, g),
+        at(x, h - 0.34, g),
+        at(x, h - 0.61, s * (w + 0.08)),
+        at(x, 0.073, s * (w + 0.08)),
+        at(x, 0.012, s * (w + 0.31)),
+      ],
+      0.059,
+      9,
+    )
+    for (const dy of [0.66, h - 0.81])
+      plate(b, 'trim', at(x, dy, s * (w + 0.081)), 0.151, 0.047, 0.184, a, false)
+    const conduit = at(-length - 0.067, 0.62, s * (w - 0.27))
+    pin(b, 'trim', lift(conduit, -1.6), lift(conduit, h - 0.56), 0.033)
+    plate(b, 'paint', lift(conduit, 0.63), 0.154, 0.518, 0.362, a)
+    pin(b, 'trim', lift(conduit, 0.68), polar(conduit, rear, 0.121, 0.68), 0.119)
+    globe(b, 'glass', polar(conduit, rear, 0.123, 0.68), 0.109, 0.202, 0.202, a)
+    const vent = s > 0 ? 0 : -length
+    plate(b, 'paint', at(vent, h + 0.711, 0), 0.155, 0.91, 1.21, a, false)
+    for (let j = 0; j < 7; j++)
+      plate(b, 'skirt', at(vent + s * 0.096, h + 0.377 + j * 0.108, 0), 0.089, 0.063, 0.99, a, false)
+  }
+  const x = -length * 0.71
+  const roof = at(x, apex, 0)
+  plate(b, 'brick', at(x, apex + 0.104, 0.93), 0.711, 1.89, 0.57, a)
+  plate(b, 'concrete', at(x, apex + 1.076, 0.93), 0.834, 0.124, 0.681, a)
+  if (live === 2) {
+    pin(b, 'trim', lift(roof, -0.14), lift(roof, 1.91), 0.037)
+    const boom = lift(roof, 1.81)
+    const dir = local(boom, a + 0.63)
+    pin(b, 'trim', dir(-0.91, 0, 0), dir(0.91, 0, 0), 0.029)
+    for (let j = 0; j < 7; j++) {
+      const span = 0.74 - j * 0.076
+      pin(b, 'trim', dir(-0.81 + j * 0.27, 0, -span), dir(-0.81 + j * 0.27, 0, span), 0.019)
+    }
+    tube(
+      b,
+      'black',
+      [
+        boom,
+        lift(roof, 0.14),
+        at(-length - 0.54, apex, 0),
+        at(-length - 0.141, h + 0.32, 0.962),
+        at(-length, h - 0.49, 1.21),
+      ],
+      0.018,
+      6,
+    )
+  }
+}
+
+function boulevard(b, at, rows, road, side) {
+  for (const s of [-1, 1]) {
+    const lip = (z, u, dy) => at(road(z, side) + (5.68 + u) * s, z, dy)
+    const pairs = (a, h, c, v) => rows.map((z) => [lip(z, a, h), lip(z, c, v)])
+    strip(b, 'concrete', pairs(0, 0.057, 0.071, 0.146), 'detail')
+    strip(b, 'concrete', pairs(0.071, 0.146, 0.28, 0.151), 'detail')
+    strip(b, 'concrete', pairs(0.28, 0.151, 0.363, -0.029), 'detail')
+    strip(b, 'stone', pairs(0.61, 0.036, 1.93, 0.036), 'detail')
+    for (const [i, z] of rows.entries()) {
+      if (i % 2) continue
+      const a = lip(z, 0.611, 0.043),
+        c = lip(z, 1.924, 0.043)
+      beam(b, 'skirt', a, c, 0.018, 0.008, false)
+      if (i % 20 !== 6) continue
+      const q = lip(z, -0.31, 0.074)
+      plate(b, 'black', q, 0.433, 0.047, 0.841, 0, false)
+      for (let k = -5; k <= 5; k++)
+        plate(b, 'trim', add(q, [0, 0.026, k * 0.074]), 0.46, 0.036, 0.039, 0, false)
+    }
+  }
+}
 
 function house(b, p, a, r, i) {
   const at = local(p, a)
@@ -29,6 +151,7 @@ function house(b, p, a, r, i) {
   b.tint(tint, () => box(b, 'siding', at(-length / 2, -1.51, 0), length, h + 1.51, w * 2, a))
   box(b, 'stone', at(-length / 2, -1.41, 0), length + 0.08, 1.71, w * 2 + 0.08, a, 'detail')
   const apex = h + r.range(1.86, 3.16)
+  backLots(b, p, a, w, length, h, apex, i)
   for (const sign of [-1, 1]) {
     const e = w + 0.53
     b.quad(
@@ -55,6 +178,14 @@ function house(b, p, a, r, i) {
   box(b, 'paint', at(0.78, 2.59, 0), 1.82, 0.14, 3.33, a)
   box(b, 'concrete', at(0.74, -0.42, 0), 1.74, 0.69, 3.14, a)
   box(b, 'green', at(0.045, 0.27, 0), 0.21, 2.21, 1.03, a, 'detail')
+  for (const s of [-1, 1]) {
+    plate(b, 'paint', at(0.101, 1.43, s * 0.56), 0.156, 2.39, 0.096, a)
+    plate(b, 'trim', at(1.43, 0.484, s * 1.28), 0.239, 0.42, 0.224, a)
+    for (const y of [0.87, 1.56, 2.12])
+      plate(b, 'green', at(0.157, y, s * 0.22), 0.049, 0.43, 0.33, a, false)
+    for (const j of [-1, 1])
+      beam(b, 'paint', at(1.43, 2.131, s * 1.28), at(1.43, 2.606, s * 1.28 + j * 0.33), 0.081, 0.079)
+  }
   box(b, 'brass', at(0.168, 1.14, 0.39), 0.16, 0.088, 0.089, a, 'detail')
   if (i % 3 !== 1) {
     b.prop('props/porch-lantern', at(0.25, 1.79, 0.99), a - Math.PI / 2)
@@ -154,6 +285,76 @@ function verges(b, at, road, depth, homes) {
   }
 }
 
+// In the cut the mower stops exactly at the chain-link fence. On the
+// other side only a narrow band of dry stems survives along each kerb.
+function banks(b, at, road, drain, d, crossings) {
+  const r = b.random('summer grass')
+  const palette = [0x8c894f, 0x777739, 0xb4a75f, 0x787040, 0x959457]
+  const plant = (x, z, h) => {
+    const [u, y, v] = at(x, z)
+    const a = r.range(0, TAU)
+    const c = 0.82 * h * Math.cos(a),
+      s = 0.82 * h * Math.sin(a)
+    b.tint(r.pick(palette), () =>
+      b.part('unbound', 'tuft', [c, 0, s, 0, 0, h, 0, 0, -s, 0, c, 0, u, y, v, 1], false),
+    )
+  }
+  b.relief(29, () => {
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 72 * d; i++) {
+        const z = r.range(-d + 0.53, d - 0.53)
+        if (crossings.some((t) => Math.abs(t - z) < 4.31)) continue
+        if (i % 5 === 0) {
+          const x = road(z, s) + r.pick([-1, 1]) * r.range(7.69, 8.11)
+          plant(x, z, r.range(0.076, 0.187))
+          continue
+        }
+        const margin = i % 3 ? r.range(2.62, 9.37) : r.range(8.98, 9.75)
+        const x = drain(z) + s * margin
+        const patch = 0.44 + 0.56 * Math.cos(z * 0.62 + 1.13 * s + 2.91 * margin) ** 2
+        plant(x, z, r.range(0.17, 0.47) * patch)
+      }
+    }
+  })
+}
+
+// Repeat the same few suburban rooflines over the crest. The second
+// street sits a little higher, so the upper rooms survive the low mist.
+function skyline(b, width, depth, grade) {
+  const r = b.random('beyond Elm Drive')
+  const home = (p, heading) => {
+    const at = local(p, heading)
+    const w = r.range(3.98, 5.33),
+      h = r.pick([3.19, 5.8])
+    const apex = h + r.range(1.71, 3.39)
+    b.tint(r.pick([0xe3c4a6, 0xccd1de, 0xabb3c4, 0xd3bdbe]), () =>
+      plate(b, 'siding', at(-4.5, h - 14, 0), 9, 28, w * 2, heading, false),
+    )
+    b.tri('siding', at(0, h, -w), at(0, apex, 0), at(0, h, w), 'detail')
+    for (const s of [-1, 1]) {
+      const z = s * (w + 0.17)
+      b.quad('shingles', at(0.32, apex, 0), at(-9.15, apex, 0), at(-9.15, h, z), at(0.32, h, z), 'detail')
+      beam(b, 'paint', at(0.32, h, z), at(0.32, apex, 0), 0.181, 0.18, false)
+      for (let y = h - 1.31; y > 1; y -= 2.58) {
+        const mat = r.chance(0.34) ? 'litWindow' : 'glass'
+        plate(b, mat, at(0.04, y, z * 0.54), 0.11, 1.32, 1.74, heading, false)
+        plate(b, 'paint', at(0.1, y, z * 0.54), 0.034, 1.34, 0.082, heading, false)
+      }
+    }
+    plate(b, 'brick', at(-6.74, apex, 0.63), 0.69, 2.41, 0.68, heading, false)
+  }
+  for (const s of [-1, 1]) {
+    for (const row of [0, 1]) {
+      const shift = row * 19.4 + 9.7
+      for (let z = -depth + row * 7.2; z < depth; z += 14.4) {
+        home([s * (width / 2 + shift), grade(z) + row * 5.14, z], s > 0 ? Math.PI : 0)
+      }
+      for (let x = -width / 2 + row * 7.2; x < width / 2; x += 14.4)
+        home([x, grade(s * depth) + row * 5.14, s * (depth + shift)], (-s * Math.PI) / 2)
+    }
+  }
+}
+
 // These lots are cut into the hillside before meshing. The front and rear
 // doors share a slab with the garden and the upstairs landing really sees
 // the dining room below. The radio house has an extra flight into the loft.
@@ -164,8 +365,8 @@ function address(b, lot, r) {
   const h = 3.39,
     depth = 6.24,
     wide = 6.95
-  const stories = goal ? 3 : 2
-  b.data.homes.push({ p, number, height: h, wide, depth })
+  const stories = goal ? Math.max(3, (b.plan?.levels ?? 5) - 2) : 2
+  b.data.homes.push({ p, number, height: h, wide, depth, stories })
   slab(b, 'wood', p[1] + 0.014, p[0] - wide, p[0] + wide, p[2] - depth, p[2] + depth, [], 'detail')
   box(b, 'carpet', at(3, 0.017, -0.37), 5.91, 0.014, 1.76, a, 'detail')
   for (const x of [-3.41, 3.41]) {
@@ -341,11 +542,26 @@ function address(b, lot, r) {
   model(b, 'furniture/wardrobe', at(-6.19, h, -0.62), a - Math.PI / 2, 2.69, 2.41, 0.67)
   b.lamp(at(1.47, h + 2.64, 0.56), 0xffd7ac, 15, 9)
   if (goal) {
-    const y = h * 2
+    const y = h * (stories - 1)
+    // Additional residential landings use the same alternating staircase
+    // as the first bedroom. Keep both ends and the centre aisle clear.
+    for (let k = 2; k < stories - 1; k++) {
+      const level = h * k
+      b.storey('Radio house ' + (k + 1), p[1] + level)
+      if (k % 2) {
+        model(b, 'furniture/sofa', at(1.63, level, 1.71), a + Math.PI, 2.81, 1.08, 1.26)
+        model(b, 'furniture/tv', at(1.71, level, -1.93), a, 1.64, 1.05, 0.67)
+      } else {
+        model(b, 'furniture/table', at(-1.76, level, 1.63), a, 2.37, 0.77, 1.14)
+        b.prop('house/radio', at(-1.65, level + 0.79, 1.62), a)
+        b.effect('carrier', at(-1.65, level + 0.79, 1.62))
+      }
+      b.lamp(at(0.35, level + 2.82, -0.56), 0xffe0a9, 21, 9, { circuit: k % 3 })
+    }
     for (let i = 0; i < 7; i++) {
       const x = -5.46 + i * 1.83
       tube(b, 'wood', [at(x, y + 2.82, -depth), at(x, y + 5.71, 0), at(x, y + 2.82, depth)], 0.113, 6)
-      if (i % 3) model(b, 'furniture/rack', at(x, y, -4.96), a, 1.41, 1.73, 0.87)
+      if (i % 3) model(b, 'furniture/rack', at(x, y, stories % 2 ? -4.96 : 4.96), a, 1.41, 1.73, 0.87)
     }
     model(b, 'furniture/table', at(-4.31, y, -0.73), a, 2.21, 0.81, 1.07)
     b.prop('house/radio', at(-4.11, y + 0.81, -0.72), a)
@@ -456,7 +672,7 @@ function stormCut(b, at, drain, side, slot, design) {
 
 export function suburb(b) {
   const r = b.random('covenant')
-  const n = r.int(8, 10),
+  const n = r.int(8, 10) + 2 * b.sizeStep,
     d = n * 9.47 + 21.46,
     phase = r.range(0, TAU),
     spawn = r.pick([-1, 1])
@@ -522,17 +738,22 @@ export function suburb(b) {
     turnaround: low + 10.42,
     drop: -34,
   })
-  b.storey('Storm channel', grade(low) - 3.11)
-  b.storey('Turnaround', grade(low))
+  // The channel and turnaround are subdivisions of the continuous
+  // street surface. Keep the two upper destinations even on a short map.
+  if ((b.plan?.levels ?? 5) >= 5) b.storey('Storm channel', grade(low) - 3.11)
+  if ((b.plan?.levels ?? 5) >= 4) b.storey('Turnaround', grade(low))
   b.storey('Elm Drive', grade(startZ))
-  const at = terrain(b, 156, 2 * d, 1.18, sculpt, 'grass')
-  perimeter(b, at, 154, Math.floor(d * 2) - 1, 'green', 1.73)
+  const width = 156 - 4 * Math.max(0, 5 - (b.plan?.levels ?? 5))
+  const at = terrain(b, width, 2 * d, 1.18, sculpt, 'grass')
+  perimeter(b, at, width - 2, Math.floor(d * 2) - 1, 'green', 1.73)
   const maintenance = b.random('storm crossing')
   const gap = low + maintenance.range(37, 45)
   stormCut(b, at, drain, -spawn, gap, maintenance)
   const rows = sample(Math.ceil(d * 2), (t) => mix(-d, d, t))
   const creek = rows.map((z) => [at(drain(z) - 2.21, z, 0.087), at(drain(z) + 2.21, z, 0.087)])
   strip(b, 'water', creek, 'detail')
+  for (let z = -d + 9.3; z < d; z += 18.74)
+    b.effect('vapour', at(drain(z), z, 0.62), { radius: 10.16, height: 1.41, density: 0.067 })
   // Clumps follow the edge of the concrete cut, not the street grid.
   // Keep the middle of the culvert and the footpaths legible.
   const growth = b.random('reed beds')
@@ -559,6 +780,7 @@ export function suburb(b) {
       }
     }
   for (const s of [-1, 1]) {
+    boulevard(b, at, rows, road, s)
     skinRoad(
       b,
       rows.map((z) => sample(12, (t) => at(road(z, s) + (t - 0.5) * 11.7, z, 0.049))),
@@ -597,6 +819,18 @@ export function suburb(b) {
       const pole = at(x + 6.21 * s, z - 4.93, -0.14)
       column(b, 'veneer', pole, 0.136, 7.97, 9, 'solid', 0.079)
       box(b, 'wood', lift(pole, 7.31), 2.76, 0.11, 0.13, 0, 'detail')
+      for (const dx of [-1.14, 0.15, 0.89]) {
+        const head = add(pole, [dx, 7.42, 0])
+        pin(b, 'trim', lift(head, -0.21), lift(head, 0.13), 0.042)
+        for (const dy of [-0.044, 0.02, 0.087])
+          collar(b, 'porcelain', lift(head, dy), [0, 1, 0], 0.09, 0.049)
+      }
+      const can = add(pole, [s * 0.312, 5.868, 0])
+      pin(b, 'trim', lift(can, -0.42), lift(can, 0.43), 0.245, true)
+      for (const dy of [-0.42, 0.13, 0.42]) collar(b, 'steel', lift(can, dy), [0, 1, 0], 0.263, 0.051)
+      for (const dx of [-1.14, 0.89])
+        tube(b, 'black', [add(pole, [dx, 7.38, 0]), add(pole, [dx, 6.77, -0.36]),
+          add(can, [dx * 0.103, 0.44, 0])], 0.024, 7)
       tube(b, 'trim', [lift(pole, 6.01), add(pole, [-s * 1.69, 6.42, 0])], 0.054)
       b.lamp(
         add(pole, [-s * 1.69, 6.04, 0]),
@@ -676,6 +910,8 @@ export function suburb(b) {
     b.lamp(lift(path[14], 3.17), 0xffc672, 29, 12)
   }
   verges(b, at, (z) => road(z, spawn), d, outer)
+  banks(b, at, road, drain, d, [low, low + 26.61, gap])
+  skyline(b, width, d, grade)
   tower(b, at(-spawn * 47.74, d - 14.78))
   b.start(
     at(road(startZ, spawn) - 1.3 * spawn, startZ),

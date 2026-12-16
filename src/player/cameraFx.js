@@ -1,4 +1,4 @@
-import { MAX_FALL_SPEED } from '../world/constants.js'
+import { MAX_FALL_SPEED } from '../core/constants.js'
 
 const FOV_KICK = 5 // deg added at full sprint
 const FOV_IN_RATE = 9 // 1/s exponential ease into the kick

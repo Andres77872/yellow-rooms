@@ -21,6 +21,8 @@ import {
   tube,
 } from '../shape.js'
 import { cage, model, threshold } from '../kit.js'
+import { beam, collar, pin, plate } from '../stock.js'
+import { flange } from './latticeSteel.js'
 
 const circular = (a) => ((a % TAU) + TAU) % TAU
 
@@ -36,7 +38,8 @@ function cuts(a, c, p, q) {
 function network(b) {
   const r = b.random('basin')
   b.data.descents = []
-  const levels = 3 + Number(b.data.level >= 3 || r.chance(0.29)) + Number(b.data.level >= 7)
+  const usual = 3 + Number(b.data.level >= 3 || r.chance(0.29)) + Number(b.data.level >= 7)
+  const levels = b.plan?.levels ?? usual
   const nodes = [],
     edges = [],
     drums = [],
@@ -64,8 +67,9 @@ function network(b) {
     ...r.shuffle(['Iron works', 'Storm relief', 'Old culverts', 'Sediment beds']).slice(0, levels - 2),
     'Outfall',
   ]
+  while (names.length < levels) names.splice(-1, 0, 'Collector B' + names.length)
   let prior
-  const extent = r.range(40.5, 44.5)
+  const extent = r.range(40.5, 44.5) + 9 * b.sizeStep
   for (let k = 0; k < levels; k++) {
     const y = -k * pitch
     b.storey(names[k], y)
@@ -104,7 +108,7 @@ function network(b) {
       }
     }
     const wells = [...incoming, ...outgoing]
-    const count = r.int(18, 22) + (b.data.level > 4 ? 3 : 0)
+    const count = r.int(18, 22) + (b.data.level > 4 ? 3 : 0) + b.sizeStep * 7
     const bias = r.range(-0.28, 0.28)
     for (let tries = 0; wells.length < count && tries < 1800; tries++) {
       const t = r.range(0, TAU)
@@ -256,6 +260,32 @@ function overflow(b, { top, bottom, k, spin }) {
     'detail',
   )
   railing(b, 'hazard', inner, 1.06, 0.047, 1.37)
+  // A continuous power run below the inner edge. Match the two short
+  // landings and the helical grade of the walking surface exactly.
+  for (const dy of [-0.32, -0.55])
+    tube(b, dy < -0.4 ? 'red' : 'rubber', inner.map(q => lift(q, dy)), 0.066, 9)
+  for (let i = 0; i < inner.length; i += 5) {
+    const [u, v] = grate[i]
+    const yaw = angle(u, v)
+    beam(b, 'steel', lift(u, -0.18), lift(v, -0.18), 0.16, 0.28)
+    plate(b, 'flange', lift(u, -0.39), 0.173, 0.654, 0.122, yaw)
+    plate(b, 'flange', lift(v, -0.31), 0.176, 0.643, 0.43, yaw)
+    for (const s of [-1, 1]) {
+      const q = polar(v, yaw + Math.PI / 2, s * 0.13, -0.42)
+      pin(b, 'iron', polar(q, yaw, -0.139), q, 0.051)
+    }
+  }
+  // A shallow dome of iron ribs sits against the cover of the shaft.
+  const crown = lift(p, height + 4.26)
+  for (const r of [1.27, 4.33, radius - 0.16])
+    tube(b, 'flange', sample(72, (t) => polar(crown, t * TAU, r, r * 0.052)), 0.127, 9)
+  for (let i = 0; i < 20; i++) {
+    const phi = TAU * i / 20
+    beam(b, 'rust', polar(crown, phi, 1.27, 0.066), polar(crown, phi, radius, 0.36), 0.172, 0.3)
+  }
+  pin(b, 'steel', crown, lift(crown, 0.59), 1.31)
+  b.lamp(lift(crown, -0.31), 0x8ad8ec, 96, 15, { down: 0.83, size: 0.61 },
+    () => column(b, 'cold', lift(crown, -0.054), 1.16, 0.067, 36, 'detail'))
   for (const t of [0, 1]) {
     const end = t === 0 ? 1 : -1
     railing(b, 'rust', [at(t, radius - 2.55, y(t)), at(t, radius - 1.45, y(t))], 1.04)
@@ -280,12 +310,23 @@ function overflow(b, { top, bottom, k, spin }) {
     const q = at(z, r.range(1.22, 2.55), -2.9)
     const scale = i === 0 ? 0.77 : r.range(0.13, 0.38)
     column(b, i % 2 ? 'iron' : 'rust', q, scale, height + 7.6, 16, 'solid')
-    for (let j = 0; j < 6; j++) column(b, 'trim', lift(q, j * 3.15 + 0.51), scale * 1.22, 0.13, 16, 'detail')
+    for (let j = 0; j < 6; j++) {
+      const hub = lift(q, j * 3.15 + 0.51)
+      flange(b, hub, [0, 1, 0], scale, i ? 5 : 12)
+      if (j && !i) {
+        for (const dir of [-1, 1]) {
+          const yy = j * 3.15 - 0.54
+          const seat = polar(q, a + 0.18 * dir, scale, yy)
+          pin(b, 'red', lift(seat, -1.92), lift(seat, 0.93), 0.041)
+        }
+      }
+    }
   }
   for (let j = 0; j < 2; j++) {
     const q = at(0.127 + j * 0.43, 3.38, height + 2)
     tube(b, 'rust', [at(0.127 + j * 0.43, 6.85, height + 2), q, lift(q, -0.87)], 0.43, 14)
     tube(b, 'water', [lift(q, -0.88), lift(q, -height - 4.81)], 0.34, 12)
+    b.effect('vapour', lift(q, -height - 3.97), { radius: 4.88, height: 2.13, density: 0.186 })
   }
   b.lamp(lift(p, -1.37), 0x7ccebb, 98, 10)
   b.effect('pump', lift(p, -0.52))
@@ -342,6 +383,64 @@ function sluice(b, rows) {
       box(b, null, at(0, -1.92, 0), 0.088, 1.62, 2 * row.w, row.a, 'rail')
     }
   })
+}
+
+// Bolt two return pipes to the crown. Use the sampled vault itself: in a
+// tight bend a fixed offset from the centre can cut through the masonry.
+function returnMain(b, rows, type, id) {
+  const r = b.random('returns/' + id)
+  const intake = type === 'inlet'
+  const radius = intake ? 0.096 : type === 'iron' ? 0.077 : 0.053
+  const slot = id % 2 ? 8 : 12
+  const stride = rows.length > 48 ? 10 : 7
+  const runs = [slot, 10].map((j, i) => {
+    const line = rows.map((row) => lift(row.arch[j], -0.137))
+    const dia = i ? 0.032 : radius
+    tube(b, i ? 'black' : 'steel', line, dia, i ? 8 : 14)
+    for (const k of [0, rows.length - 1]) {
+      const axis = dir(rows[k].a)
+      const q = line[k]
+      flange(b, q, axis, dia, i ? 0 : 6)
+      // A capped, bolted gland at the chamber end, with a hanger from
+      // the same section of arch rather than a floating end fitting.
+      plate(b, 'rust', lift(q, 0.086), 0.13, 0.213, dia * 2.97, rows[k].a)
+      collar(b, 'steel', q, axis, dia * 1.06, dia * 0.91)
+    }
+    return line
+  })
+  for (let k = 3; k < rows.length - 2; k += stride) {
+    const row = rows[k]
+    const a = runs[0][k],
+      q = runs[1][k]
+    const axis = dir(row.a)
+    if ((k + id) % 3 === 1) flange(b, a, axis, radius, 6)
+    else collar(b, 'flange', a, axis, radius * 1.17, 0.088)
+    collar(b, 'trim', q, axis, 0.052, 0.077)
+    beam(b, 'rust', lift(a, -0.066), lift(q, -0.066), 0.072, 0.042, false)
+    for (const x of [a, q]) pin(b, 'trim', lift(x, -0.094), lift(x, 0.166), 0.024)
+    if (r.chance(0.21))
+      b.effect('drips', lift(a, -radius), { width: 0.076, height: a[1] - row.p[1] - radius })
+  }
+  // The open gutter belongs to the dry bank. Its kerb follows the bed
+  // even on the far side of a steep spiral, and the water covers it.
+  const lip = (row, t) => lift(lerp(row.floor[5], row.floor[6], t), 0.011)
+  strip(
+    b,
+    'black',
+    rows.map((v) => [lip(v, 0.09), lip(v, 0.278)]),
+    'detail',
+  )
+  for (let i = 1; i < rows.length; i++) {
+    const a = rows[i - 1],
+      c = rows[i]
+    for (const t of [0.09, 0.278]) beam(b, 'flange', lip(a, t), lip(c, t), 0.026, 0.017, false)
+    b.relief(16, () => {
+      for (let j = 0; j < 5; j++) {
+        const p = (t) => lift(lerp(lip(a, t), lip(c, t), j / 5), 0.006)
+        beam(b, 'flange', p(0.09), p(0.278), 0.033, 0.014)
+      }
+    })
+  }
 }
 
 function conduit(b, e) {
@@ -438,6 +537,7 @@ function conduit(b, e) {
     'floor',
   )
   runoff(b, rows, low)
+  if (!low && (inlet || iron || (type !== 'root' && e.id % 4))) returnMain(b, rows, type, e.id)
   if (low) {
     sluice(b, rows)
     for (const end of [0, n]) {
@@ -476,6 +576,7 @@ function conduit(b, e) {
         add(lift(v.p, (k ? 0.69 : 0.92) + 0.055 * Math.cos(v.p[2])), v.s, pipeSide * (v.w - 0.126)),
       )
       tube(b, k ? 'iron' : 'rust', line, radius, 9, 'solid')
+      for (const i of [0, n]) flange(b, line[i], dir(rows[i].a), radius, k ? 0 : 6)
       for (let i = 1; i < n; i += 7) {
         const v = rows[i],
           p = line[i],
@@ -663,6 +764,118 @@ function headworks(b, v, facing, aperture, height) {
   }
 }
 
+// Flood marks high above the present channel. A service ring bolted
+// into the drum clears the tallest vault, even at a skew junction.
+function floodGallery(b, { p, r, links, id }, height) {
+  const crown = Math.max(...links.flatMap(({ ring }) => ring.map((q) => q[1] - p[1])))
+  const y = Math.max(2.82, crown + 0.29)
+  if (height - y < 1.18 || r < 2.48) return
+  const width = Math.min(0.98, r * 0.238)
+  const at = (a, d, h = 0) => polar(p, a, r - d, y + h)
+  const n = Math.ceil((r * TAU) / 1.74)
+  const ring = (d, h) => sample(n * 3, (t) => at(t * TAU, d, h))
+  const lip = ring(width, 0)
+  strip(
+    b,
+    'mesh',
+    lip.map((q, i) => [q, at((i * TAU) / (n * 3), -0.06)]),
+    'detail',
+  )
+  strip(
+    b,
+    'rust',
+    lip.map((q) => [q, lift(q, -0.156)]),
+    'detail',
+  )
+  tube(b, 'safety', ring(width, 0.9), 0.043, 9, 'detail', false)
+  tube(b, 'iron', ring(width, 0.454), 0.027, 7, 'detail', false)
+  for (let j = 0; j < n; j++) {
+    const a = (j * TAU) / n
+    const post = at(a, width, -0.105)
+    pin(b, 'rust', post, at(a, width, 0.9), 0.049)
+    beam(b, 'iron', post, at(a, -0.12, -0.09), 0.156, 0.136)
+    collar(b, 'steel', post, [0, 1, 0], 0.093, 0.177)
+    if (j % 4 !== id % 4) continue
+    const fixture = at(a, width * 0.69, -0.213)
+    pin(b, 'iron', lift(fixture, 0.03), lift(fixture, 0.18), 0.157)
+    for (const s of [-1, 1]) {
+      const bottom = at(a + (s * 0.131) / r, width * 0.69, -0.431)
+      pin(b, 'rust', bottom, lift(bottom, 0.27), 0.018)
+    }
+    b.lamp(
+      lift(fixture, -0.226),
+      j % 3 === 1 ? 0x86cdb6 : 0xff913e,
+      10.7,
+      6.9,
+      { down: 0.58, size: 0.179, cue: 'spillway', circuit: j % 3 },
+      () => column(b, j % 3 === 1 ? 'cold' : 'bulb', lift(fixture, -0.208), 0.103, 0.254, 12, 'detail'),
+    )
+    collar(b, 'steel', lift(fixture, -0.229), [0, 1, 0], 0.15, 0.047)
+  }
+}
+
+function collector(b, v, height) {
+  const { p, links, r, id } = v
+  const level = height - 0.47
+  floodGallery(b, v, height)
+  const pipe = (a, y = 0, offset = 0) => polar(p, a, r - 0.43 + offset, level + y)
+  for (const y of [0, 0.313])
+    tube(
+      b,
+      y ? 'rust' : 'steel',
+      sample(42, (t) => pipe(t * TAU, y)),
+      y ? 0.064 : 0.117,
+      12,
+      'detail',
+      false,
+    )
+  for (let j = 0; j < 12; j++) {
+    const a = (TAU * j) / 12
+    const axis = dir(a + Math.PI / 2)
+    const q = pipe(a)
+    if (j % 3 === 0) flange(b, q, axis, 0.119, 6)
+    else collar(b, 'flange', q, axis, 0.138, 0.11)
+    plate(b, 'steel', pipe(a, 0.069, 0.194), 0.121, 0.57, 0.102, a)
+    beam(b, 'steel', pipe(a, -0.133, -0.071), pipe(a, -0.133, 0.529), 0.116, 0.103, false)
+    plate(b, 'rust', pipe(a, -0.097, 0.432), 0.112, 0.372, 0.223, a, false)
+  }
+  for (const { angle: a, ring } of links) {
+    const apex = ring[10]
+    if (apex[1] > p[1] + level - 0.38) continue
+    const q = lerp(apex, p, 0.022)
+    const cap = [q[0], p[1] + level, q[2]]
+    const socket = pipe(a)
+    pin(b, 'iron', q, cap, 0.089)
+    if (dist(cap, socket) > 0.03) pin(b, 'iron', cap, socket, 0.086)
+    collar(b, 'flange', lift(q, 0.071), [0, 1, 0], 0.133, 0.117)
+    collar(b, 'brass', lift(q, 0.169), [0, 1, 0], 0.109, 0.075)
+    plate(b, 'rust', cap, 0.208, 0.223, 0.22, a, false)
+  }
+  if (id % 3 === 0) {
+    const a = links[0].angle + Math.PI
+    const stem = pipe(a)
+    const q = polar(stem, a, -0.46)
+    pin(b, 'steel', stem, q, 0.055)
+    collar(b, 'steel', q, [0, 1, 0], 0.225, 0.139)
+    b.lamp(lift(q, -0.194), 0x7eddd0, 17, 8, { cue: 'spillway', circuit: 2, down: 0.91 }, () =>
+      column(b, 'cold', lift(q, -0.143), 0.143, 0.078, 12, 'detail'),
+    )
+  }
+}
+
+function pressureGauge(b, p, a) {
+  const at = local(p, a)
+  pin(b, 'steel', at(-0.134, 0, 0), at(0.038, 0, 0), 0.157)
+  pin(b, 'cream', at(0.037, 0, 0), at(0.044, 0, 0), 0.132)
+  const dial = (t, r) => at(0.046, r * Math.cos(t), r * Math.sin(t))
+  for (let i = -8; i <= 8; i++) {
+    const t = i * 0.29
+    pin(b, i < -4 ? 'red' : 'black', dial(t, i % 4 === 0 ? 0.087 : 0.103), dial(t, 0.123), 0.004)
+  }
+  b.effect('manometer', at(0.051, 0, 0), { heading: a })
+  pin(b, 'brass', at(0.044, 0, 0), at(0.061, 0, 0), 0.017)
+}
+
 function chamber(b, v) {
   const { p, r, links, type } = v
   const rand = b.random('chamber/' + v.id)
@@ -733,6 +946,7 @@ function chamber(b, v) {
     }
   }
   ring.push(ring[0])
+  if (lightwell || type === 'gate' || type === 'filter') collector(b, v, height)
   if (lightwell) shaft(b, v, roof, ring, hole)
   else for (let i = 1; i < ring.length; i++) b.tri('brick', roof, ring[i - 1], ring[i])
   b.motion({ joint: 'channel water', water: true, delta: [0, 0.255, 0] }, () => {
@@ -772,6 +986,12 @@ function chamber(b, v) {
       column(b, 'iron', lift(q, y), radius + 0.16, 0.075, 18, 'detail')
     const at = local(q, front)
     const valve = at(radius + 0.36, 1.12, 0)
+    for (const y of [0.49, 1.45, height - 0.79])
+      flange(b, at(radius + 0.16, y, 0), [0, 1, 0], 0.13, 8)
+    // Expose the entire dial in front of the 26 cm supply pipe.
+    const dial = at(radius + 0.354, 2.064, 0)
+    pressureGauge(b, dial, front)
+    plate(b, 'steel', at(radius + 0.294, 1.72, 0), 0.064, 0.18, 0.56, front)
     tube(b, 'rust', [at(radius + 0.16, 0.14, 0), at(radius + 0.16, height, 0)], 0.13, 12, 'solid')
     tube(b, 'iron', [valve, at(radius + 0.13, 1.12, 0)], 0.06, 8)
     tube(
@@ -793,6 +1013,7 @@ function chamber(b, v) {
     const spout = at(radius + 0.54, 0.73, 0.34)
     tube(b, 'rust', [at(radius, 0.73, 0.34), spout], 0.081, 8)
     b.effect('leak', spout, { angle: front })
+    b.effect('vapour', polar(spout, front, 1.29, -0.46), { radius: 2.73, height: 0.84, density: 0.162 })
     b.sign(at(radius + 0.33, 1.72, 0), front, 0.53, 'SLUICE  ' + (v.id + 1), 'AUTOMATIC START', 'warning')
     b.lamp(lift(valve, 0.44), 0xffc077, 5.5, 4)
     b.mark(type === 'pump' ? 'Pump island' : 'Sluice', valve)

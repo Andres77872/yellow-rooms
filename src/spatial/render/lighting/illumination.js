@@ -4,14 +4,14 @@ export const visibilityGLSL = /* glsl */ `
 uniform highp usampler2D cellTable;
 uniform highp sampler2D emitters, shadowAtlas, bakedShadow, torchMap;
 uniform highp sampler3D radianceA,radianceB;
-uniform vec4 cellBase, liveLayout, bakedLayout, focus, actorOccluder;
+uniform vec4 cellBase, liveLayout, bakedLayout, focus, actorOccluder[3];
 uniform vec3 cellExtent, probeStart, probeScale, torchOrigin;
 uniform mat4 torchClip;
 uniform float torchPower, torchTexel, amount;
 uniform int torchQuality, shadowQuality, actorCount;
 uniform vec2 clipWall,diskRotation;
 uniform vec4 waterPlane;
-uniform vec4 actorCapsules[6];
+uniform vec4 actorCapsules[18];
 
 uint cellWord(int address){
   int width=textureSize(cellTable,0).x;
@@ -127,22 +127,26 @@ float sourceShadow(int id,vec3 d,float r,float slot,float cosine,float sourceSiz
 
 float actorShade(vec3 p,vec3 toward,float distanceToLight) {
   if(actorCount==0)return 1.;
-  vec3 centre=actorOccluder.xyz+vec3(0.,actorOccluder.w*.5,0.)-p;
-  vec3 delta=centre-toward*clamp(dot(centre,toward),.0,distanceToLight);
-  if(dot(delta,delta)>2.56)return 1.;
   float visibility=1.;
-  for(int i=0;i<3;i++){
-    if(i>=actorCount) break;
-    vec4 cap=actorCapsules[2*i];
-    vec3 axis=actorCapsules[2*i+1].xyz-cap.xyz;
-    vec3 start=cap.xyz-p;
-    // Closest points of the light segment and the capsule spine.
-    float a=dot(axis,toward), aa=dot(axis,axis);
-    float t=clamp((a*dot(start,toward)-dot(axis,start))/max(.00001,aa-a*a),0.,1.);
-    float s=clamp(dot(start+axis*t,toward),0.,distanceToLight);
-    t=clamp(dot(toward*s-start,axis)/max(aa,.00001),0.,1.);
-    float sep=length(start+t*axis-s*toward);
-    visibility=min(visibility,mix(.09,1.,smoothstep(cap.w*.81,cap.w+.038+.044*s,sep)));
+  for(int j=0;j<3;j++){
+    if(j>=actorCount)break;
+    vec3 centre=actorOccluder[j].xyz+vec3(0.,actorOccluder[j].w*.5,0.)-p;
+    vec3 delta=centre-toward*clamp(dot(centre,toward),.0,distanceToLight);
+    if(dot(delta,delta)>2.56)continue;
+    for(int i=0;i<3;i++){
+      if(i>0&&shadowQuality<2)break;
+      int idx=6*j+2*i;
+      vec4 cap=actorCapsules[idx];
+      vec3 axis=actorCapsules[idx+1].xyz-cap.xyz;
+      vec3 start=cap.xyz-p;
+      // Closest points of the light segment and the capsule spine.
+      float a=dot(axis,toward), aa=dot(axis,axis);
+      float t=clamp((a*dot(start,toward)-dot(axis,start))/max(.00001,aa-a*a),0.,1.);
+      float s=clamp(dot(start+axis*t,toward),0.,distanceToLight);
+      t=clamp(dot(toward*s-start,axis)/max(aa,.00001),0.,1.);
+      float sep=length(start+t*axis-s*toward);
+      visibility=min(visibility,mix(.09,1.,smoothstep(cap.w*.81,cap.w+.038+.044*s,sep)));
+    }
   }
   return visibility;
 }
@@ -170,16 +174,21 @@ export const localLightingGLSL = /* glsl */ `
 uniform bool actorSkin,windowShadows;
 uniform vec4 indirectPoint;
 float bodyContact(vec3 p,vec3 n){
-  if(actorCount==0||actorSkin||distance(p,actorOccluder.xyz)>2.7)return 1.;
+  if(actorCount==0||actorSkin)return 1.;
   float occlusion=0.;
-  for(int i=0;i<3;i++){
-    if(i>=actorCount)break;
-    vec4 a=actorCapsules[2*i];
-    vec3 line=actorCapsules[2*i+1].xyz-a.xyz;
-    vec3 d=a.xyz-p;
-    vec3 q=d+line*clamp(-dot(line,d)/max(1e-6,dot(line,line)),0.,1.);
-    float dist=max(.002,length(q));
-    occlusion+=max(.0,dot(n,q/dist))*min(1.,a.w*a.w/(dist*dist));
+  for(int j=0;j<3;j++){
+    if(j>=actorCount)break;
+    if(distance(p,actorOccluder[j].xyz)>2.7)continue;
+    for(int i=0;i<3;i++){
+      if(i>0&&shadowQuality<2)break;
+      int idx=6*j+2*i;
+      vec4 a=actorCapsules[idx];
+      vec3 line=actorCapsules[idx+1].xyz-a.xyz;
+      vec3 d=a.xyz-p;
+      vec3 q=d+line*clamp(-dot(line,d)/max(1e-6,dot(line,line)),0.,1.);
+      float dist=max(.002,length(q));
+      occlusion+=max(.0,dot(n,q/dist))*min(1.,a.w*a.w/(dist*dist));
+    }
   }
   return 1.-min(.84,.73*occlusion);
 }

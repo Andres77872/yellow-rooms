@@ -1,19 +1,5 @@
 import * as THREE from 'three'
-import {
-  EYE_H,
-  WALK_SPEED,
-  SPRINT_SPEED,
-  ACCEL,
-  FLOOR_SWITCH_Y,
-  GROUND_SNAP,
-  GRAVITY,
-  MAX_FALL_SPEED,
-  layerY,
-  worldToCell,
-} from '../world/constants.js'
-import { MAP_FAMILY_LATTICE, MAP_FAMILY_TOWER } from '../world/mapTypes.js'
-import { moveAndCollide } from './collision.js'
-import { groundHeightAt } from './ground.js'
+import { EYE_H, SPRINT_SPEED } from '../core/constants.js'
 import { HeadBob } from './headbob.js'
 import { CameraFx } from './cameraFx.js'
 import { isEditableFocused } from '../core/input.js'
@@ -22,45 +8,12 @@ const MAX_PITCH = Math.PI / 2 - 0.05
 // Thumb travel on a phone is far shorter than mouse travel, so touch look runs
 // hotter than the shared sensitivity setting (which still scales it).
 const TOUCH_LOOK_MULT = 2.2
-const STAMINA_DRAIN = 1 / 6 // empty after ~6s of sprint
-// Minimum fall speed (u/s) that counts as a landing worth a sound. Grounded
-// stair walking is glue-to-ground (never airborne), and GROUND_SNAP hides
-// sub-snap pops, so only real drops through slab holes reach this.
-const LAND_CUE_MIN = 3
-const STAMINA_REGEN = 1 / 9
 const BATTERY_DRAIN = 1 / 90 // ~90s of light
-const UINT32_MAX = 0xffffffff
-const HARD_VOID_PLANE_KEYS = Object.freeze(['deathYmm', 'family', 'id'])
-
 const _euler = new THREE.Euler(0, 0, 0, 'YXZ')
-const _fwd = new THREE.Vector3()
 const _right = new THREE.Vector3()
-const _wish = new THREE.Vector3()
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v))
-const approach = (v, target, maxDelta) => {
-  const d = target - v
-  if (Math.abs(d) <= maxDelta) return target
-  return v + Math.sign(d) * maxDelta
-}
-
-function exactHardVoidPlane(plane) {
-  if (plane === null || typeof plane !== 'object' || Array.isArray(plane)) {
-    return false
-  }
-  const keys = Object.keys(plane).sort()
-  return keys.length === HARD_VOID_PLANE_KEYS.length &&
-    keys.every((key, index) => key === HARD_VOID_PLANE_KEYS[index]) &&
-    Number.isInteger(plane.id) &&
-    plane.id >= 0 &&
-    plane.id <= UINT32_MAX &&
-    (plane.family === MAP_FAMILY_TOWER || plane.family === MAP_FAMILY_LATTICE) &&
-    Number.isInteger(plane.deathYmm)
-}
-
-// First-person controller: manual pointer-lock + mouse look (robust across
-// three.js versions), WASD with acceleration, sprint, and the player's physical
-// resources (stamina, flashlight battery).
+// Camera, input and flashlight. Explorer owns the spatial movement model.
 export class Controller {
   constructor(camera, dom, state) {
     this._disposed = false
@@ -72,16 +25,8 @@ export class Controller {
 
     this.pos = new THREE.Vector3(0, 0, 0) // feet position (y = ground height)
     this.vel = new THREE.Vector3()
-    // Vertical state (v8): the floor index selects which layer's walls collide
-    // and which lamps/minimap/streaming context apply. `pos.y` follows the
-    // ground (stairs are an analytic ramp); `vy` only runs while airborne.
-    this.floor = 0
     this.vy = 0
     this.grounded = true
-    this.onFloorChange = null // (floor:int) => void, wired by the Engine
-    this.onVoidDeath = null // ({id,family}) => void, wired by the Engine
-    this._hardVoidPlane = null
-    this._hardVoidDeathFired = false
     this.yaw = 0
     this.pitch = 0
     this.speed = 0
@@ -100,7 +45,6 @@ export class Controller {
     // Captured, not the FOV constant: the camera is the single source of truth,
     // and test cameras built with other fovs keep working.
     this._baseFov = camera.fov
-    this.flashlight = null // SpotLight, set by Engine
     this._prevPhase = 0
 
     this.onStep = null // footstep callback
@@ -223,10 +167,9 @@ export class Controller {
     this.onToggleFlashlight?.(this.state.flashlightOn)
   }
 
-  teleport(x, z, cy = 0, yaw = 0) {
-    this.pos.set(x, layerY(cy), z)
+  teleport(point, yaw = 0) {
+    this.pos.fromArray(point)
     this.vel.set(0, 0, 0)
-    this.floor = cy
     this.vy = 0
     this.grounded = true
     this.yaw = yaw
@@ -235,8 +178,6 @@ export class Controller {
     this.speedMul = 1
     this.sprinting = false
     this.resetCameraFx()
-    this._hardVoidPlane = null
-    this._hardVoidDeathFired = false
   }
 
   setBobEnabled(on) {
@@ -260,138 +201,6 @@ export class Controller {
     }
   }
 
-  // Physics sub-step (called several times per frame).
-  step(dt, cm) {
-    const k = this.keys
-    // Debug mode disables player input so WASD drives the debug UI / nothing.
-    const fz = this.inputEnabled
-      ? (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) -
-        (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0) +
-        this.move.z
-      : 0
-    const fx = this.inputEnabled
-      ? (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) -
-        (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0) +
-        this.move.x
-      : 0
-
-    _euler.set(0, this.yaw, 0)
-    _fwd.set(0, 0, -1).applyEuler(_euler)
-    _right.set(1, 0, 0).applyEuler(_euler)
-    _wish.set(0, 0, 0).addScaledVector(_fwd, fz).addScaledVector(_right, fx)
-    const moving = _wish.lengthSq() > 0
-    // Clamp to the unit circle instead of normalizing so analog (touch stick)
-    // deflection < 1 scales the speed; identical to normalize for keyboard.
-    const wl = _wish.length()
-    if (wl > 1) _wish.multiplyScalar(1 / wl)
-
-    const wantSprint =
-      (k.has('ShiftLeft') || k.has('ShiftRight') || this.sprintTouch) &&
-      this.state.stamina > 0.02 &&
-      moving
-    this.sprinting = wantSprint
-    // speedMul (<=1) is the enemy-proximity drag set by the Engine each frame.
-    const speed = (wantSprint ? SPRINT_SPEED : WALK_SPEED) * this.speedMul
-
-    // Stamina
-    if (wantSprint) this.state.stamina = Math.max(0, this.state.stamina - STAMINA_DRAIN * dt)
-    else this.state.stamina = Math.min(1, this.state.stamina + STAMINA_REGEN * dt)
-
-    const tx = _wish.x * speed
-    const tz = _wish.z * speed
-    const md = ACCEL * dt
-    this.vel.x = approach(this.vel.x, tx, md)
-    this.vel.z = approach(this.vel.z, tz, md)
-
-    const hit = moveAndCollide(cm, this.pos, this.vel.x * dt, this.vel.z * dt, this.floor)
-    if (hit.x) this.vel.x = 0
-    if (hit.z) this.vel.z = 0
-
-    // Vertical resolve (v8). Grounded movement is glue-to-ground: the stair
-    // ramp rises ~0.05u per substep, far inside GROUND_SNAP, so walking stairs
-    // is pure snap-follow. GROUND_SNAP bounds only the DROP that still counts
-    // as grounded (a bigger drop becomes a fall/land); upward the feet always
-    // snap onto the surface, and guard walls keep taller ledges out of reach.
-    // The gravity branch is a safety net for teleports/debug drops only: in
-    // normal play every hole edge is either guard-walled or opens onto the
-    // ramp top at the same height.
-    if (!this._hardVoidPlane && typeof cm?.hardVoidAt === 'function') {
-      const plane = cm.hardVoidAt(
-        worldToCell(this.pos.x),
-        worldToCell(this.pos.z),
-        this.floor
-      )
-      if (exactHardVoidPlane(plane)) {
-        // Copy the validated value. The loaded chunk may unload immediately
-        // after entry; no mutable adapter result can replace the authored plane.
-        this._hardVoidPlane = {
-          id: plane.id,
-          family: plane.family,
-          deathYmm: plane.deathYmm,
-        }
-      }
-    }
-
-    const wasAirborne = !this.grounded
-    const fallSpeed = -this.vy
-    if (this._hardVoidPlane) {
-      this.vy = Math.max(this.vy - GRAVITY * dt, -MAX_FALL_SPEED)
-      this.pos.y += this.vy * dt
-      this.grounded = false
-    } else {
-      const g = groundHeightAt(cm, this.pos.x, this.pos.z, this.floor)
-      if (this.pos.y <= g + GROUND_SNAP && this.vy <= 0) {
-        this.pos.y = g
-        this.vy = 0
-        this.grounded = true
-      } else {
-        this.vy = Math.max(this.vy - GRAVITY * dt, -MAX_FALL_SPEED)
-        this.pos.y += this.vy * dt
-        this.grounded = false
-        if (this.pos.y <= g) {
-          this.pos.y = g
-          this.vy = 0
-          this.grounded = true
-        }
-      }
-    }
-
-    // Floor handoff with hysteresis: flip mid-ramp, well clear of the two
-    // stamped edges the layers' rasters disagree on (see FLOOR_SWITCH_Y). The
-    // +-2.8 band means a flip needs 2.0u of vertical travel to flip back, so
-    // jitter at the threshold can never thrash the floor index.
-    const yRel = this.pos.y - layerY(this.floor)
-    if (yRel >= FLOOR_SWITCH_Y) this._setFloor(this.floor + 1)
-    else if (yRel <= -FLOOR_SWITCH_Y) this._setFloor(this.floor - 1)
-
-    // Landing cue: fired after the floor handoff so the listener reads the
-    // settled floor when it asks what surface the player just hit.
-    if (wasAirborne && this.grounded && fallSpeed > LAND_CUE_MIN) {
-      this.onLand?.(fallSpeed)
-      this.camFx.notifyLand(fallSpeed)
-    }
-
-    if (
-      this._hardVoidPlane &&
-      !this._hardVoidDeathFired &&
-      this.pos.y <= this._hardVoidPlane.deathYmm / 1000
-    ) {
-      this._hardVoidDeathFired = true
-      this.onVoidDeath?.({
-        id: this._hardVoidPlane.id,
-        family: this._hardVoidPlane.family,
-      })
-    }
-
-    this.speed = Math.hypot(this.vel.x, this.vel.z)
-  }
-
-  _setFloor(f) {
-    if (f === this.floor) return
-    this.floor = f
-    this.onFloorChange?.(f)
-  }
-
   // Per-frame: resources, camera transform, footsteps.
   applyFrame(dt) {
     // Flashlight battery
@@ -402,7 +211,6 @@ export class Controller {
         this.onToggleFlashlight?.(false)
       }
     }
-    if (this.flashlight) this.flashlight.intensity = this.state.flashlightOn ? 6 : 0
 
     // Head-bob + camera fx + camera
     const moving = this.speed > 0.4

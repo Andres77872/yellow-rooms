@@ -66,6 +66,7 @@ export class Space {
         group,
         bvh: new MeshBVH(geom),
         bounds: geom.boundingBox,
+        worldBox: group ? new Box3() : geom.boundingBox,
         finish,
         to: this.inverses[group],
         from: this.transforms[group],
@@ -73,6 +74,7 @@ export class Space {
     })
     this.fluids = this.bodies.filter((b) => b.kind === 'fluid')
     this.bodies = this.bodies.filter((b) => b.kind !== 'fluid')
+    this.movingBodies = this.bodies.filter(b => b.group)
     this.floors = this.bodies.filter((b) => b.kind === 'floor')
     this.set(data.cycle.initial)
   }
@@ -84,21 +86,25 @@ export class Space {
       if (spec.parent) this.transforms[i].premultiply(this.transforms[spec.parent])
       this.inverses[i].copy(this.transforms[i]).invert()
     }
+    for (const body of this.movingBodies) body.worldBox.copy(body.bounds).applyMatrix4(body.from)
   }
   support(p, step = PLAYER.step, depth = 1) {
     let y = -Infinity
     this.supportGroup = -1
+    this.supportFinish = undefined
     for (const body of this.floors) {
       ray.origin.copy(p).applyMatrix4(body.to)
       const { x, z } = ray.origin,
         { min, max } = body.bounds
-      if (x < min.x || x > max.x || z < min.z || z > max.z) continue
+      if (x < min.x || x > max.x || z < min.z || z > max.z ||
+          ray.origin.y + step < min.y || ray.origin.y - depth > max.y) continue
       ray.origin.y += step
       ray.direction.copy(down)
       const hit = body.bvh.raycastFirst(ray, DoubleSide, 0, step + depth)
       if (hit && p.y + step - hit.distance > y) {
         y = p.y + step - hit.distance
         this.supportGroup = body.group
+        this.supportFinish = body.finish?.[Math.floor(hit.face.a / 3)]
       }
     }
     return y
@@ -111,6 +117,7 @@ export class Space {
     if (Number.isFinite(y) || !this.data.fall) return y
     let best = -Infinity,
       group = -1,
+      finish,
       delta = Infinity
     for (const [x, z] of sole) {
       toe.set(p.x + x * agent.radius * 0.55, p.y, p.z + z * agent.radius * 0.55)
@@ -120,10 +127,16 @@ export class Space {
         delta = d
         best = candidate
         group = this.supportGroup
+        finish = this.supportFinish
       }
     }
     this.supportGroup = group
+    this.supportFinish = finish
     return best
+  }
+  groundMaterial(feet) {
+    this.footing(feet)
+    return this.data.finishes?.[this.supportFinish]?.mat
   }
   // Distance to a physical obstruction, including glass and railings. The
   // survey stops there even if the player can see through to the far side.
@@ -158,9 +171,9 @@ export class Space {
     }
     return found
   }
-  visible(a, b) {
+  visible(a, b, contact = false) {
     for (const body of this.bodies) {
-      if (body.kind === 'rail' || body.kind === 'glass' || body.kind === 'water') continue
+      if (body.kind === 'water' || (!contact && (body.kind === 'rail' || body.kind === 'glass'))) continue
       ray.origin.copy(a).applyMatrix4(body.to)
       ray.direction.copy(b).applyMatrix4(body.to).sub(ray.origin)
       const distance = ray.direction.length()
@@ -205,8 +218,12 @@ export class Space {
     }
     const r = agent.radius
     let deepest = 0
-    for (const body of this.bodies) {
-      if (onlyMoving && !body.group) continue
+    for (const body of onlyMoving ? this.movingBodies : this.bodies) {
+      // On tall maps dozens of independent shutters can be many storeys
+      // from the capsule. Reject those before transforming contact points.
+      const { min, max } = body.worldBox
+      if (p.y > max.y || p.y + height < min.y ||
+          p.x + r < min.x || p.x - r > max.x || p.z + r < min.z || p.z - r > max.z) continue
       // A carriage and the occupant on its floor undergo the same rigid
       // translation/yaw. Re-testing their unchanged local contact after an
       // inverse round trip can wedge the carriage at a tangency. Doors on
@@ -347,5 +364,6 @@ export class Space {
   dispose() {
     for (const body of [...this.bodies, ...this.fluids]) body.bvh.geometry.dispose()
     this.bodies.length = this.fluids.length = this.floors.length = 0
+    this.movingBodies.length = 0
   }
 }

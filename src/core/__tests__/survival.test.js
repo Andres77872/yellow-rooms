@@ -1,23 +1,20 @@
 import { describe, expect, it } from 'vitest'
 import {
-  PROXIMITY_SLOW_MAX,
-  PROXIMITY_SLOW_RADIUS,
   STARE_LIMIT_BASE,
   STARE_SANITY_DRAIN,
-} from '../../world/constants.js'
+} from '../../core/constants.js'
 import { GameState } from '../GameState.js'
 import {
   SANITY_RECOVER,
-  SANITY_SEEN_DRAIN,
   SANITY_TENSE_DRAIN,
-  proximitySpeedMul,
+  waterSpeed,
   stareLimit,
-  survivalGrade,
+  dangerGrain,
   updateSanity,
   updateStare,
 } from '../survival.js'
 
-const calm = { seen: false, tension: 0 }
+const calm = 0
 
 describe('stareLimit', () => {
   it('shrinks with level and never drops below one second', () => {
@@ -28,12 +25,12 @@ describe('stareLimit', () => {
 })
 
 describe('updateSanity', () => {
-  it('drains fastest while an enemy is seen, slower while merely tense', () => {
-    const seen = new GameState()
+  it('applies hazard damage once, replacing pressure from other roles', () => {
+    const hazard = new GameState()
     const tense = new GameState()
-    updateSanity(seen, 1, { seen: true, tension: 0 })
-    updateSanity(tense, 1, { seen: false, tension: 0.9 })
-    expect(seen.sanity).toBeCloseTo(1 - SANITY_SEEN_DRAIN)
+    updateSanity(hazard, 1, 0.9, 0.3)
+    updateSanity(tense, 1, 0.9)
+    expect(hazard.sanity).toBeCloseTo(0.7)
     expect(tense.sanity).toBeCloseTo(1 - SANITY_TENSE_DRAIN)
   })
 
@@ -44,7 +41,7 @@ describe('updateSanity', () => {
     expect(s.sanity).toBeCloseTo(0.5 + SANITY_RECOVER)
     updateSanity(s, 100, calm)
     expect(s.sanity).toBe(1)
-    updateSanity(s, 100, { seen: true, tension: 1 })
+    updateSanity(s, 100, 1)
     expect(s.sanity).toBe(0)
   })
 })
@@ -70,48 +67,30 @@ describe('updateStare', () => {
   })
 })
 
-describe('proximitySpeedMul', () => {
-  it('is 1 outside the radius and for dormant (Infinity/NaN) enemies', () => {
-    expect(proximitySpeedMul(PROXIMITY_SLOW_RADIUS)).toBe(1)
-    expect(proximitySpeedMul(Infinity)).toBe(1)
-    expect(proximitySpeedMul(NaN)).toBe(1)
+describe('waterSpeed', () => {
+  it('keeps the dry walking pace', () => {
+    expect(waterSpeed(0)).toBe(1)
+    expect(waterSpeed(-1)).toBe(1)
   })
 
-  it('ramps linearly to the maximum slow at point-blank', () => {
-    expect(proximitySpeedMul(0)).toBeCloseTo(1 - PROXIMITY_SLOW_MAX)
-    expect(proximitySpeedMul(PROXIMITY_SLOW_RADIUS / 2)).toBeCloseTo(1 - PROXIMITY_SLOW_MAX / 2)
-    expect(proximitySpeedMul(-1)).toBeCloseTo(1 - PROXIMITY_SLOW_MAX)
+  it('caps the slowdown in deep pools', () => {
+    expect(waterSpeed(0.5)).toBeCloseTo(0.585)
+    expect(waterSpeed(20)).toBeCloseTo(0.45)
   })
 })
 
-describe('survivalGrade', () => {
-  it('is clean on a calm full-sanity frame in danger mode', () => {
-    const fx = survivalGrade(new GameState(), 0, 'danger', 2)
-    expect(fx.grain).toBe(0)
-    expect(fx.vignette).toBeCloseTo(0.16)
-    expect(fx.aberration).toBeCloseTo(0.0008)
+describe('dangerGrain', () => {
+  it('keeps calm frames clear', () => {
+    expect(dangerGrain(0, 'danger', 'style')).toBe(0)
   })
-
-  it('caps distress independently of vignette and preserves the original style', () => {
-    const s = Object.assign(new GameState(), { sanity: 0.2, exposure: 2 })
-    const current = survivalGrade(s, 1, 'danger', 2)
-    const light = survivalGrade(s, 1, 'danger', 2, {}, 'light')
-    expect(light.grain).toBe(0.055)
-    expect(current.grain).toBeGreaterThan(light.grain)
-    expect(light.vignette).toBe(current.vignette)
-    expect(survivalGrade(s, 1, 'off', 2, {}, 'clean').grain).toBe(0)
+  it('caps distress independently from the original style', () => {
+    expect(dangerGrain(1, 'danger', 'style')).toBe(0.061)
+    expect(dangerGrain(1, 'danger', 'light')).toBe(0.055)
   })
-
-  it('keeps a grain floor in always mode and silences all grain when off', () => {
-    const s = new GameState()
-    s.sanity = 0
-    s.exposure = 10
-    expect(survivalGrade(new GameState(), 0, 'always', 2).grain).toBeCloseTo(0.022)
-    expect(survivalGrade(s, 1, 'off', 2).grain).toBe(0)
+  it('silences all grain when off', () => {
+    expect(dangerGrain(1, 'off', 'style')).toBe(0)
   })
-
-  it('reuses the output object', () => {
-    const out = {}
-    expect(survivalGrade(new GameState(), 0, 'danger', 2, out)).toBe(out)
+  it('can hold a steady grain floor', () => {
+    expect(dangerGrain(0, 'always', 'clean')).toBe(dangerGrain(1, 'always', 'clean'))
   })
 })

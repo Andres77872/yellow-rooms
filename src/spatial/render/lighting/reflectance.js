@@ -27,6 +27,7 @@ const finishes = {
   lemon: 0xecc645,
   marble: 0xc4bbb1,
   mirror: 0x383635,
+  silvered: 0x373b3e,
   mosaic: 0x9fc7ca,
   moss: 0x69745a,
   ochre: 0xb59759,
@@ -48,7 +49,18 @@ const finishes = {
   wallpaper: 0xd4b664,
   wood: 0xa97950,
 }
-const transmitting = new Set(['glass', 'pane', 'mesh', 'water', 'poolwater', 'skyhole', 'frost', 'litWindow'])
+const transmitting = new Set([
+  'glass',
+  'pane',
+  'mesh',
+  'grate',
+  'guard',
+  'water',
+  'poolwater',
+  'skyhole',
+  'frost',
+  'litWindow',
+])
 
 export function reflectance({ mat, tint }) {
   if (transmitting.has(mat)) return null

@@ -6,7 +6,6 @@ import { songFromScore } from '../music/song.js'
 import gymnopedie from '../music/scores/gymnopedie1.js'
 import { MusicPlayer } from '../music/MusicPlayer.js'
 import { SCORES } from '../music/scores/index.js'
-import { MAP_FAMILY_OFFICE, MAP_FAMILY_SEWER } from '../../world/mapTypes.js'
 
 const voice = (role) => lilyNotes(gymnopedie.voices.find((v) => v.role === role).ly)
 const at = (notes, start) => notes.filter((n) => Math.abs(n.start - start) < 1e-9).map((n) => n.pitch).sort((a, b) => a - b)
@@ -220,10 +219,10 @@ describe('layered PA music player', () => {
     music.setTension(1)
     expect(level.mock.calls.at(-1)[0]).toBeLessThan(calm * 0.2)
     const active = bus.created.filter((n) => n.onended)
-    await music.setFamily(MAP_FAMILY_SEWER)
+    await music.setFamily('sewer')
     for (const n of active) expect(n.stop).toHaveBeenLastCalledWith(0.1)
     const sewerLp = music._graph.lp.frequency.setTargetAtTime.mock.calls.at(-1)[0]
-    await music.setFamily(MAP_FAMILY_OFFICE)
+    await music.setFamily('office')
     expect(music._graph.lp.frequency.setTargetAtTime.mock.calls.at(-1)[0]).toBeGreaterThan(sewerLp)
     music.setVolume(0)
     expect(level.mock.calls.at(-1)[0]).toBe(0)

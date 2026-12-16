@@ -4,10 +4,12 @@ import { createHash } from 'node:crypto'
 import { parseArgs } from 'node:util'
 import { Vector3 } from 'three'
 import { generate } from '../src/spatial/generate.js'
+import { dimensions } from '../src/spatial/dimensions.js'
 import { worlds } from '../src/spatial/catalog.js'
 import { Space, HUNTER } from '../src/spatial/space.js'
 import { diversion } from '../src/spatial/diversion.js'
 import { Navigation } from '../src/spatial/navigation.js'
+import { partGeometry } from '../src/spatial/render/parts.js'
 
 const { values } = parseArgs({
   options: {
@@ -15,12 +17,15 @@ const { values } = parseArgs({
     start: { type: 'string', default: '0' },
     seeds: { type: 'string', default: '1' },
     level: { type: 'string', default: '1' },
+    size: { type: 'string' },
+    levels: { type: 'string' },
     hunter: { type: 'boolean' },
     standing: { type: 'boolean' },
     alternatives: { type: 'boolean' },
   },
 })
 const families = values.family?.split(',') ?? Object.keys(worlds)
+const layout = values.size || values.levels ? dimensions(values) : null
 const first = Number(values.start),
   count = Number(values.seeds),
   level = Number(values.level)
@@ -79,13 +84,19 @@ function describe(route) {
 }
 function audit(family, seed) {
   const t = performance.now()
-  const data = generate(family, seed, level)
+  const data = generate(family, seed, level, 0, layout)
   const shape = createHash('sha256')
   const a = vec(data.spawn.p),
     b = vec(data.exit.p)
   const space = new Space(data)
   const generated = performance.now() - t
   const result = { family, seed, level, variant: data.variant, errors: [], routes: [] }
+  if (layout) {
+    result.dimensions = data.dimensions
+    result.squareMetres = Math.round(data.area)
+    result.spawn = data.spawn.p
+    result.center = data.center
+  }
   let min = Infinity,
     max = -Infinity
   for (const { kind, position } of data.bodies) {
@@ -98,7 +109,12 @@ function audit(family, seed) {
   }
   result.signature = shape.digest('hex').slice(0, 16)
   result.relief = Number((max - min).toFixed(2))
-  result.triangles = data.batches.reduce((n, x) => n + x.position.length / 9, 0)
+  result.triangles = data.batches.reduce((n, x) => n + (x.index ? x.index.length / 3 : x.position.length / 9), 0)
+  for (const { form, matrices } of data.parts ?? []) {
+    const geometry = partGeometry(form)
+    result.triangles += (geometry.index.count / 3) * (matrices.length / 16)
+    geometry.dispose()
+  }
   result.lamps = data.lights.length
   result.props = data.props.length
   result.assets = new Set(data.props.map((p) => p.asset)).size

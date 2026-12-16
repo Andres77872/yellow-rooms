@@ -1,4 +1,4 @@
-// Instrumental variations for the classic and spatial catalogues. Only the
+// Instrumental variations for the spatial catalogue. Only the
 // short melodic cells come from these public-domain editions. The new parts,
 // orchestration, timing and countermelodies are written for the game.
 function edition(id, composer, work) {

@@ -41,28 +41,17 @@
 //             its GLB loads, or for good after a failed load: origin-centred,
 //             lifted by meshYOffset and scaled non-uniformly by the entity.
 //
-// FIT. GLB sets are fitted to the bind (rest) pose of the shipped GLBs and
-// keep >= 94% of each figure's vertices within r + 3 cm, with the radii grown
-// until the idle loop — the pose actually on screen while an entity stands
-// (render/enemyAnimator.js never shows the bind pose) — holds >= 0.87 at
-// every phase (64-phase minimum: Stalker .88, Pursuer .92, Husk .88). Other
-// clips, measured the same way (min / mean): Pursuer crawl .90 / .91; Stalker
-// walk .65 / .73 and run .47 / .50 (the stride and the reaching arms leave a
-// static table); Husk cornered .65 / .66 (arms raised over the face). Only
-// bone-attached capsules could follow those.
-//
-// Pursuer: a spider-limbed crawler whose four legs arch up to knees at
-// ~1.1 m and back down to the floor 0.5 m out. Three capsules cannot trace
-// eight thin limb segments, so they bound them as soft blobs instead: one
-// across the head, fore body and front leg pair, one per hind leg (which also
-// takes the rear body). Blob-sized radii (0.38-0.54 m) are the price of the
-// 90% vertex rule; its shadow and AO are a soft mass, not a spider.
+// The tables are fitted separately to each rig's rest pose, idle loop
+// and (for followers) gait. A segmented spine needs a different shadow
+// from a folded wing even when both actors have the same collision body.
 //
 // Packed record (two vec4 uniforms per capsule), world space:
 //   [ax, ay, az, r,  bx, by, bz, owner]
 // `owner` tags whose body a capsule belongs to (e.g. the enemy slot), so the
 // shader can skip a body's own capsules where that matters (self-shadowing,
 // the player's capsule vs the flashlight held in front of it).
+
+import fits from './enemyCapsules.json' with { type: 'json' }
 
 export const CAPSULES_PER_ENEMY_MAX = 3
 export const CAPSULE_RECORD = 8 // floats per packed capsule
@@ -87,39 +76,28 @@ function fallbackCapsule(radius, height, [sx, sy]) {
 
 // Fallback inputs mirror render/geometries.js (CapsuleGeometry radius,
 // middle-section height) and each entity constructor's mesh.scale (x = z, y).
-export const ENEMY_CAPSULES = Object.freeze({
-  // GLB 0.65 x 2.27 x 0.45 m: thin legs, a narrow chest with arms hanging at
-  // x = +-0.3 (the torso capsule takes them), the head pushed forward.
-  stalker: Object.freeze({
-    glb: table(
-      capsule([0, 0.92, 0.15], [0, 1.49, 0.15], 0.345), // chest + hanging arms
-      capsule([0, 0.09, 0.08], [0, 0.49, 0.03], 0.14), // both legs
-      capsule([0, 1.93, 0.18], [0, 2.17, 0.26], 0.095) // neck + head
-    ),
-    single: table(capsule([0, 0.32, 0.12], [0, 1.9, 0.22], 0.32)), // feet to crown
-    fallback: fallbackCapsule(0.42, 1.5, [1, 1.28]),
-  }),
-  // GLB 1.32 x 1.25 x 1.56 m: a low spine tube (tail to head) and four limbs.
-  pursuer: Object.freeze({
-    glb: table(
-      capsule([-0.26, 0.55, 0.47], [0.26, 0.55, 0.47], 0.54), // head, fore body, front legs
-      capsule([0.37, 0.4, -0.53], [0.3, 0.85, -0.35], 0.38), // left hind leg + rear body
-      capsule([-0.37, 0.4, -0.53], [-0.3, 0.85, -0.35], 0.38) // right hind leg + rear body
-    ),
-    single: table(capsule([0, 0.7, -0.2], [0, 0.7, 0.4], 0.55)), // the whole crouch, knees to feet
-    fallback: fallbackCapsule(0.6, 1.2, [1.2, 1]),
-  }),
-  // GLB 0.45 x 1.79 x 0.50 m: a small hunched figure, head bowed forward.
-  husk: Object.freeze({
-    glb: table(
-      capsule([0, 0.84, 0.145], [0, 1.34, 0.135], 0.22), // chest + arms
-      capsule([0, 0.08, 0.065], [0, 0.76, 0.095], 0.115), // both legs
-      capsule([0, 1.455, 0.29], [0, 1.65, 0.29], 0.125) // bowed head
-    ),
-    single: table(capsule([0, 0.25, 0.1], [0, 1.45, 0.22], 0.22)), // feet to brow
-    fallback: fallbackCapsule(0.38, 1.2, [0.9, 0.85]),
-  }),
-})
+const fallback = {
+  stalker: fallbackCapsule(0.42, 1.5, [1, 1.28]),
+  pursuer: fallbackCapsule(0.6, 1.2, [1.2, 1]),
+  husk: fallbackCapsule(0.38, 1.2, [0.9, 0.85]),
+}
+
+// Each row contains three full-quality segments and a standalone low-tier
+// fit. Each segment stores [ax, ay, az, bx, by, bz, radius] in model space.
+const expand = (row) => capsule(row.slice(0, 3), row.slice(3, 6), row[6])
+const byFamily = Object.create(null)
+for (const [family, models] of Object.entries(fits)) {
+  const sets = {}
+  for (const [kind, rows] of Object.entries(models)) {
+    sets[kind] = Object.freeze({
+      glb: table(...rows.slice(0, 3).map(expand)),
+      single: table(expand(rows[3])),
+      fallback: fallback[kind],
+    })
+  }
+  byFamily[family] = Object.freeze(sets)
+}
+export const ENEMY_CAPSULES = byFamily.office
 
 // Optional player body, relative to the player's FEET (not a mesh: the
 // engine offsets it by the controller position). The top stays below EYE_H
@@ -139,8 +117,8 @@ const EMPTY = table()
 // The result never holds more than perEnemy capsules, so the shader's
 // min(uCapN, uCapsulesPerEnemy) keeps all of it. An unknown kind yields no
 // capsules rather than throwing mid-frame. Returns a frozen shared table.
-export function capsuleSet(kind, modelState, perEnemy = CAPSULES_PER_ENEMY_MAX) {
-  const set = ENEMY_CAPSULES[kind]
+export function capsuleSet(kind, modelState, perEnemy = CAPSULES_PER_ENEMY_MAX, family = 'office') {
+  const set = (byFamily[family] ?? ENEMY_CAPSULES)[kind]
   if (!set || !(perEnemy >= 1)) return EMPTY
   if (modelState !== 'glb') return set.fallback
   return perEnemy >= set.glb.length ? set.glb : set.single

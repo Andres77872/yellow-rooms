@@ -8,6 +8,7 @@ import {
   box,
   column,
   lift,
+  local,
   mix,
   polar,
   sample,
@@ -19,6 +20,127 @@ import {
 } from '../shape.js'
 import { terrain } from '../terrain.js'
 import { model, switchbox, threshold } from '../kit.js'
+import { beam, collar, pin, plate } from '../stock.js'
+import { interiorWindow } from './glazing.js'
+
+// A municipal pace clock, legible from the far bank. The two hands
+// share a pivot. Every red second hand ticks backwards in perfect sync.
+function paceClock(b, centre, heading) {
+  const at = local(centre, heading)
+  const axis = dir(heading)
+  const dial = (angle, radius) => at(0.101, radius * Math.cos(angle), radius * Math.sin(angle))
+  collar(b, 'lapis', centre, axis, 0.694, 0.163, true)
+  collar(b, 'cream', at(0.081, 0, 0), axis, 0.618, 0.033)
+  for (let j = 0; j < 60; j++) {
+    const a = (TAU * j) / 60
+    pin(b, j % 15 ? 'lapis' : 'red', dial(a, 0.58), dial(a, j % 5 ? 0.534 : 0.447), j % 5 ? 0.009 : 0.022)
+  }
+  pin(b, 'lapis', at(0.116, 0, 0), at(0.116, -0.257, 0.224), 0.029)
+  collar(b, 'red', at(0.135, 0, 0), axis, 0.058, 0.099)
+  b.effect('paceClock', at(0.154, 0, 0), { heading })
+}
+
+// The elevated baths are watched from a second, inaccessible circulation
+// level. Recess each chord behind its own sill. Keep both edges of every
+// aqueduct open and leave some rooms entirely blind.
+function observation(b, { p, radius, passages, index }, roof) {
+  if (index % 3 === 2) return
+  const n = Math.ceil((TAU * radius) / 5.2)
+  const width = 2 * (radius - 0.54) * Math.tan(Math.PI / n) - 0.16
+  let clock = false
+  for (let j = 0; j < n; j++) {
+    const a = (TAU * j) / n
+    if (passages.some((q) => Math.cos(a - q.a) > Math.cos(q.half + Math.PI / n + 0.063))) continue
+    const h = a + Math.PI
+    const base = polar(p, a, radius - 0.41, roof - 2.94)
+    const at = local(base, h)
+    if (!clock) {
+      clock = true
+      paceClock(b, at(-0.19, 1.39, 0), h)
+      plate(b, 'trim', at(-0.363, 1.39, 0), 0.261, 0.94, 0.19, h)
+    } else {
+      if ((index + j) % 6 === 0) continue
+      plate(b, 'mosaic', at(-0.357, 1.5, 0), 0.709, 3.07, width + 0.24, h)
+      interiorWindow(b, base, h, width, true, j % 3)
+      plate(b, 'lapis', at(-0.022, 0.02, 0), 0.74, 0.163, width + 0.2, h)
+      for (const s of [-1, 1])
+        beam(
+          b,
+          'porcelain',
+          at(-0.36, -0.41, s * width * 0.403),
+          at(0.227, 0, s * width * 0.403),
+          0.13,
+          0.136,
+        )
+    }
+  }
+}
+
+// Vaults tie the irregular ring of columns together below the skylight.
+// The soffit, the two tiled cheeks and the cobalt inlays share vertices
+// along the arch. Leave a clear sight line over the entire bathing floor.
+function arcade(b, columns, roof, index) {
+  for (let i = 0; i < columns.length; i++) {
+    const p = columns[i],
+      q = columns[(i + 1) % columns.length]
+    const across = side(dir(angle(p, q)))
+    const spring = index % 2 ? 2.82 : 3.29
+    const crown = roof - (index % 2 ? 1.18 : 0.73)
+    const half = 0.248
+    const arch = sample(28, (f) => {
+      const t = (1 - Math.cos(Math.PI * f)) * 0.5
+      const height = mix(spring, crown, Math.sin(f * Math.PI))
+      return [lift(lerp(p, q, t), height), lift(lerp(p, q, t), roof + 1.33)]
+    })
+    for (const s of [-1, 1]) {
+      const cheek = arch.map((pair) => pair.map((v) => add(v, across, half * s)))
+      strip(b, 'porcelain', cheek, 'detail')
+      if ((i + index) % 3 !== 1)
+        tube(
+          b,
+          'lapis',
+          cheek.map(([v]) => lift(v, 0.083)),
+          0.041,
+          7,
+        )
+    }
+    strip(
+      b,
+      'mosaic',
+      arch.map(([v]) => [add(v, across, -half), add(v, across, half)]),
+      'detail',
+    )
+    if ((index + i) % 3 === 1) {
+      const lamp = lift(arch[14][0], -0.36)
+      pin(b, 'trim', lift(lamp, 0.36), lamp, 0.029)
+      collar(b, 'lapis', lamp, [0, 1, 0], 0.26, 0.128)
+      b.lamp(lift(lamp, -0.207), 0xa5f1f6, 21, 8, { cue: 'water', down: 0.87, size: 0.21 }, () =>
+        column(b, 'cold', lift(lamp, -0.148), 0.206, 0.101, 18, 'detail'),
+      )
+    }
+  }
+}
+
+function skimmer(b, p, radius) {
+  const edge = (t, r, y = 0.011) => polar(p, TAU * t, radius * 0.868 + r, y)
+  const channel = sample(184, (t) => [edge(t, -0.112), edge(t, 0.112)])
+  strip(b, 'lapis', channel, 'detail')
+  for (const s of [-1, 1])
+    tube(
+      b,
+      'porcelain',
+      channel.map((pair) => pair[s > 0 ? 1 : 0]),
+      0.024,
+      6,
+      'detail',
+      false,
+    )
+  const n = Math.ceil((radius * TAU * 0.868) / 0.08)
+  b.relief(26, () => {
+    for (let j = 0; j < n; j++)
+      plate(b, 'porcelain', edge(j / n, 0, 0.019), 0.212, 0.018, j % 12 ? 0.052 : 0.072, (TAU * j) / n)
+  })
+}
 
 function ladder(b, p, a) {
   const bars = []
@@ -53,8 +175,37 @@ function funnel(b, p, r, roof) {
     })
   })
   skin(b, 'porcelain', rings)
-  const belt = sample(30, (t) => polar(p, t * TAU, r * 0.952, 0.16))
+  // Intersect a horizontal course with the actual column. The foot
+  // flares and the crown height varies with azimuth under a sloping roof.
+  const course = (y) => rings[0].map((_, i) => {
+    const j = rings.findIndex(row => row[i][1] >= y)
+    const lo = rings[j - 1][i], hi = rings[j][i]
+    return lerp(lo, hi, (y - lo[1]) / (hi[1] - lo[1]))
+  })
+  const belt = course(0.16)
   tube(b, 'lapis', belt, 0.036, 5)
+  // Two cobalt courses follow the flared capital, even where the ceiling
+  // slopes far enough that a horizontal ring would float off the column.
+  for (const j of [6, 10]) {
+    const pairs = rings[j].map((v, i) => {
+      const w = rings[j + 1][i]
+      const q = lerp(v, w, (j === 6 ? 0.037 : 0.122) / dist(v, w))
+      return [v, q].map(point => polar(point, TAU * i / 30, 0.007))
+    })
+    strip(b, 'lapis', pairs, 'detail')
+  }
+  const a = angle(p, [0, 0, p[2]])
+  for (let j = 0; j < 9; j++) {
+    const y = 0.36 + j * 0.12
+    const f = (j % 4 === 0 ? 0.26 : 0.137) / r
+    const row = course(y)
+    const path = sample(5, t => {
+      const u = (((a + (t - 0.5) * f) / TAU + 1) % 1) * 30
+      const i = Math.floor(u)
+      return lerp(row[i], row[i + 1], u - i)
+    })
+    tube(b, 'lapis', path, 0.017, 6)
+  }
 }
 
 function cascade(b, cx, z, y, range) {
@@ -114,6 +265,30 @@ function aqueduct(b, start, end, r, service = false) {
   })
   for (const j of [-1, 1]) {
     const band = rows.map(({ p, w }) => add(p, s, w * j))
+    // A narrow overflow channel under each handrail. Cut the drain into
+    // short sections so every slot follows the cross section of the bend.
+    const track = (p, t, y) => add(lift(p, y), s, -j * t)
+    strip(b, 'lapis', band.map((v) => [track(v, 0.054, 0.01), track(v, 0.231, 0.01)]), 'detail')
+    for (let i = 1; i < band.length; i++) {
+      const foot = band[i]
+      if (i % 3 === 0 || i === 1 || i === band.length - 1) {
+        pin(b, 'trim', track(foot, -0.011, 0.641), track(foot, 0.081, 0.83), 0.029)
+        pin(b, 'trim', track(foot, -0.019, 0.641), track(foot, 0.029, 0.641), 0.086)
+      }
+      if (i % 7 === 0) {
+        plate(b, 'trim', track(foot, 0.016, 0.392), 0.39, 0.189, 0.047, a, false)
+        for (let n = 0; n < 4; n++)
+          plate(b, 'lapis', track(foot, 0.043, 0.334 + 0.039 * n), 0.34, 0.019, 0.013, a, false)
+      }
+      b.relief(20, () => {
+        const prev = band[i - 1]
+        const steps = Math.max(1, Math.ceil(dist(foot, prev) / 0.092))
+        for (let n = 0; n < steps; n++) {
+          const v = lerp(prev, foot, n / steps)
+          plate(b, 'porcelain', track(v, 0.142, 0.017), 0.061, 0.017, 0.184, a)
+        }
+      })
+    }
     strip(
       b,
       'porcelain',
@@ -153,6 +328,21 @@ function aqueduct(b, start, end, r, service = false) {
     b.lamp(lift(p, h * 0.68), service ? 0x68c5dd : 0xf2fcff, w > 4 ? 47 : 18, 11)
     if (w < 3.42) tube(b, 'lapis', curve, 0.058, 8)
     else b.effect('shaft', lift(p, h * 0.88), { height: h * 0.88, radius: 1.49 })
+  }
+  for (let i = 1; i < rows.length; i += 7) {
+    const { curve, p, h } = rows[i]
+    // Ribbed light wells, open at the centre. Keep mouldings out of
+    // the playable cross section where the roof descends at the walls.
+    const rib = curve.map(q => lift(lerp(q, lift(p, h * 0.45), 0.014), -0.041))
+    tube(b, 'mosaic', rib, 0.084, 10)
+    if (i % 14 === 1)
+      tube(b, 'lapis', rib.map(q => lift(q, -0.072)), 0.026, 7)
+    for (const j of [0, 24]) {
+      const v = rib[j]
+      const base = [v[0], p[1], v[2]]
+      pin(b, 'porcelain', base, v, 0.084)
+      collar(b, 'lapis', lift(base, 0.27), [0, 1, 0], 0.097, 0.119)
+    }
   }
   for (let i = 7; i < rows.length - 7; i += 8) {
     const { p, w, h } = rows[i],
@@ -218,6 +408,7 @@ function basin(b, v, r) {
   const song = r.int(2, 5)
   const depth = r.range(1.38, 1.78)
   const roof = r.range(5.38, 7.61)
+  observation(b, v, roof)
   const shore = (a, t) => t + (1 - t) * t * 0.34 * Math.cos(song * a + phase)
   const bed = sample(22, (t) =>
     sample(n, (f) => {
@@ -231,10 +422,19 @@ function basin(b, v, r) {
   // The outer rim is perfectly level to meet the aqueduct. The upper
   // wall bows inwards into a lantern and is interrupted at every portal.
   const rim = bed.at(-1)
+  skimmer(b, p, R)
   const ceiling = sample(14, (t) =>
     sample(n, (f) => point(f * TAU, 1 - t * 0.81, roof + t * 1.23 + 0.54 * Math.sin(f * TAU * song) * t)),
   )
   skin(b, 'porcelain', ceiling)
+  const lantern = ceiling.at(-1)
+  tube(b, 'lapis', lantern, 0.092, 8)
+  const apex = lift(p, roof + 1.55)
+  for (let j = 0; j < n; j += 4) {
+    beam(b, 'trim', apex, lantern[j], 0.063, 0.107, false)
+    if (j % 8 === 0)
+      tube(b, 'mosaic', ceiling.map(row => lift(row[j], -0.04)), 0.119, 8)
+  }
   const windowLight = b.lamp(lift(p, roof - 0.06), 0xbff6ff, 172, 21, {
     cue: 'water',
     down: 0.76,
@@ -266,9 +466,11 @@ function basin(b, v, r) {
     reveal(b, row, rimOf(axis - half), rimOf(axis + half), p[1] + roof + 0.57)
   }
   const w = 7 + (index % 5)
+  const columns = []
   for (let j = 0; j < w; j++) {
     const a = (TAU * j) / w + phase
     const q = point(a, r.range(0.34, 0.58))
+    columns.push(q)
     const foot = lift(q, -depth - 0.05)
     const rings = sample(9, (t) =>
       sample(20, (u) => polar(foot, u * TAU, 0.55 + Math.pow(t, 6) * 2.09, t * (roof + depth + 1.39))),
@@ -281,9 +483,17 @@ function basin(b, v, r) {
       0.031,
       6,
     )
-    if (j % 2 === 0) b.lamp(lift(q, 2.08), 0x75ccf5, 21, 9, { cue: 'water', size: 0.21, pattern: 3 })
+    if (j % 2 === 0) {
+      const base = polar(q, a + Math.PI, 0.558, 1.954)
+      const axis = dir(a + Math.PI)
+      collar(b, 'trim', base, axis, 0.217, 0.102)
+      b.lamp(polar(q, a + Math.PI, 0.85, 1.962), 0x75ccf5, 15, 8,
+        { cue: 'water', size: 0.149, pattern: 3, direction: axis, cutoff: 0.134 }, () =>
+          box(b, 'cold', lift(add(base, axis, 0.067), -0.086), 0.037, 0.176, 0.234, a, 'detail'))
+    }
     if (
       !passages.some(({ a: c }) => Math.cos(a - c) > 0.85) &&
+      (v.exitAngle === undefined || Math.cos(a - v.exitAngle) < 0.91) &&
       (v.name !== 'Diving hall' || Math.sin(a) < 0.91)
     ) {
       const seat = point(a, 0.899)
@@ -292,9 +502,12 @@ function basin(b, v, r) {
       else model(b, 'props/wash-station', seat, a + Math.PI / 2, 1.48, 1.69, 0.89)
     }
   }
+  if (index % 4 !== 1) arcade(b, columns, roof, index)
   for (const a of [phase, phase + Math.PI]) {
     b.prop('props/pool-ladder', point(a, 0.747, -1.31), a + Math.PI / 2, 1.14)
     const clip = point(a, 0.77, 0.68)
+    pin(b, 'trim', point(a, 0.77, -0.31), clip, 0.053)
+    collar(b, 'trim', point(a, 0.77, 0.019), [0, 1, 0], 0.157, 0.056)
     b.prop('props/water-tap', clip, a + Math.PI / 2, 0.82)
   }
   // Clocks, discharge heads and the waterline are tied to the local pool,
@@ -310,6 +523,8 @@ function basin(b, v, r) {
     b.effect('drips', head, { width: 0.46, height: roof + 0.12 })
   } else if (index % 3 === 0) {
     const guide = sample(35, (t) => point(pipe, (t - 0.5) * 1.87, 3.37 - 3.94 * t * (1 - t)))
+    for (const anchor of [guide[0], guide.at(-1)])
+      pin(b, 'trim', anchor, lift(anchor, roof - 2.9), 0.034)
     tube(b, 'trim', guide, 0.019, 5)
     for (let j = 1; j < guide.length - 1; j += 2) {
       b.tri(
@@ -331,6 +546,7 @@ function basin(b, v, r) {
     }
   }
   const wl = p[1] - 1.7
+  b.effect('vapour', lift(p, -1.28), { radius: R * 0.85, height: 0.98, rise: b.data.tide.rise, density: 0.113 })
   b.data.tide.ponds.push({ x: p[0], z: p[2], radius: R, low: wl })
   b.motion({ joint: 'baths', delta: [0, b.data.tide.rise, 0], water: true }, () => {
     if (index % 3 === 1) b.effect('foam', point(pipe, 0.23, -1.7))
@@ -346,15 +562,17 @@ function basin(b, v, r) {
 }
 
 function terraces(b, at, length, r) {
+  const levels = b.plan?.levels ?? 5
+  const spread = 1 + 0.14 * b.sizeStep
   const basins = []
   const pad = (name, x, y, z, radius) => {
-    const v = { p: [x, y, z - length], name, index: basins.length, radius, passages: [] }
+    const v = { p: [x * spread, y, (z + 42) * spread - 42 - length], name, index: basins.length, radius, passages: [] }
     basins.push(v)
     return v
   }
   const inlet = pad('Foot baths', r.range(-3, 3), 0.31, -42, r.range(15, 19))
   const end = pad('Sun bath', r.range(-10, 10), 9.87, -144, 20.18)
-  const high = pad('Diving hall', r.range(-4, 4), 19.62, -42, 15.41)
+  let high = levels >= 5 ? pad('Diving hall', r.range(-4, 4), 19.62, -42, 15.41) : end
   const connect = (a, c, small = false) => {
     const f = angle(a.p, c.p),
       g = f + Math.PI
@@ -366,8 +584,8 @@ function terraces(b, at, length, r) {
   b.storey('Bathhouse', 0.32)
   b.storey('Training pools', 4.87)
   b.storey('Sun bath', 9.87)
-  b.storey('Upper pools', 14.88)
-  b.storey('Diving hall', 19.62)
+  if (levels >= 4) b.storey('Upper pools', 14.88)
+  if (levels >= 5) b.storey('Diving hall', 19.62)
   const diversion = r.pick([-1, 1])
   const skipSide = r.chance(0.48)
   for (const s of [-1, 1]) {
@@ -378,19 +596,27 @@ function terraces(b, at, length, r) {
       r.range(-77, -64),
       r.range(12.84, 18.67),
     )
-    const c = pad(
+    const c = levels >= 4 ? pad(
       s > 0 ? 'Quiet pool' : 'Hydrotherapy',
       s * r.range(61, 78),
       r.range(13.14, 15.84),
       r.range(-139, -124),
       r.range(13.65, 16.11),
-    )
+    ) : null
     const from = at(s * 7.25, -length + 0.36)
     const theta = Math.PI / 2 - s * 0.45
     const [head, last] = aqueduct(b, from, polar(inlet.p, theta, inlet.radius - 0.92), r, true)
     inlet.passages.push({ row: last, a: theta, half: 2.41 / inlet.radius })
     reveal(b, head, at(s * 5.41, -length), at(s * 9.16, -length), 10)
     connect(inlet, a)
+    if (levels < 5) {
+      connect(a, end, s < 0)
+      if (c) {
+        connect(end, c)
+        if (s === diversion) high = c
+      }
+      continue
+    }
     const jet = pad(
       s === diversion ? 'Scalding baths' : 'Plunge',
       s * r.range(92, 108),
@@ -413,16 +639,33 @@ function terraces(b, at, length, r) {
     }
     connect(end, c, s > 0)
   }
+  // Fold the upper aqueduct into a helix. Five landings per turn
+  // leave clearance for a vaulted roof and the pool bottom above it.
+  for (let k = 5; k < levels; k++) {
+    // Leave through the old south exit. The north half of the diving
+    // hall already has portals to the two original aqueducts.
+    const a = -Math.PI * 0.5 + diversion * (k - 4) * TAU / 5
+    const radius = r.range(49.3, 53.1)
+    const y = 19.62 + (k - 4) * 5.18
+    const name = k === levels - 1 ? 'High dive' : 'Thermal baths ' + (k + 1)
+    const next = pad(name, radius * Math.cos(a), y, 9 + radius * Math.sin(a), r.range(13.6, 16.2))
+    b.storey(name, y)
+    connect(high, next, k % 3 === 0)
+    high = next
+  }
+  const facing = levels === 5 ? Math.PI / 2 :
+    high.passages.length === 1 ? high.passages[0].a + Math.PI : -Math.PI / 2
+  high.exitAngle = facing
   for (const v of basins) basin(b, v, r)
-  const q = polar(high.p, Math.PI / 2, high.radius - 1.37)
+  const q = polar(high.p, facing, high.radius - 1.37)
   b.prop('props/noren', lift(q, 2.51), Math.PI, 1.36)
-  threshold(b, q, -Math.PI / 2, 'lapis')
+  threshold(b, q, facing - Math.PI, 'lapis')
 }
 
 export function poolrooms(b) {
   const r = b.random('baths'),
     width = r.range(15.43, 19.4),
-    length = r.pick([28, 35, 42])
+    length = r.pick([28, 35, 42]) + 5 * b.sizeStep
   const phase = r.range(0, TAU),
     count = r.int(5, 8)
   const wave = (z) => 2.71 * Math.sin(0.181 * z + phase) + 0.81 * Math.cos(0.55 * z)
@@ -526,6 +769,7 @@ export function poolrooms(b) {
         6,
       )
     b.effect('shaft', [x, top, z], { height: top + 1.34, radius: 1.05 })
+    b.effect('vapour', [x, -1.05, z], { radius: 6.7, height: 1.18, rise: b.data.tide.rise, density: 0.079 })
   }
   skin(b, (i, j) => (openings.has(i * 55 + j) ? false : 'porcelain'), ceiling)
   for (const s of [-1, 1]) {
@@ -565,6 +809,19 @@ export function poolrooms(b) {
   switchbox(b, add(switchAt, [-0.39, 1.11, 0]), Math.PI, 'Operate pool drain')
   b.sign(add(switchAt, [-0.338, 1.37, 0]), Math.PI, 0.56, 'DRAIN', '', 'blue')
   model(b, 'pool/lifeguard_chair', at(ix - 3, iz - 1.07), Math.PI, 0.91, 2.07, 1.28)
+  const z = iz - 6.8
+  // The vault undulates with the seed. Hang in the highest part of the
+  // cross-section and drive each hanger into its own ceiling sample.
+  const x = [-4, -2, 0, 2, 4].reduce((a, c) => roof(a, z) > roof(c, z) ? a : c)
+  const y = Math.min(3.97, roof(x, z) - 1.05)
+  if (y > 3.19) {
+    const q = [x, y, z]
+    for (const s of [-1, 1]) {
+      const u = x + s * 0.35
+      pin(b, 'trim', [u, y + 0.53, z], [u, roof(u, z) + 0.11, z], 0.039)
+    }
+    paceClock(b, q, Math.PI / 2)
+  }
   model(b, 'pool/lost_bin', at(-10.81, -length + 4.6), 0.22, 1.28, 0.96, 0.78)
   model(b, 'props/wash-station', at(-9.17, length - 2.16), Math.PI, 1.25, 1.48, 1.16)
   b.motion({ delta: [0, b.data.tide.rise, 0], water: true }, () => {

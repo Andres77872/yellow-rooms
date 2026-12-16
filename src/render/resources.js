@@ -21,9 +21,6 @@ export function textureBytes(tex, width = tex.image?.width, height = tex.image?.
   return pixels * layers * pixel
 }
 
-// One id per logical allocation. Never keep targets alive for diagnostics.
-const ids = new WeakMap()
-let nextId = 1
 export function geometryBytes(root) {
   const seen = new Set()
   const result = { attributes: 0, indices: 0, instances: 0 }
@@ -43,80 +40,35 @@ export function geometryBytes(root) {
   return { ...result, bytes: result.attributes + result.indices + result.instances }
 }
 
-export class TargetHistory {
-  constructor() {
-    this.last = new Map()
-    this.changes = []
-  }
-  observe(estimate, frame) {
-    const next = new Map()
-    const emit = event => {
-      if (this.changes.length === 256) this.changes.shift()
-      this.changes.push({ frame, ...event })
-    }
-    for (const target of estimate.allocations) {
-      const previous = this.last.get(target.id)
-      next.set(target.id, target)
-      if (!previous || previous.width !== target.width || previous.height !== target.height) {
-        emit({ change: previous ? 'resize' : 'firstSeen', name: target.name, id: target.id, bytes: target.bytes })
+
+// Called on demand by the inspector. Count shared attachments once, without
+// traversing the renderer, DOM, scene graph or large typed arrays.
+export function viewBytes(view) {
+  if (!view) return null
+  const geometry = geometryBytes(view.scene).bytes
+  const seen = new Set()
+  let textures = 0, targets = 0
+  function inspect(item, depth = 0) {
+    if (!item || typeof item !== 'object' || seen.has(item) || depth > 6 ||
+        ArrayBuffer.isView(item) || item.isObject3D || item.isWebGLRenderer) return
+    seen.add(item)
+    if (item.isTexture) {
+      textures += textureBytes(item)
+    } else if (item.isRenderTarget) {
+      targets++
+      for (const tex of item.textures) inspect(tex)
+      if (item.depthTexture) inspect(item.depthTexture)
+      else if (item.depthBuffer) textures += item.width * item.height * 4
+    } else if (Array.isArray(item) || item instanceof Set || item instanceof Map) {
+      if ((item.length ?? item.size) <= 256) for (const v of item.values()) inspect(v, depth + 1)
+    } else if (!item.isMaterial && !item.isBufferGeometry) {
+      for (const [key, child] of Object.entries(item)) {
+        if (!['renderer', 'space', 'data', 'scene', 'lights', 'bodies', 'motions', 'groups'].includes(key))
+          inspect(child, depth + 1)
       }
     }
-    for (const [id, target] of this.last) {
-      if (!next.has(id)) emit({ change: 'retired', name: target.name, id })
-    }
-    this.last = next
   }
-}
-
-export function resourceEstimate(d, art = []) {
-  const seen = new Set()
-  const targets = {}
-  const allocations = []
-  const byTarget = new Map()
-  const visit = (name, rt) => {
-    if (Array.isArray(rt)) {
-      rt.forEach((item, i) => visit(name + i, item))
-      return
-    }
-    if (!rt?.isRenderTarget) return
-    if (seen.has(rt)) {
-      byTarget.get(rt).aliases.push(name)
-      return
-    }
-    seen.add(rt)
-    const pixels = rt.width * rt.height
-    const color = rt.textures.reduce((sum, t) => sum + textureBytes(t, rt.width, rt.height), 0)
-    targets[name] = color + (rt.depthBuffer ? 4 * pixels : 0)
-    if (!ids.has(rt)) ids.set(rt, nextId++)
-    const record = { name, id: ids.get(rt), aliases: [], width: rt.width, height: rt.height,
-      depth: !!rt.depthBuffer, bytes: targets[name], attachments: rt.textures.map(t => ({
-        format: t.format, type: t.type, layers: t.image?.depth ?? 1, mipmaps: t.generateMipmaps,
-      })) }
-    byTarget.set(rt, record)
-    allocations.push(record)
-  }
-  for (const key of Object.keys(d)) if (key.endsWith('RT') || key === 'gBuffer') visit(key, d[key])
-  visit('flash', d.flashShadow?.target)
-  for (const key of ['meterRT', 'reduceRTs', 'adaptRTs']) visit(key, d.exposure?.[key])
-  for (const key of ['snapRTs', 'histRTs', 'filterRTs']) visit(key, d.pathTraceHook?.[key])
-  const sum = values => values.reduce((a, b) => a + b, 0)
-  const targetBytes = sum(Object.values(targets))
-  const gridBytes = sum(Object.values(d.grid?.textures ?? {}).map(t => textureBytes(t)))
-  const artBytes = sum([...new Set(art)].map(t => textureBytes(t)))
-  return { allocations, targets, targetBytes, gridBytes, artBytes, estimatedBytes: targetBytes + gridBytes + artBytes }
-}
-
-// Apply on the next world bind. Preserve sign resolution independently of
-// floor/wall resolution. Keep active bindings alive even with multiple owners.
-export function artBudget(touch, memoryGB, preset, surfaces = 'auto', signs = 'auto') {
-  // Use the lower automatic budget for touch devices or low reported
-  // memory. The two explicit overrides remain independent.
-  const constrained = memoryGB > 0 ? memoryGB <= 4 : touch
-  const lean = constrained || preset === 'low'
-  const compact = (setting, fallback) => setting === 'low' || (setting !== 'high' && fallback)
-  return {
-    size: compact(surfaces, lean || touch) ? 256 : 512,
-    decalSize: compact(signs, constrained || touch) ? 1024 : 2048,
-    capacity: lean || touch ? 1 : 2,
-  }
+  for (const feature of [view.finish, view.lamps, view.sun, view.water, view.mirrors, view.surfaces.loaded])
+    inspect(feature)
+  return { geometry, textures, targets, bytes: geometry + textures }
 }

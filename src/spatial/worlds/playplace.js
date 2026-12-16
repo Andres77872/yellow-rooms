@@ -17,8 +17,132 @@ import {
   tube,
 } from '../shape.js'
 import { model, switchbox, threshold } from '../kit.js'
+import { fabric } from '../fabric.js'
+import { beam, collar, globe, pin, plate } from '../stock.js'
 
 const pads = ['foam', 'candy', 'lemon', 'blue']
+const colours = [0xd84135, 0xf1ad29, 0x438caa, 0xede8cf, 0x298164]
+
+function bunting(b, p, q, drop) {
+  const length = Math.hypot(q[0] - p[0], q[2] - p[2])
+  const n = Math.ceil(length / 0.684)
+  const cord = sample(n, (t) => lift(lerp(p, q, t), -4 * t * (1 - t) * drop))
+  tube(b, 'rope', cord, 0.019, 6)
+  for (let i = 0; i < n; i++) {
+    if (i % 17 === 11) continue
+    const a = cord[i],
+      z = cord[i + 1]
+    b.tint(colours[i % 5], () =>
+      fabric(b, 'unbound', 5, 1, (t, u) => {
+        const f = 0.5 + (u - 0.5) * 0.87 * (1 - t * 0.992)
+        return lift(lerp(a, z, f), -0.613 * t)
+      }),
+    )
+  }
+}
+
+// The bright entrance arch is repeated on the far wall. Its aperture is
+// the cross section of the real slide. No part dips inside the skin.
+function sunArch(b, p, row, heading) {
+  const front = dir(heading)
+  const sideAxis = side(front)
+  const middle = lift(p, 0.86)
+  const band = (factor) => row.map((v) => lerp(middle, v, factor))
+  const outer = band(1.32)
+  strip(
+    b,
+    'candy',
+    row.map((v, i) => [v, outer[i]]),
+    'detail',
+  )
+  for (const [factor, mat] of [
+    [1.01, 'lemon'],
+    [1.29, 'blue'],
+  ])
+    tube(b, mat, band(factor), 0.093, 12)
+  for (let j = 2; j < outer.length - 2; j++) {
+    const inner = lerp(middle, outer[j], 0.89)
+    globe(b, j % 2 ? 'paint' : 'lemon', add(inner, front, 0.032), 0.156, 0.156, 0.156)
+    const tip = lerp(middle, outer[j], j % 2 ? 1.23 : 1.36)
+    beam(b, j % 2 ? 'lemon' : 'candy', outer[j], tip, 0.144, 0.152, false)
+    globe(b, 'lemon', tip, 0.171, 0.171, 0.171)
+  }
+  for (const s of [-1, 1]) {
+    const centre = add(lift(p, 2.37), sideAxis, 0.657 * s)
+    globe(b, 'paint', centre, 0.711, 0.821, 0.57, heading + Math.PI / 2)
+    const eye = add(add(centre, front, 0.239), sideAxis, -s * 0.038)
+    globe(b, 'black', eye, 0.312, 0.39, 0.151, heading + Math.PI / 2)
+    globe(b, 'paint', add(lift(eye, 0.07), front, 0.076), 0.043, 0.081, 0.05, heading)
+    const foot = outer[s < 0 ? 0 : outer.length - 1]
+    pin(b, 'blue', [foot[0], p[1] - 0.107, foot[2]], lift(foot, 0.226), 0.153)
+  }
+}
+
+function partyRoof(b, half, start, end, roof) {
+  const n = Math.ceil((end - start) / 7.73)
+  const station = (i) => mix(start, end, (i + 0.5) / n)
+  for (const s of [-1, 1]) {
+    const x = s * 0.37 * half
+    pin(b, 'trim', [x, roof - 0.55, start], [x, roof - 0.55, end], 0.198)
+    for (let i = 0; i < n; i++) {
+      const z = station(i)
+      collar(b, 'lemon', [x, roof - 0.55, z], [0, 0, 1], 0.247, 0.139)
+      pin(b, 'trim', [x, roof, z], [x, roof - 1.126, z], 0.066)
+      collar(b, 'blue', [x, roof - 1.23, z], [0, 1, 0], 0.41, 0.26)
+      const shade = [x, roof - 1.489, z]
+      b.lamp(
+        shade,
+        (i + s) % 3 ? 0xffdeae : 0x91d3ff,
+        63,
+        16,
+        { down: 0.88, size: 0.32, cue: 'chase', order: i * 0.64 + s },
+        () => column(b, 'bulb', lift(shade, 0.062), 0.361, 0.121, 14, 'detail'),
+      )
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    const z = station(i)
+    const chord = (x, dy) => [x, roof - dy, z]
+    plate(b, 'trim', chord(0, 0.089), half * 2, 0.177, 0.156)
+    plate(b, 'green', chord(0, 0.939), half * 2, 0.208, 0.216)
+    for (let k = -18; k < 18; k++)
+      beam(
+        b,
+        'trim',
+        chord((k * half) / 18, k % 2 ? 0.94 : 0.09),
+        chord(((k + 1) * half) / 18, k % 2 ? 0.09 : 0.94),
+        0.087,
+        0.082,
+        false,
+      )
+    if (i % 2) continue
+    for (const s of [-1, 1]) bunting(b, chord(0, 1.012), chord(s * half, 1.012), 1.01 + 0.23 * s)
+  }
+}
+
+function birthday(b, p, i) {
+  const at = (x, y, z) => add(p, [x, 0.67 + y, z])
+  // Each table is set but nobody has cut the cake. The last row has
+  // the same candles, blown out.
+  for (let j = -1; j <= 1; j++)
+    for (const s of [-1, 1]) {
+      const q = at(j * 0.72 - 0.062, 0.009, s * 0.414)
+      collar(b, 'cream', q, [0, 1, 0], 0.139, 0.019)
+      collar(b, pads[i % 4], lift(q, 0.011), [0, 1, 0], 0.104, 0.013)
+      plate(b, 'paint', at(j * 0.72 + 0.161, 0.004, s * 0.27), 0.106, 0.009, 0.145, 0.18, false)
+    }
+  const cake = at(0.016, 0.013, 0)
+  collar(b, 'porcelain', lift(cake, -0.003), [0, 1, 0], 0.254, 0.021)
+  for (const [k, mat] of ['candy', 'cream', 'rose', 'plastic'].entries())
+    collar(b, mat, lift(cake, 0.034 + k * 0.052), [0, 1, 0], 0.221 - 0.009 * k, 0.053)
+  for (let j = 0; j < 7; j++) {
+    const foot = polar(cake, (j * TAU) / 7, 0.113, 0.191)
+    pin(b, pads[j % 4], foot, lift(foot, 0.147), 0.015)
+    if (i < 5) globe(b, 'bulb', lift(foot, 0.169), 0.028, 0.064, 0.028)
+  }
+  if (i < 5) b.lamp(lift(cake, 0.37), 0xff9736, 0.59, 2.81, { flicker: 0.078, size: 0.131 })
+}
+
 function slide(b, x, z0, z1, h, turns, bend, base = 0) {
   const center = (t) => [
     x + bend * Math.sin(Math.PI * t * turns) * Math.sin(t * Math.PI),
@@ -55,7 +179,10 @@ function slide(b, x, z0, z1, h, turns, bend, base = 0) {
   for (let i = 0; i < rows.length; i += 5) {
     const { shell, floor } = rows[i]
     tube(b, 'skirt', [...shell, ...floor], 0.055, 7, 'detail')
+    for (let j = 1; j < shell.length - 1; j += 3)
+      globe(b, 'trim', shell[j], 0.117, 0.118, 0.141, 0)
   }
+  if (Math.abs(x) < 2) sunArch(b, rows[0].p, rows[0].shell, Math.PI / 2)
   b.data.slides.push(rows.map((row) => row.p))
   b.data.probes.push({ type: 'slide', p: rows[42].p })
 }
@@ -88,6 +215,16 @@ function net(b, a, c, w, drop) {
         0.082,
         7,
       )
+    // Laced ends and a second, bias weave around each guard. Tie every
+    // strand to the same sagging section as the support beneath the feet.
+    for (let j = 0; j < edge.length - 2; j += 2) {
+      const p = edge[j], q = edge[j + 2]
+      pin(b, 'rope', lift(p, 0.078), lift(q, 1.149), 0.021)
+      pin(b, 'rope', lift(q, 0.078), lift(p, 1.149), 0.021)
+      if (j % 6) continue
+      pin(b, 'lemon', lift(p, 0.081), lift(p, 1.17), 0.074)
+      for (const y of [0.197, 1.052]) collar(b, 'blue', lift(p, y), [0, 1, 0], 0.091, 0.082)
+    }
   }
   for (let i = 0; i < pairs.length; i += 4)
     tube(
@@ -105,6 +242,10 @@ function frame(b, p, width, h, colour, pitch = 2.66, crossing = false) {
       const q = add(p, [dx, 0, dz])
       column(b, colour, q, 0.166, h, 10)
       for (let y = 0.1; y < h; y += 2.7) column(b, 'black', lift(q, y), 0.174, 0.13, 9, 'detail')
+      for (let y = 0.1; y < h; y += pitch) {
+        collar(b, 'trim', lift(q, y), [0, 1, 0], 0.191, 0.058)
+        plate(b, 'black', add(q, [0.153, y, 0]), 0.137, 0.134, 0.12, 0, false)
+      }
     }
   // The ends of the party hall carry sloping nets across this row.
   // A horizontal tie between every pair of posts would cross those nets.
@@ -216,10 +357,11 @@ function swingRow(b, p, s, crawl, colour, index) {
 
 function partyCircuit(b, d, r) {
   const edge = -d - 7.46,
-    end = edge - r.range(84.71, 98.3),
+    end = edge - r.range(84.71, 98.3) - 12 * b.sizeStep,
     length = edge - end
   const step = 3.55,
-    levels = r.int(3, 5) + Number(b.data.level > 4)
+    usual = r.int(3, 5) + Number(b.data.level > 4),
+    levels = b.plan?.levels ? b.plan.levels - 2 : usual
   const roof = step * levels + 5.4
   const cx = 22.87,
     half = 5.4
@@ -227,6 +369,7 @@ function partyCircuit(b, d, r) {
   b.storey('Ball pit', 0)
   box(b, 'carpet', [0, -0.31, edge - length * 0.5], 62, 0.31, length + 0.21, 0, 'floor')
   box(b, 'black', [0, roof, edge - length * 0.5], 62, 0.42, length + 0.31)
+  partyRoof(b, 31, end, edge, roof)
   box(b, 'candy', [0, 0, end], 62, roof, 0.22)
   box(b, 'lemon', [0, 4.4, edge], 62, roof - 4.4, 0.22)
   for (const s of [-1, 1]) {
@@ -243,11 +386,12 @@ function partyCircuit(b, d, r) {
       const z = edge - 10.23 - j * 10.1
       const p = [s * r.range(5.63, 8.42), 0, z]
       model(b, 'playplace/child_table', p, 0, 2.32, 0.67, 1.21)
+      birthday(b, p, j)
       for (const x of [-0.72, 0, 0.72])
         for (const dz of [-1.07, 1.07]) {
           if (r.chance(0.08)) continue
           model(b, 'playplace/child_chair', add(p, [x, 0, dz]), dz > 0 ? Math.PI : 0, 0.47, 0.62, 0.46)
-          column(b, r.pick(pads), add(p, [x, 0.68, dz * 0.39]), 0.078, 0.15, 7, 'detail')
+          column(b, r.pick(pads), add(p, [x + 0.249, 0.67, dz * 0.393]), 0.078, 0.15, 7, 'detail')
         }
       if (j % 2 === 1) {
         b.prop('props/birthday-banner', lift(p, 2.86), r.range(-0.27, 0.27), 1.78)
@@ -292,7 +436,7 @@ function partyCircuit(b, d, r) {
     const color = pal[k % 4]
     const z = k % 2 ? end + 10.42 : edge - 10.42,
       into = k % 2 ? 1 : -1
-    b.storey(shade[k - 1], y)
+    b.storey(shade[k - 1] ?? 'Play frame ' + k, y)
     const slot = make(k, edge - length * 0.5, x)
     box(b, color, lift(slot, -0.28), 2 * half, 0.28, length - 9.73, 0, 'floor')
     for (const j of [-1, 1]) {
@@ -357,20 +501,22 @@ function partyCircuit(b, d, r) {
     for (const p of [high, low]) column(b, 'lemon', polar(p, Math.PI * 0.5, 1.63), 0.118, 3.21, 8)
     last = make(k, k % 2 ? edge - 7.26 : end + 7.26, x)
   }
-  // A return tube snakes down the outside of the climbing frame. It lands
-  // two storeys below the sign, behind the earlier arcade cabinets.
-  const chuteZ = levels % 2 ? edge - 12.1 : end + 11.96
-  const landingZ = levels % 2 ? end + 13.83 : edge - 14.52
-  const out = Math.sign(last[0])
-  for (const [z, k] of [
-    [chuteZ, levels],
-    [landingZ, levels - 2],
-  ]) {
-    box(b, 'lemon', [out * 29.15, step * k - 0.18, z], 2.84, 0.18, 4.26, 0, 'floor')
-    b.lamp([out * 29.17, step * k + 2.59, z], 0xf2b86b, 11, 6)
+  if (levels >= 2) {
+    // A return tube snakes down the outside of the climbing frame. It lands
+    // two storeys below the sign, behind the earlier arcade cabinets.
+    const chuteZ = levels % 2 ? edge - 12.1 : end + 11.96
+    const landingZ = levels % 2 ? end + 13.83 : edge - 14.52
+    const out = Math.sign(last[0])
+    for (const [z, k] of [
+      [chuteZ, levels],
+      [landingZ, levels - 2],
+    ]) {
+      box(b, 'lemon', [out * 29.15, step * k - 0.18, z], 2.84, 0.18, 4.26, 0, 'floor')
+      b.lamp([out * 29.17, step * k + 2.59, z], 0xf2b86b, 11, 6)
+    }
+    slide(b, 29.43 * out, chuteZ, landingZ, step * 2, r.int(2, 4), 0.31, step * (levels - 2))
+    b.mark('Return slide', [29.21 * out, step * levels, chuteZ])
   }
-  slide(b, 29.43 * out, chuteZ, landingZ, step * 2, r.int(2, 4), 0.31, step * (levels - 2))
-  b.mark('Return slide', [29.21 * out, step * levels, chuteZ])
   threshold(b, last, levels % 2 ? -Math.PI / 2 : Math.PI / 2, 'lemon')
 }
 
@@ -395,6 +541,7 @@ export function playplace(b) {
   })
   box(b, 'foam', [0, -0.32, 0], 42, 0.32, 2 * d + 15, 0, 'floor')
   box(b, 'black', [0, 13.29, 0], 42, 0.21, 2 * d + 15.21)
+  partyRoof(b, 21, -d - 7.46, d + 7.46, 13.29)
   for (const side of [-1, 1]) {
     box(b, 'blue', [side * 21, 0, 0], 0.38, 13.3, 2 * d + 15)
     if (side === 1) box(b, 'plaster', [0, 0, d + 7.4], 42, 13.3, 0.29)
@@ -416,6 +563,13 @@ export function playplace(b) {
         d * (1 - 2 * t),
       ])
       tube(b, pads[j], path, 0.81, 14)
+      for (let k = 0; k <= 36; k += 3) {
+        const q = path[k]
+        collar(b, 'blue', q, [0, 0, 1], 0.871, 0.134)
+        if (k % 9 === 0)
+          for (const dx of [-0.61, 0.61])
+            pin(b, 'trim', add(q, [dx, 0.52, 0]), [q[0] + dx, 13.31, q[2]], 0.046)
+      }
     }
   }
   const start = [0, h, d]
@@ -462,9 +616,10 @@ export function playplace(b) {
   model(b, 'props/height-chart', [2.78, h, d - 2.54], 0, 0.57, 1.82, 0.11)
   b.prop('props/bubble-pod', [-13.11, 6.49, -2.88], Math.PI / 2, 1.22)
   b.prop('props/birthday-banner', [0.19, 3.13, -d - 6.66], 0, 2.13)
-  b.sign([-s * 0.87, h + 2.79, d - 2.71], Math.PI / 2, 1.39, 'ONE AT A TIME', 'CROUCH TO SLIDE', 'warning')
+  b.sign([-s * 0.87, h + 3.34, d - 2.676], Math.PI / 2, 1.89, 'ONE AT A TIME', 'CROUCH TO SLIDE', 'warning')
+  plate(b, 'blue', [-s * 0.87, h + 3.34, d - 2.77], 2.03, 0.619, 0.151, 0, false)
   for (const j of [-1, 1])
-    column(b, 'brass', [-s * 0.87 + j * 0.57, h + 2.05, d - 2.74], 0.017, 0.77, 6, 'detail')
+    column(b, 'brass', [-s * 0.87 + j * 0.57, h + 2.05, d - 2.78], 0.036, 1.29, 8, 'detail')
   model(b, 'props/prize-wall', [-8.66, 0, -d - 6.81], 0, 4.89, 4.12, 0.74)
   for (let j = -1; j <= 1; j++) {
     b.effect('balls', [j * 6.7, 0.071, -d], { width: 6.9, depth: 5.3, count: 490 })

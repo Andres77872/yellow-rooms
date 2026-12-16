@@ -1,6 +1,6 @@
 import { BufferAttribute, BufferGeometry, CanvasTexture, FrontSide, Mesh, SRGBColorSpace } from 'three'
 import { local } from '../shape.js'
-import { RNG } from '../../world/core/rng.js'
+import { RNG } from '../../core/rng.js'
 
 // One atlas per level. Static paint belongs to the surface/light pass, not
 // to a screen-space HTML label, and is intentionally absent from grey mode.

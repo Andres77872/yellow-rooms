@@ -1,6 +1,8 @@
-import { box, column, lift, local, sample, strip, TAU, tube, wall } from '../shape.js'
+import { angle, box, column, dist, lerp, lift, local, polar, sample, strip, TAU, tube, wall } from '../shape.js'
 import { model, switchbox, threshold } from '../kit.js'
+import { fabric } from '../fabric.js'
 import { stairs } from '../stairs.js'
+import { beam, collar, globe, pin, plate } from '../stock.js'
 
 function wallpaper(b, a, c, h) {
   const schemes = [0xfffadc, 0xb2caba, 0xca9092, 0xb9ccf2, 0xebc696, 0xb2c2ad, 0xbd806b]
@@ -8,13 +10,49 @@ function wallpaper(b, a, c, h) {
   b.tint(schemes[index], () => wall(b, index % 3 === 1 ? 'paper' : 'wallpaper', a, c, h, 0.13))
   for (const y of [0, 0.84, h - 0.09])
     wall(b, 'veneer', lift(a, y), lift(c, y), y === 0 ? 0.14 : 0.078, 0.19, 'detail')
+  const length = dist(a, c)
+  if (length < 0.31) return
+  const yaw = angle(a, c), at = local(lerp(a, c, 0.5), yaw)
+  const n = Math.ceil(length / 1.23)
+  plate(b, 'veneer', at(0, 0.926, 0), length, 0.028, 0.248, yaw)
+  const cornice = h === 3.37 ? 3.16 : h
+  for (let i = 0; i < 3; i++)
+    plate(b, i === 0 ? 'veneer' : 'cream', at(0, cornice - 0.144 + 0.048 * i, 0),
+      length, 0.051, 0.195 + 0.082 * i, yaw, false)
+  for (const s of [-1, 1]) {
+    const x = s * 0.076
+    b.tint(schemes[index], () => plate(b, 'fabric', at(0, 0.49, x), length, 0.71, 0.021, yaw, false))
+    for (let i = 0; i <= n; i++) {
+      const u = (length - 0.053) * (i / n - 0.5)
+      plate(b, 'veneer', at(u, 0.49, x), 0.064, 0.73, 0.066, yaw, false)
+    }
+    b.relief(18, () => {
+      for (let j = 0; j < n; j++) {
+        const u = length * ((j + 0.5) / n - 0.5), w = length / n - 0.17
+        for (const sign of [-1, 1]) {
+          plate(b, 'cream', at(u, 0.49 + sign * 0.281, s * 0.092), w, 0.016, 0.014, yaw)
+          plate(b, 'cream', at(u + w * sign / 2, 0.49, s * 0.092), 0.016, 0.58, 0.014, yaw)
+        }
+      }
+    })
+  }
 }
 
 function fixture(b, p, height, circuit) {
   const y = height - 0.58
+  for (let i = 0; i < 3; i++)
+    collar(b, i ? 'cream' : 'brass', lift(p, height + i * 0.032 - 0.059), [0, 1, 0], 0.113 + 0.071 * i, 0.049)
   b.fixture = true
   tube(b, 'black', [lift(p, height), lift(p, y)], 0.014)
   column(b, 'plastic', lift(p, y - 0.17), 0.28, 0.27, 18, 'detail', 0.17)
+  for (let i = 0; i < 18; i++) {
+    const a = i * TAU / 18
+    pin(b, 'brass', polar(p, a, 0.28, y - 0.174), polar(p, a, 0.171, y + 0.103), 0.006)
+  }
+  for (const [dy, r] of [[-0.172, 0.282], [0.101, 0.178]])
+    tube(b, 'brass', sample(18, (f) => polar(p, f * TAU, r, y + dy)), 0.013, 7)
+  pin(b, 'brass', [p[0] + 0.176, p[1] + y, p[2]], [p[0] + 0.176, p[1] + y - 0.358, p[2]], 0.005)
+  globe(b, 'brass', [p[0] + 0.176, p[1] + y - 0.351, p[2]], 0.036, 0.071, 0.036)
   b.lamp(lift(p, y - 0.33), 0xffc88a, 19, 8, { circuit, down: 0.46, size: 0.13 }, () =>
     column(b, 'bulb', lift(p, y - 0.19), 0.134, 0.075, 12, 'detail'),
   )
@@ -23,18 +61,30 @@ function fixture(b, p, height, circuit) {
 
 function windowFrame(b, p, a, w) {
   const at = local(p, a)
+  const half = w / 2
+  b.quad('nightGlass', at(0.044, 0.72, -half), at(0.044, 0.72, half),
+    at(0.044, 2.42, half), at(0.044, 2.42, -half), 'detail',
+    [[-half, -0.85], [half, -0.85], [half, 0.85], [-half, 0.85]])
+  pin(b, 'brass', at(0.145, 2.64, -half - 0.27), at(0.145, 2.64, half + 0.27), 0.027)
   box(b, 'pane', at(0, 0.72, 0), 0.08, 1.7, w, a, 'glass')
   for (const z of [-w * 0.5, 0, w * 0.5]) box(b, 'paint', at(0, 0.68, z), 0.135, 1.79, 0.065, a, 'detail')
   for (const y of [0.68, 1.5, 2.4]) box(b, 'paint', at(0, y, 0), 0.145, 0.068, w, a, 'detail')
   box(b, 'veneer', at(0.055, 0.61, 0), 0.29, 0.067, w + 0.2, a, 'detail')
   // Pleated curtains leave a thin stripe of blue on the floor.
   for (const s of [-1, 1]) {
+    globe(b, 'brass', at(0.145, 2.64, s * (half + 0.27)), 0.112, 0.112, 0.112)
+    pin(b, 'brass', at(-0.071, 2.64, s * half), at(0.154, 2.64, s * half), 0.033)
+    for (let j = 0; j < 7; j++) {
+      const z = s * w * (0.184 + 0.058 * j)
+      tube(b, 'brass', sample(10, (t) =>
+        at(0.145 + Math.cos(TAU * t) * 0.047, 2.64 + Math.sin(TAU * t) * 0.051, z)), 0.008, 6)
+    }
     const points = sample(28, (t) => {
       const z = s * w * (0.17 + 0.4 * t)
       const x = 0.12 + 0.045 * Math.cos(t * TAU * 7)
       return [at(x + 0.044, 0.4 + 0.033 * Math.sin(13 * t), z), at(x, 2.62, z)]
     })
-    strip(b, 'fabric', points, 'detail')
+    strip(b, 'curtain', points, 'detail')
   }
   b.lamp(at(0.46, 1.56, 0), 0x6399ee, 12, 7, {
     pattern: 2,
@@ -50,18 +100,15 @@ function picture(b, p, a, shade) {
   const at = local(p, a)
   box(b, 'veneer', p, 0.083, 0.78, 1.09, a, 'detail')
   box(b, 'hazard', at(0.045, 0.048, 0), 0.021, 0.67, 0.98, a, 'detail')
-  b.tint(shade, () => box(b, 'fabric', at(0.058, 0.071, 0), 0.017, 0.63, 0.925, a, 'detail'))
-  for (let i = 0; i < 7; i++) {
-    const y = 0.22 + 0.073 * Math.sin(i * 2.01)
-    tube(b, 'root', [at(0.072, 0.15, -0.42 + i * 0.132), at(0.072, y + 0.22, -0.42 + i * 0.132)], 0.009, 5)
-    tube(
-      b,
-      'black',
-      [at(0.072, y + 0.13, -0.42 + i * 0.132), at(0.072, y + 0.188, -0.42 + i * 0.132)],
-      0.054,
-      6,
-    )
+  b.tint(shade, () => plate(b, 'fabric', at(0.064, 0.388, 0), 0.019, 0.654, 0.96, a, false))
+  b.quad('landscape', at(0.077, 0.092, -0.446), at(0.077, 0.092, 0.446),
+    at(0.077, 0.68, 0.446), at(0.077, 0.68, -0.446), 'detail', [[0, 0], [1, 0], [1, 1], [0, 1]])
+  for (const s of [-1, 1]) {
+    plate(b, 'brass', at(0.068, 0.386 + s * 0.298, 0), 0.026, 0.016, 0.916, a, false)
+    plate(b, 'brass', at(0.068, 0.386, s * 0.45), 0.026, 0.608, 0.014, a, false)
+    pin(b, 'black', at(0, 0.74, s * 0.33), at(-0.03, 0.92, 0), 0.006)
   }
+  pin(b, 'brass', at(-0.091, 0.92, 0), at(-0.015, 0.92, 0), 0.021)
 }
 
 function kitchen(b, x, y, z, level) {
@@ -79,6 +126,33 @@ function kitchen(b, x, y, z, level) {
     }
   }
   model(b, 'furniture/fridge', at(0.68, 0, -2.92), Math.PI / 2, 0.98, 2.09, 0.88)
+  // Leave the same shopping list under a different number of magnets.
+  plate(b, 'paint', at(1.169, 1.043, -2.92), 0.037, 2.026, 0.831)
+  plate(b, 'black', at(1.193, 1.54, -2.92), 0.016, 0.023, 0.827, 0, false)
+  for (const y of [1.07, 1.68])
+    plate(b, 'trim', at(1.213, y, -2.594), 0.085, 0.346, 0.043, 0, false)
+  plate(b, 'cream', at(1.19, 1.22, -2.98), 0.009, 0.324, 0.243, 0, false)
+  for (let j = 0; j < 6; j++)
+    plate(b, 'skirt', at(1.196, 1.309 - j * 0.035, -2.98), 0.004, 0.008, 0.111 + 0.051 * Math.sin(j * 7), 0, false)
+  for (let j = 0; j <= level; j++)
+    pin(b, 'red', at(1.193, 1.36, -3.06 + j * 0.059), at(1.223, 1.36, -3.06 + j * 0.059), 0.026)
+  plate(b, 'tiles', at(0.259, 1.301, -0.01), 0.04, 0.72, 4.38)
+  plate(b, 'trim', at(0.666, 0.958, -0.58), 0.539, 0.023, 0.881)
+  plate(b, 'black', at(0.661, 0.971, -0.58), 0.448, 0.007, 0.777, 0, false)
+  for (let j = 0; j < 8; j++)
+    plate(b, 'trim', at(0.66, 0.965, -1.121 - j * 0.11), 0.51, 0.035, 0.048, 0, false)
+  for (const x of [0.498, 0.798])
+    for (const z of [0.321, 0.74]) {
+      collar(b, 'black', at(x, 0.963, z), [0, 1, 0], 0.144, 0.033)
+      for (const size of [0.076, 0.114])
+        tube(b, 'trim', sample(16, (t) => polar(at(x, 0.986, z), t * TAU, size)), 0.008, 6)
+    }
+  for (let j = 0; j < 4; j++) {
+    const q = at(0.77, 0.947, 1.6 + j * 0.168)
+    column(b, 'cream', q, 0.076, 0.231, 16, 'detail')
+    collar(b, 'veneer', lift(q, 0.236), [0, 1, 0], 0.08, 0.029)
+    collar(b, 'green', lift(q, 0.133), [0, 1, 0], 0.077, 0.059)
+  }
   model(b, 'furniture/table', at(3.18, 0, 0.21), 0, 1.56, 0.77, 1.18)
   model(b, 'furniture/chair', at(3.24, 0, -0.81), 0, 0.59, 0.97, 0.54)
   model(b, 'furniture/chair', at(3.24, 0, 1.23), Math.PI, 0.59, 0.97, 0.54)
@@ -109,13 +183,32 @@ function portal(b, p, heading) {
     box(b, 'veneer', at(0.27, 0, s * 0.68), 0.54, 2.34, 0.085, heading)
     box(b, 'veneer', at(0.52, 0, s * 0.46), 0.087, 2.23, 0.43, heading)
     column(b, 'hazard', at(0.607, 1.02, s * 0.35), 0.036, 0.167, 8, 'detail')
+    for (let j = 0; j < 16; j++)
+      plate(b, 'wood', at(0.573, 1.29 + 0.052 * j, s * 0.46), 0.049, 0.036, 0.35, heading, false)
+    plate(b, 'brass', at(0.576, 0.11, s * 0.46), 0.048, 0.044, 0.39, heading, false)
+    for (const y of [0.31, 1.94])
+      pin(b, 'brass', at(0.572, y, s * 0.669), at(0.572, y + 0.17, s * 0.669), 0.027)
   }
   box(b, 'veneer', at(0.31, 2.26, 0), 0.71, 0.144, 1.54, heading)
   box(b, 'black', at(0.11, 0, 0), 0.18, 2.27, 1.32, heading)
+  pin(b, 'brass', at(0.328, 2.197, -0.682), at(0.328, 2.197, 0.682), 0.039)
   b.lamp(at(0.35, 1.92, 0), 0xffc073, 3.88, 2.6, { circuit: 1 })
   b.lamp(at(0.31, 1.14, 0.09), 0x85b0ff, 3.14, 2.6, { circuit: 2 })
   for (let i = -2; i <= 2; i++) {
     const z = i * 0.078
+    const offset = b.random('coat ' + p + i).range(-0.24, 0.163)
+    const lapel = at(0.332, 2.04, z)
+    for (const side of [-1, 1]) {
+      const shoulder = at(0.33 + side * 0.111, 1.93, z)
+      beam(b, 'veneer', lapel, shoulder, 0.022, 0.031, false)
+    }
+    pin(b, 'brass', at(0.328, 2.19, z), lapel, 0.009)
+    const hem = sample(13, (t) => {
+      const x = (t - 0.5) * 0.23
+      const fold = 0.026 * Math.sin(t * 19 + i)
+      return [at(0.33 + x, 2.018 - Math.abs(x), z), at(0.37 + x, 0.64 + offset + fold, z + fold)]
+    })
+    strip(b, i % 3 ? 'fabric' : 'leather', hem, 'detail')
     tube(
       b,
       i % 2 ? 'red' : 'fabric',
@@ -136,6 +229,34 @@ function portal(b, p, heading) {
   }
   b.data.mechanisms.push(control)
   return control
+}
+
+// The runner folds over the sides of the mattress, with the last row
+// below the frame. The odd bed has been made in a hurry.
+function coverlet(b, base, a, width, height, untucked) {
+  const at = local(base, a)
+  const point = (u, v) => {
+    const side = 2 * u - 1
+    const turn = Math.max(0, (Math.abs(side) - 0.81) / 0.19)
+    const fold = Math.sin(v * TAU * 4 + side) * Math.sin(u * Math.PI * 7)
+    const x = width * 0.5 * (side - Math.sign(side) * 0.176 * turn ** 2)
+    const y = height + 0.036 + 0.018 * fold - 0.26 * turn ** 2
+    return at(x, y, 0.11 + 0.74 * v + (untucked ? 0.13 * side + 0.077 * fold : 0))
+  }
+  b.tint(untucked ? 0x803e39 : 0x5d715b, () => fabric(b, 'fabric', 40, 18, point))
+  for (const v of [0, 0.089, 0.91, 1])
+    tube(
+      b,
+      'cream',
+      sample(40, (u) => point(u, v)),
+      0.009,
+      5,
+    )
+  for (let j = 0; j < 39; j++) {
+    const p = point((j + 0.5) / 39, 0)
+    const end = point((j + 0.5) / 39, -0.113)
+    pin(b, 'cream', p, lift(end, -0.013), 0.006)
+  }
 }
 
 // The same residents' things reappear in different rooms. Leave a clear
@@ -201,6 +322,7 @@ function contents(b, p, zWall, kind, s, r, k) {
   }
   if (kind === 'Nursery') {
     item('bed', 0.89, -0.43, 1.54, 0.85, 2.32)
+    coverlet(b, at(0.89, 0, -0.43), a, 1.54, 0.413, true)
     b.prop('props/ball-of-thread', at(-0.87, 0.006, 0.16), 0, 1.36)
     for (let i = 0; i < 11; i++)
       box(
@@ -243,10 +365,19 @@ function contents(b, p, zWall, kind, s, r, k) {
   } else if (kind === 'Twin beds') {
     for (const x of [-1.13, 1.13]) {
       item('bed', x, 0.08, 1.41, 0.89, 2.15)
-      box(b, 'fabric', at(x, 0.439, 0.51), 1.23, 0.09, 0.74, a, 'detail')
+      coverlet(b, at(x, 0, 0.08), a, 1.41, 0.431, x > 0)
     }
     item('table', 0, 0.74, 0.58, 0.64, 0.71)
     model(b, 'house/radio', at(0, 0.64, 0.74), a, 0.36, 0.26, 0.2, 'detail')
+    // A single reading lamp remains on when the pendant goes dark.
+    const post = at(0, 0.643, 0.992)
+    collar(b, 'brass', post, [0, 1, 0], 0.094, 0.024)
+    pin(b, 'brass', post, lift(post, 0.43), 0.023)
+    const shade = lift(post, 0.334)
+    b.lamp(lift(shade, -0.085), 0xff9e53, 2.31, 4.84, { size: 0.153, down: 0.41 },
+      () => column(b, 'bulb', shade, 0.161, 0.18, 14, 'detail', 0.093))
+    for (const [y, r] of [[0, 0.159], [0.18, 0.093]])
+      tube(b, 'brass', sample(24, t => polar(shade, t * TAU, r, y)), 0.009, 5)
     model(b, 'furniture/wardrobe', edge(-1.36, 0, 0.49), a, 1.82, 2.34, 0.76)
     if (k % 2) b.prop('props/ball-of-thread', at(0.38, 0.013, -1.33), a, 1)
   } else if (kind === 'Study') {
@@ -293,6 +424,15 @@ function doorway(b, start, end, h, r, opening) {
   box(b, 'wallpaper', a(0, 2.28, off), 0.14, h - 2.28, 2 * d)
   for (const i of [-1, 1]) box(b, 'veneer', a(0, 0, off + d * i), 0.23, 2.28, 0.073)
   box(b, 'veneer', a(0, 2.19, off), 0.23, 0.123, 2 * d + 0.14)
+  for (const s of [-1, 1]) {
+    plate(b, 'veneer', a(0.083 * s, 2.62, off), 0.053, 0.56, d * 2 + 0.24)
+    for (let j = -3; j <= 3; j++)
+      plate(b, 'glass', a(0.117 * s, 2.62, off + d * j * 0.28), 0.036, 0.418, d * 0.242, 0, false)
+    plate(b, 'veneer', a(0.079 * s, 2.317, off), 0.17, 0.108, 2 * d + 0.51)
+    plate(b, 'brass', a(0.166 * s, 2.311, off), 0.022, 0.024, 2 * d + 0.44, 0, false)
+    plate(b, 'cream', a(0, 1.141, off + s * (d + 0.092)), 0.251, 2.242, 0.11)
+    plate(b, 'cream', a(0, 0.156, off + s * (d + 0.091)), 0.325, 0.311, 0.193)
+  }
   if (r.chance(0.54)) box(b, 'wood', a(0.54, 0, off + d - 0.16), 1.08, 2.13, 0.061, -0.26)
 }
 
@@ -329,11 +469,12 @@ function halfLanding(b, s, x, y, z, run, h, i, r) {
 
 export function house(b) {
   const r = b.random('renovation')
-  const floors = r.int(5, 6) + Number(b.data.level > 2),
+  const usual = r.int(5, 6) + Number(b.data.level > 2),
+    floors = b.plan?.levels ?? usual,
     h = 3.37
   const depth = r.range(9.56, 11.06)
   const slope = r.pick([-1, 1])
-  const width = r.range(24.5, 29.41)
+  const width = r.range(24.5, 29.41) + b.sizeStep * 7.1
   const stairsAt = Array.from({ length: floors - 1 }, (_, i) => ({
     s: i % 2 ? -slope : slope,
     z: r.pick([-1, 1]) * r.range(3.17, 5.81),
@@ -347,6 +488,7 @@ export function house(b) {
       .slice(0, floors - 2),
     'Loft',
   ]
+  while (wings.length < floors) wings.splice(-1, 0, 'Annex ' + wings.length)
   Object.assign(b.data, {
     climate: {
       sky: 0x13192b,

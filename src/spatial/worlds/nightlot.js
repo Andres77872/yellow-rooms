@@ -2,13 +2,170 @@ import { add, box, column, dir, lerp, lift, local, mix, sample, smooth, strip, t
 import { slab } from '../slab.js'
 import { terrain, perimeter, paint } from '../terrain.js'
 import { floodlight, model, threshold } from '../kit.js'
+import { beam, collar, pin, plate } from '../stock.js'
 
 const hump = (x) => Math.exp(-x * x)
+
+// The sedan pack faces local +Z. Both front lenses share one broad
+// emitter, just clear of the collision hull. Apply the same two road
+// rotations used by the visual chassis before projecting into the lot.
+function headlights(b, car, order, reverse, tail) {
+  const {
+    p,
+    yaw,
+    tilt = [0, 0],
+    scale: [w, h, d],
+  } = car
+  const at = local(p, yaw)
+  const [roll, pitch] = tilt
+  const lamp = (sign) => {
+    const y = 0.49 * h,
+      z = d * 0.556 * sign
+    const rise = y * Math.cos(pitch) - z * Math.sin(pitch)
+    return at(-rise * Math.sin(roll), rise * Math.cos(roll), y * Math.sin(pitch) + z * Math.cos(pitch))
+  }
+  const beam = {
+    cue: 'headlights',
+    order,
+    reverse,
+    size: 0.124,
+    span: w * 0.508,
+    heading: yaw,
+    direction: [-Math.sin(yaw), -0.154 - Math.sin(pitch), Math.cos(yaw)],
+    cutoff: 0.765,
+  }
+  car.emitters = {
+    'Studio / Diffuser': b.lamp(lamp(1), 0xffefd2, 37, 13.6, beam),
+  }
+  if (tail)
+    car.emitters['Studio / Tail lamp'] = b.lamp(lamp(-1), 0xff3821, 9, 6, {
+      ...beam,
+      direction: [Math.sin(yaw), -0.21 + Math.sin(pitch), -Math.cos(yaw)],
+      cutoff: 0.34,
+    })
+}
+
+// A divided road with no traffic circles the property, then turns into
+// rain behind the depot. Keep the structure outside the flooded terrain.
+// The same stations support both spans, parapets and sodium lamps.
+function flyover(b, width, edge) {
+  const r = b.random('empty expressway')
+  const w = width / 2 + 17
+  const sections = Math.ceil((edge * 2 + 93) / 22)
+  for (const s of [-1, 1]) {
+    const axis = sample(sections, (t) => [
+      s * (w + 4.56 * Math.sin(6 * t)),
+      8.67 + 3.29 * Math.sin(8 * t + s),
+      mix(-edge - 54, edge + 39, t),
+    ])
+    for (const [i, p] of axis.entries()) {
+      const at = local(p, 0)
+      const bottom = -12 - p[1]
+      plate(b, 'concrete', at(0, bottom / 2, 0), 1.98, -bottom, 2.81, 0, false)
+      plate(b, 'concrete', at(0, -1.06, 0), 9.66, 1.31, 2.91, 0, false)
+      for (const k of [-1, 1]) {
+        beam(b, 'concrete', at(0, -4.57, 0), at(k * 4.51, -1.22, 0), 2.08, 0.91, false)
+        plate(b, 'steel', at(k * 2.06, -0.43, 0), 2.91, 0.64, 2.54, 0, false)
+      }
+      if (!i) continue
+      const q = axis[i - 1]
+      beam(b, 'concrete', p, q, 10.81, 0.81, false)
+      for (const k of [-1, 1]) {
+        const a = at(k * 5.19, 0.91, 0)
+        const c = add(q, [k * 5.19, 0.91, 0])
+        beam(b, 'concrete', a, c, 0.57, 1.24, false)
+        beam(b, 'trim', lift(a, 0.91), lift(c, 0.91), 0.086, 0.12, false)
+        for (let j = 0; j < 8; j++) {
+          const post = lerp(a, c, j / 8)
+          pin(b, 'trim', post, lift(post, 0.976), 0.054)
+          if (j % 3 === 1) plate(b, 'signal', add(post, [-s * 0.32, 0.34, 0]), 0.076, 0.12, 0.19, 0, false)
+        }
+      }
+      const h = r.range(6.7, 7.14)
+      pin(b, 'trim', at(-s * 4.86, 0, 0), at(-s * 4.86, h, 0), 0.089)
+      beam(b, 'trim', at(-s * 4.86, h, 0), at(-s * 2.44, h + 0.5, 0), 0.13, 0.133, false)
+      plate(b, 'steel', at(-s * 2.44, h + 0.51, 0), 1.27, 0.36, 0.53, 0, false)
+      if (i % 5 !== 3) {
+        const lamp = at(-s * 2.44, h + 0.177, 0)
+        b.lamp(lamp, 0xff9052, 117, 16, { cue: 'sodium', down: 0.87, span: 1.01 }, () =>
+          box(b, 'bulb', lift(lamp, 0.018), 1.03, 0.169, 0.463, 0, 'detail'),
+        )
+      }
+    }
+  }
+}
+
+function services(b, y, w, z, k, court) {
+  for (const s of [-1, 1]) {
+    const at = (x, dy, u) => [x, y + dy, z + s * u]
+    // Parallel ducts sit outside the ramp openings on every deck.
+    for (const d of [10.48, 17.5]) {
+      plate(b, 'concrete', at(0, 3.817, d), 2 * w, 0.38, 0.44)
+      for (let i = 0; i < 3; i++) {
+        const u = d - 0.44 - 0.36 * i
+        const r = i === 0 ? 0.137 : 0.081
+        pin(b, i ? 'trim' : 'red', at(-w, 3.467, u), at(w, 3.467, u), r, true)
+        for (const x of [-w, w]) collar(b, 'steel', at(x, 3.467, u), [1, 0, 0], r * 1.43, 0.19)
+      }
+      for (let j = -12; j <= 12; j++) {
+        const x = (j * (w - 0.31)) / 12
+        plate(b, 'steel', at(x, 3.303, d - 0.81), 0.116, 0.079, 1.36, 0, false)
+        for (const offset of [-0.176, -1.44])
+          pin(b, 'trim', at(x, 3.25, d + offset), at(x, 3.98, d + offset), 0.027)
+        collar(b, 'steel', at(x, 3.467, d - 0.44), [1, 0, 0], 0.171, 0.127)
+      }
+    }
+    // The street runs directly into the ground deck. Only upper decks
+    // have a parapet beneath these rails.
+    if (k > 0)
+      for (let x = -w + 0.27; x < w; x += 3.81) {
+        plate(b, 'concrete', at(x, 2.34, 21.14), 0.22, 3.18, 0.21)
+        if (x + 3.81 >= w) continue
+        for (let i = 0; i < 4; i++)
+          beam(
+            b,
+            'trim',
+            at(x, 1.16 + 0.17 * i, 21.14),
+            at(x + 3.81, 1.16 + 0.17 * i, 21.14),
+            0.069,
+            0.081,
+            false,
+          )
+      }
+    // The open court is a dark rectangle framed by a pair of illuminated
+    // sill lines. The downspouts empty into the same void on every floor.
+    const d = s > 0 ? 7.46 : 6.83
+    for (const side of [-1, 1]) {
+      const x = court + side * 13.26
+      pin(b, 'steel', at(x, -0.06, d - 0.28), at(x, 4.24, d - 0.28), 0.136)
+      for (const h of [0.13, 3.58]) {
+        collar(b, 'trim', at(x, h, d - 0.28), [0, 1, 0], 0.169, 0.119)
+        beam(b, 'trim', at(x, h, d - 0.28), at(x, h, d + 0.33), 0.08, 0.074, false)
+      }
+    }
+    plate(b, 'steel', at(court, 3.72, d), 26.94, 0.49, 0.58)
+    for (const x of [-9, 0, 9]) {
+      const p = at(court + x, 3.474, d)
+      b.lamp(
+        lift(p, -0.167),
+        s > 0 ? 0xb4e6dc : 0xffa45a,
+        32,
+        9.8,
+        { down: 0.77, span: 2.38, circuit: x ? 1 + (k % 2) : 0, cue: 'ballast' },
+        () => box(b, s > 0 ? 'fluoro' : 'bulb', lift(p, -0.046), 2.42, 0.052, 0.137, 0, 'detail'),
+      )
+    }
+  }
+}
 
 function lampPost(b, p, yaw, h, mode) {
   const at = local(p, yaw)
   column(b, 'concrete', lift(p, -0.23), 0.31, 0.79, 10)
   column(b, 'trim', lift(p, 0.5), 0.12, h - 0.5, 10, 'solid', 0.067)
+  for (const y of [0.63, 0.91, h - 0.68])
+    collar(b, 'steel', lift(p, y), [0, 1, 0], 0.139, 0.111)
+  plate(b, 'steel', at(0.12, 1.15, 0), 0.083, 0.41, 0.169, yaw, false)
+  plate(b, 'hazard', at(0.166, 1.14, 0), 0.017, 0.081, 0.137, yaw, false)
   for (const sign of [-1, 1]) {
     tube(b, 'trim', [at(0, h - 0.7, 0), at(0, h - 0.16, 0.6 * sign), at(0, h, 1.7 * sign)], 0.057, 7)
     box(b, 'trim', at(0, h - 0.04, sign * 1.7), 0.45, 0.17, 0.83, yaw, 'detail')
@@ -43,6 +200,7 @@ function lampPost(b, p, yaw, h, mode) {
 
 function pavilion(b, p) {
   const at = local(p, 0)
+  b.effect('canopy', lift(p, 5.88), { width: 17.6, depth: 9.4 })
   // A thin folded canopy cantilevers from slanted legs.
   for (const sign of [-1, 1]) {
     const h = 5.11
@@ -75,6 +233,7 @@ function pavilion(b, p) {
 
 function shelter(b, p) {
   const at = local(p, 0)
+  b.effect('canopy', lift(p, 2.96), { width: 6.22, depth: 2.89 })
   for (const x of [-2.78, 2.78]) {
     for (const z of [-1.17, 1.17]) box(b, 'trim', at(x, -0.16, z), 0.085, 3.12, 0.085)
     box(b, 'trim', at(x, 1.04, 0), 0.082, 0.066, 2.35)
@@ -82,6 +241,26 @@ function shelter(b, p) {
   }
   box(b, 'pane', at(0, 0.04, 1.16), 5.55, 2.7, 0.06, 0, 'glass')
   box(b, 'trim', at(0, 2.78, 0), 6.22, 0.18, 2.89)
+  for (const z of [-1.29, 1.29]) {
+    plate(b, 'steel', at(0, 2.732, z), 6.19, 0.208, 0.14)
+    plate(b, 'blue', at(0, 2.91, z), 6.23, 0.241, 0.22)
+    for (const x of [-2.78, 2.78])
+      beam(b, 'trim', at(x, 2.13, Math.sign(z) * 1.16), at(x, 2.76, z * 0.49), 0.071, 0.074)
+  }
+  for (let j = -6; j <= 6; j++) {
+    plate(b, 'trim', at(j * 0.46, 2.763, 0), 0.058, 0.121, 2.63)
+    for (const y of [1.16, 1.28])
+      plate(b, 'cream', at(j * 0.417, y, 1.125), 0.346, 0.044, 0.01, 0, false)
+  }
+  for (const x of [-2.81, 2.81]) {
+    plate(b, 'blue', at(x, 1.801, -0.041), 0.106, 1.31, 1.092)
+    for (const s of [-1, 1]) {
+      const face = x + s * 0.06
+      b.sign(at(face, 2.21, -0.041), s > 0 ? 0 : Math.PI, 0.961, 'NIGHT BUS', 'NORTH LOT  ·  04', 'service')
+      for (let j = 0; j < 9; j++)
+        plate(b, j === 8 ? 'hazard' : 'paint', at(face, 1.354 + j * 0.071, -0.041), 0.014, 0.047, 0.843, 0, false)
+    }
+  }
   floodlight(b, at(0.47, 2.635, 0.17), 0, { color: 0xc8dcff, power: 12 })
   model(b, 'street/bench', at(0.82, 0, 0.7), Math.PI, 2.17, 0.86, 0.59)
   column(b, 'iron', at(-2.36, -0.05, 0), 0.126, 1.1)
@@ -136,10 +315,12 @@ function parking(b, r, edge, width, side) {
     w = width * 0.5 - 4.37,
     h = 4.21
   const base = 0.85
-  const levels = b.data.level > 2 || r.chance(0.35) ? 3 : 2
+  const usual = b.data.level > 2 || r.chance(0.35) ? 3 : 2
+  const levels = b.plan?.levels ? b.plan.levels - 1 : usual
   const endX = (levels % 2 ? -side : side) * (w - 14.37)
   const booth = [endX, base + levels * h, z - r.range(1.82, 8.64)]
   const court = r.range(-7.1, 7.1)
+  if (b.plan) b.center = [0, base + Math.floor((levels + 1) / 2) * h, z]
   const pit = [court - 13.45, court + 13.45, z - 6.83, z + 7.46]
   const design = Array.from({ length: levels }, (_, k) => {
     const s = k % 2 ? -side : side
@@ -151,6 +332,7 @@ function parking(b, r, edge, width, side) {
     b.storey(k ? 'Parking P' + k : 'Street', y)
     const down = design[k - 1],
       up = design[k]
+    if (up) services(b, y, w, z, k, court)
     if (down) {
       const holes = [pit, ...down.slots.map((x) => [x - 2.78, x + 2.78, z - 8.87, z + 8.87])]
       for (const [height, kind, mat] of [
@@ -186,6 +368,12 @@ function parking(b, r, edge, width, side) {
           box(b, 'concrete', [x, y, zz], 0.77, 4.1, 0.85)
           box(b, 'hazard', [x, y + 1.24, zz], 0.79, 0.39, 0.87, 0, 'detail')
           box(b, 'concrete', [x, y + 3.32, zz], 2.87, 0.66, 1.04)
+          for (const dx of [-0.39, 0.39]) {
+            plate(b, 'black', [x + dx, y + 0.74, zz], 0.054, 1.48, 0.88, 0, false)
+            for (let j = 0; j < 3; j++)
+              plate(b, 'hazard', [x + dx, y + 0.29 + j * 0.36, zz], 0.067, 0.12, 0.903, 0, false)
+            beam(b, 'concrete', [x + dx, y + 2.59, zz], [x + dx * 3.21, y + 3.76, zz], 0.83, 0.29)
+          }
           if (m % 3 === 0) {
             const z0 = zz + sign * 2.06
             const dx = up.s
@@ -262,8 +450,7 @@ function parking(b, r, edge, width, side) {
         box(b, 'stripe', [x, y + 0.015, zz], 0.094, 0.012, 5.61, 0, 'detail')
         if (x > w - 4.7 || r.chance(0.64)) continue
         model(b, 'props/sedan', [x + 1.46, y + 0.014, zz], s < 0 ? 0 : Math.PI, 2.14, 1.45, 4.79)
-        if (r.chance(0.27))
-          b.lamp([x + 1.46, y + 0.54, zz - s * 2.79], 0xf14428, 8, 6, { circuit: (k % 2) + 1 })
+        headlights(b, b.data.props.at(-1), 0.385 + x * 0.371 / w, s === (k % 2 ? 1 : -1), r.chance(0.27))
       }
     }
     if (k === levels) continue
@@ -294,8 +481,8 @@ function parking(b, r, edge, width, side) {
 }
 export function nightlot(b) {
   const r = b.random('topography')
-  const width = r.pick([128, 142, 158]),
-    depth = r.pick([174, 198, 212]),
+  const width = r.pick([128, 142, 158]) + 18 * b.sizeStep,
+    depth = r.pick([174, 198, 212]) + 28 * b.sizeStep,
     edge = depth / 2
   const x0 = r.range(-15, 14),
     x1 = r.range(-14, 14),
@@ -324,7 +511,7 @@ export function nightlot(b) {
   Object.assign(b.data, {
     climate: {
       sky: 0x071024,
-      mist: [-1.16, 0.006, 0.59],
+      mist: [0.76, 0.0091, 0.43],
       weather: [137, 0.46, 2.13, 0],
       sunDisk: 0.021,
       fog: 0x292f3a,
@@ -344,11 +531,13 @@ export function nightlot(b) {
     cycle: { initial: 0, period: 64, travel: 6, warning: 7, names: ['West circuit', 'East circuit'] },
   })
   const at = terrain(b, width, depth, 1.18, sculpt, 'asphalt')
+  flyover(b, width, edge)
   perimeter(b, at, width - 2, depth - 2, 'concrete', 0.83)
   const booth = parking(b, b.random('deck'), edge, width, skew)
   const start = at(x0, edge - 10)
   shelter(b, start)
   b.prop('props/filling-station', at(service, stationZ), 0, 1.68)
+  b.effect('canopy', at(service, stationZ, 7.49), { width: 16.8, depth: 10.16 })
   model(b, 'props/fuel-island', at(service, stationZ), 0, 6.3, 2.1, 1.71)
   for (const s of [-1, 1]) {
     b.lamp(at(service + 4.27 * s, stationZ, 4.61), 0xc5f7f6, 97, 16)
@@ -388,7 +577,7 @@ export function nightlot(b) {
           a = wheel(0, 1.54),
           c = wheel(0, -1.54)
         b.data.props.at(-1).tilt = [Math.atan((h - l) / 1.66), Math.atan((c - a) / 3.08)]
-        if (r.chance(0.44)) b.lamp(at(x + 1.87, z + 2.72, 0.51), 0xff4016, 12, 6, { circuit: 2 })
+        headlights(b, b.data.props.at(-1), 0.385 + x * 0.742 / width, yaw < 1, r.chance(0.44))
       }
     }
     const x = r.pick([-1, 1]) * width * 0.213
@@ -403,10 +592,12 @@ export function nightlot(b) {
         lampPost(b, at(x, z), r.range(-0.23, 0.23), r.range(6.1, 9.7), 1 + ((Number(s > 0) + i) % 2))
     }
     lampPost(b, at(ditch(z) + 3.61, z), Math.PI * 0.5, r.range(6.3, 7.1), 0)
+    b.effect('vapour', at(ditch(z), z, 1.27), { radius: 12.48, height: 2.61, density: 0.084 })
   }
   for (const sign of [-1, 1]) {
     const s = skew * sign
     model(b, 'props/bus-shelter', at(s * (width * 0.42), edge - 20.46), (s * Math.PI) / 2, 4.85, 2.41, 2.06)
+    b.effect('canopy', at(s * (width * 0.42), edge - 20.46, 2.41), { width: 2.06, depth: 4.85 })
     for (let i = 0; i < 4; i++)
       model(
         b,

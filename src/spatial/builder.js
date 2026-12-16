@@ -1,5 +1,5 @@
-import { RNG } from '../world/core/rng.js'
-import { cross, dot, sub, unit, yawTo } from './shape.js'
+import { RNG } from '../core/rng.js'
+import { cross, dist, dot, sub, unit, yawTo } from './shape.js'
 
 export const WORLD_VERSION = 2
 
@@ -43,6 +43,7 @@ class Stream {
 // use the same rigid transform during the stroke of a mechanism.
 export class Builder {
   constructor(family, seed, level = 0) {
+    this.sizeStep = 0
     this.key = JSON.stringify([WORLD_VERSION, family, String(seed), level])
     this.data = {
       version: WORLD_VERSION,
@@ -74,6 +75,7 @@ export class Builder {
     }
     this.group = 0
     this.batches = new Map()
+    this.parts = new Map()
     this.joints = new Map()
     this.bodies = new Map()
     this.finishes = new Map()
@@ -113,6 +115,39 @@ export class Builder {
   prop(asset, p, yaw = 0, scale = 1, options = {}) {
     this.data.props.push({ asset, p, yaw, scale, group: this.group, ...options })
   }
+  // Surface relief only. Keep the supporting surface in the main batch;
+  // the room, its silhouette and all shadow casters survive at a distance.
+  relief(metres, draw) {
+    const previous = this.detailRange
+    this.detailRange = metres
+    try {
+      draw()
+    } finally {
+      this.detailRange = previous
+    }
+  }
+  // Repeated fittings share one primitive and finish. Send only the
+  // local-to-assembly transforms, never a copy of every triangle per bolt.
+  part(mat, form, matrix, cast = true) {
+    const range = this.group ? 0 : this.detailRange ?? 0
+    if (this.detailRange) cast = false
+    let key = [this.group, mat, form, cast].join('/')
+    // Partition on the worker. A camera turn never repacks or reuploads
+    // the spines of every book in a twenty-storey library.
+    if (range)
+      key += '/' + [range, Math.floor(matrix[12] / 14), Math.floor(matrix[13] / 6), Math.floor(matrix[14] / 14)].join('/')
+    if (!this.parts.has(key))
+      this.parts.set(key, { mat, form, group: this.group, cast, range, matrices: new Stream() })
+    const batch = this.parts.get(key)
+    // Only allocate instance tints for mixed finishes. A palette of book
+    // spines or painted tiles can then share a single draw and depth pass.
+    if (this.color !== 0xffffff && !batch.color) {
+      batch.color = new Stream(Uint8Array)
+      for (let j = 0; j < batch.matrices.length; j += 16) batch.color.push(255, 255, 255)
+    }
+    batch.color?.push((this.color >> 16) & 255, (this.color >> 8) & 255, this.color & 255)
+    batch.matrices.push(...matrix)
+  }
   effect(type, p, options = {}) {
     this.data.effects.push({ type, p, group: this.group, ...options })
   }
@@ -135,6 +170,61 @@ export class Builder {
     this.color = color
     draw()
     this.color = previous
+  }
+  batch(mat, smooth = false) {
+    const key =
+      mat +
+      '/' +
+      this.group +
+      (this.fixture ? '/fixture' : '') +
+      (this.emitter ? '/lit' : '') +
+      (smooth ? '/smooth' : '')
+    let batch = this.batches.get(key)
+    if (!batch) {
+      batch = {
+        mat,
+        group: this.group,
+        fixture: !!this.fixture,
+        position: new Stream(),
+        uv: new Stream(),
+        color: new Stream(Uint8Array),
+        index: smooth ? new Stream(Uint32Array) : null,
+        normal: smooth ? new Stream(Int8Array) : null,
+        emitter: this.emitter ? new Stream(Uint16Array) : null,
+      }
+      this.batches.set(key, batch)
+    }
+    return batch
+  }
+  // Decorative tubes share one vertex per ring sample, including the UV
+  // seam. The winding and metre-space UVs are the same as an expanded skin.
+  sweep(mat, rings, path) {
+    const batch = this.batch(mat, true)
+    const stride = rings[0].length
+    const r = (this.color >> 16) & 255,
+      g = (this.color >> 8) & 255,
+      blue = this.color & 255
+    let u = 0
+    for (let i = 0; i < rings.length; i++) {
+      const row = rings[i]
+      if (i) {
+        const prev = rings[i - 1]
+        u += (dist(prev[0], row[0]) + dist(prev.at(-1), row.at(-1))) * 0.5
+      }
+      let v = 0
+      for (let j = 0; j < stride; j++) {
+        const p = row[j]
+        if (j) v += dist(row[j - 1], p)
+        const n = unit(sub(p, path[i]))
+        const k = batch.position.length / 3
+        batch.position.push(...p)
+        batch.normal.push(Math.round(n[0] * 127), Math.round(n[1] * 127), Math.round(n[2] * 127))
+        batch.uv.push(u, v)
+        batch.color.push(r, g, blue)
+        if (this.emitter) batch.emitter.push(this.emitter)
+        if (i && j) batch.index.push(k - stride - 1, k - 1, k, k - stride - 1, k, k - stride)
+      }
+    }
   }
   tri(mat, a, b, c, kind = 'solid', uv = null) {
     const ab = sub(b, a),
@@ -161,20 +251,7 @@ export class Builder {
       body.finish.push(this.finishes.get(surface))
     }
     if (!mat) return
-    const key = mat + '/' + this.group + (this.fixture ? '/fixture' : '') + (this.emitter ? '/lit' : '')
-    let batch = this.batches.get(key)
-    if (!batch) {
-      batch = {
-        mat,
-        group: this.group,
-        fixture: !!this.fixture,
-        position: new Stream(),
-        uv: new Stream(),
-        color: new Stream(Uint8Array),
-        emitter: this.emitter ? new Stream(Uint16Array) : null,
-      }
-      this.batches.set(key, batch)
-    }
+    const batch = this.batch(mat)
     batch.position.push(...a, ...b, ...c)
     if (this.emitter) batch.emitter.push(this.emitter, this.emitter, this.emitter)
     if (uv) batch.uv.push(...uv[0], ...uv[1], ...uv[2])
@@ -205,6 +282,10 @@ export class Builder {
   finish() {
     this.data.storeys.sort((a, b) => a.y - b.y)
     if (!this.data.spawn || !this.data.exit) throw Error('Missing entrance or exit')
+    if (this.parts.size)
+      this.data.parts = Array.from(this.parts.values(), (p) => ({
+        ...p, matrices: p.matrices.finish(), color: p.color?.finish(),
+      }))
     for (const body of this.bodies.values()) {
       this.data.bodies.push({ ...body, position: body.position.finish(), finish: body.finish.finish() })
     }
@@ -214,6 +295,8 @@ export class Builder {
         position: b.position.finish(),
         uv: b.uv.finish(),
         color: b.color.finish(),
+        index: b.index?.finish(),
+        normal: b.normal?.finish(),
         emitter: b.emitter?.finish(),
       })
     }
@@ -223,11 +306,14 @@ export class Builder {
 
 export function transferBuffers(data) {
   return [
+    ...(data.parts ?? []).flatMap((p) => p.color ? [p.matrices.buffer, p.color.buffer] : [p.matrices.buffer]),
     ...data.bodies.flatMap((v) => [v.position.buffer, v.finish.buffer]),
     ...data.batches.flatMap((b) => [
       b.position.buffer,
       b.uv.buffer,
       b.color.buffer,
+      ...(b.index ? [b.index.buffer] : []),
+      ...(b.normal ? [b.normal.buffer] : []),
       ...(b.emitter ? [b.emitter.buffer] : []),
     ]),
   ]

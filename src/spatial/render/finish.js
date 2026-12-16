@@ -17,7 +17,7 @@ import { Bloom } from './lighting/bloom.js'
 import { Occlusion } from './lighting/contact.js'
 import { Scattering } from './lighting/atmosphere.js'
 
-import { cloudGLSL, skyGLSL } from './lighting/sky.js'
+import { cloudGLSL, shaftGLSL, skyGLSL } from './lighting/sky.js'
 
 const composite = /* glsl */ `
 precision highp float;
@@ -37,6 +37,7 @@ vec3 viewPos(vec2 uv) {
 float hash(vec2 p){return fract(52.982*fract(dot(p,vec2(.06711056,.00583715))));}
 ${cloudGLSL}
 ${skyGLSL}
+${shaftGLSL}
 float showers(vec2 coord,float rate){
   vec2 cell=vec2(coord.x-coord.y*.114,coord.y+time*rate);
   cell.y+=hash(vec2(floor(cell.x),rate))*71.;
@@ -47,9 +48,13 @@ float showers(vec2 coord,float rate){
 vec3 reflections(vec3 p,vec3 n,float rough,vec3 fallback,float jitter) {
   vec3 r=reflect(normalize(p),n);
   vec3 origin=p+n*.042;
-  float t=.083+jitter*.067;
-  float prev=t;
-  for(int i=0;i<34;i++){
+  // A shorter first step retains narrow highlights where a column
+  // meets a wet tile. Both tiers cover the same distance in metres.
+  bool fine=reflection>1.5;
+  float t=fine?.047+jitter*.028:.083+jitter*.067;
+  float prev=0.;
+  int steps=fine?60:34;
+  for(int i=0;i<steps;i++){
     vec3 q=origin+r*t;
     if(q.z>-.08) break;
     vec4 projected=projection*vec4(q,1.);
@@ -58,20 +63,24 @@ vec3 reflections(vec3 p,vec3 n,float rough,vec3 fallback,float jitter) {
     float gap=viewPos(xy).z-q.z;
     if(gap>0. && gap<.16+t*.155) {
       float hi=t;
-      for(int j=0;j<4;j++) {
+      vec2 hitUV=xy;
+      int refine=fine?6:4;
+      for(int j=0;j<refine;j++) {
         float mid=(prev+hi)*.5;
         q=origin+r*mid;
         projected=projection*vec4(q,1.);
         xy=.5+.5*projected.xy/projected.w;
-        if(viewPos(xy).z>q.z) hi=mid; else prev=mid;
+        if(viewPos(xy).z>q.z) { hi=mid; hitUV=xy; } else prev=mid;
       }
-      vec2 edge=smoothstep(vec2(0.),vec2(.085),min(xy,1.-xy));
+      // The last midpoint can lie on the far side of a silhouette.
+      // Read the last confirmed hit, never the background behind it.
+      vec2 edge=smoothstep(vec2(0.),vec2(.085),min(hitUV,1.-hitUV));
       float lod=clamp((rough-.1)*7.+log2(1.+hi)*.28,0.,5.);
-      vec3 hit=textureLod(picture,xy,lod).rgb;
-      return mix(fallback,hit,edge.x*edge.y*(1.-smoothstep(16.,35.,t)));
+      vec3 hit=textureLod(picture,hitUV,lod).rgb;
+      return mix(fallback,hit,edge.x*edge.y*(1.-smoothstep(16.,35.,hi)));
     }
     prev=t;
-    t=t*1.148+.05;
+    t=fine?t*1.082+.026:t*1.148+.05;
   }
   return fallback;
 }
@@ -110,8 +119,9 @@ void main(){
   vec4 color=textureLod(picture,tc,0.);
   vec3 c=color.rgb;
   float distanceToEye=length(p), noise=hash(gl_FragCoord.xy);
+  bool shaft=shaftLimits.y>shaftLimits.x;
   if(texture(depthMap,tc).r>=.999999) {
-    c=outside(eyeToWorld[3].xyz,ray);
+    c=shaft?haze:outside(eyeToWorld[3].xyz,ray);
   }else{
     vec4 info=texture(sourceInfo,tc);
     if(localBounce>.0 && info.a<.11&&p.z> -25.){
@@ -136,10 +146,13 @@ void main(){
       vec3 env=reflections(p,n,color.a,mix(c,haze,.2),noise);
       c=mix(c,env,weight);
     }
-    float d=distanceToEye*density;
-    c=mix(c,haze,1.-exp(-d*(.23+.34*d)));
+    if(!shaft){
+      float d=distanceToEye*density;
+      c=mix(c,haze,1.-exp(-d*(.23+.34*d)));
+    }
   }
-  c=stratifiedMist(c,eyeToWorld[3].xyz,ray,distanceToEye,stratum);
+  if(shaft)c=shaftAir(c,eyeToWorld[3].xyz,ray,distanceToEye);
+  else c=stratifiedMist(c,eyeToWorld[3].xyz,ray,distanceToEye,stratum);
   if(volumeCount>.5)c+=airAt(tc,distanceToEye);
   if(bloom>.0){
     vec3 a=texture(glareSmall,tc).rgb;
@@ -231,6 +244,7 @@ export class Finish {
       haze: new Color(climate.fog),
       horizon: new Color(climate.horizon ?? climate.fog),
       stratum: new Vector3(...(climate.mist ?? [0, 0, 0])),
+      shaftLimits: new Vector2(...(climate.shaftLimits ?? [0, 0])),
       density: profile.air[2],
       rain: climate.rain ?? 0,
       sun: new Color(climate.sun ?? 0).multiplyScalar(climate.sunPower ?? 1),
@@ -263,7 +277,8 @@ export class Finish {
     u.doAO.value = Number(this.occlusion.enabled)
     u.bloom.value = s.bloom ? this.profile.glow : 0
     u.bloomWeights.value.set(look.bloom, look.bloomWide, look.camera.bloomTail)
-    u.reflection.value = Number(s.look !== 'classic' && s.reflectionQuality === 'high')
+    const glossy = s.look !== 'classic' && s.reflectionQuality === 'high'
+    u.reflection.value = glossy ? (s.preset === 'cinematic' ? 2 : 1) : 0
     u.grain.value = s.noise === 'always' ? 0.026 : 0
     this.temporal.configure(s, this.lens.camcorder)
     this.fxaa = !!s.fxaa && !this.lens.camcorder && !this.temporal.enabled
@@ -284,7 +299,7 @@ export class Finish {
     this.bounce.render(renderer, camera, time, lamps.amount, lamps.uniforms.torchPower.value)
     this.occlusion.render(renderer, camera, this.buffer.height)
     if (u.bloom.value > 0) this.glare.render(renderer, this.lens.look)
-    this.fog.render(renderer, lamps, shafts, time)
+    this.fog.render(renderer, lamps, shafts)
     this.film.run(renderer, this.radiance)
     this.motes?.draw(renderer, camera, this.radiance)
     const ldr = this.fxaa || this.lens.camcorder ? this.graded : null

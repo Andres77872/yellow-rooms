@@ -63,7 +63,7 @@ export function readScaleX(transform) {
 const pad2 = (n) => String(n).padStart(2, '0')
 
 export class BootLoader {
-  // `root` is index.html's #boot; a page without it (the editor, tests) gets
+  // `root` is index.html's #boot; a page without it (such as a test harness) gets
   // a loader whose every method is a no-op.
   constructor(root) {
     this.root = root ?? null

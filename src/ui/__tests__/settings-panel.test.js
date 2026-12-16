@@ -34,13 +34,10 @@ it('explains unavailable controls and restores the stored preferences', () => {
   const { el, refresh } = bareBlock()
   for (const look of ['camcorder', 'classic', 'liminalPhoto', 'neutral', 'semiRealistic']) {
     for (const shadowQuality of ['low', 'medium', 'high', 'off', 'ultra']) {
-      const values = { look, shadowQuality, motionBlur: true, cameraFx: true, fxaa: true, outline: true }
+      const values = { look, shadowQuality, cameraFx: true, fxaa: true }
       refresh.call({ el }, store(values))
-      expect(el.out.checked).toBe(look === 'classic')
       expect(el.fxaa.checked).toBe(look !== 'camcorder')
-      expect(el.mblur.checked).toBe(look === 'camcorder' && !['low', 'off'].includes(shadowQuality))
-      refresh.call({ el }, store({ ...values, cameraFx: false }))
-      expect(el.mblur.disabled).toBe(true)
+      expect(el.fxaa.disabled).toBe(look === 'camcorder')
     }
   }
 })
@@ -116,75 +113,6 @@ describe('REDUCE FLICKER checkbox', () => {
     els.flicker.checked = false
     els.flicker.listeners.change()
     expect(onSetting).toHaveBeenCalledWith('reduceFlicker', false)
-  })
-})
-
-describe('WEBGPU PATH TRACER select (experimental)', () => {
-  it('sits in its own EXPERIMENTAL group behind ADVANCED, OFF first', () => {
-    const adv = SETTINGS_HTML.indexOf('data-k="adv"')
-    const group = SETTINGS_HTML.indexOf('<div class="group">EXPERIMENTAL</div>')
-    const box = SETTINGS_HTML.indexOf('data-k="pathTracer"')
-    expect(group).toBeGreaterThan(adv)
-    expect(box).toBeGreaterThan(group)
-    const options = [...SETTINGS_HTML.slice(box).matchAll(/<option value="([^"]+)">/g)].slice(0, 3).map((m) => m[1])
-    expect(options).toEqual(['off', 'viewer', 'realtime'])
-  })
-
-  it('shows OFF by default and follows the stored mode where WebGPU exists', () => {
-    const b = bareBlock()
-    b.refresh(store({}), { pathTracer: { ok: true, reason: '' } })
-    expect(b.el.pathTracer.value).toBe('off')
-    expect(b.el.pathTracer.disabled).toBe(false)
-    expect(b.el.pathTracerRow.title).toMatch(/REALTIME/)
-    b.refresh(store({ pathTracer: 'realtime' }), { pathTracer: { ok: true, reason: '' } })
-    expect(b.el.pathTracer.value).toBe('realtime')
-  })
-
-  it('reads OFF, locked, and says why without WebGPU, keeping the stored mode', () => {
-    const b = bareBlock()
-    b.refresh(store({ pathTracer: 'realtime' }), { pathTracer: { ok: false, reason: 'WebGPU is not available in this browser' } })
-    expect(b.el.pathTracer.value).toBe('off')
-    expect(b.el.pathTracer.disabled).toBe(true)
-    expect(b.el.pathTracerRow.title).toBe('Unavailable: WebGPU is not available in this browser')
-  })
-
-  it('explains the active mode, hardware errors and the separate tracing budget', () => {
-    const b = bareBlock()
-    b.refresh(store({}))
-    expect(b.el.traceQualityRow.hidden).toBe(true)
-    expect(b.el.traceQuality.disabled).toBe(true)
-    b.refresh(store({ pathTracer: 'viewer', pathTraceQuality: 'performance' }))
-    expect(b.el.traceQuality.value).toBe('performance')
-    expect(b.el.traceQualityRow.hidden).toBe(false)
-    expect(b.el.traceHelp.textContent).toMatch(/Press P to freeze/)
-    b.refresh(store({ pathTracer: 'realtime' }), { pathTracer: { ok: true, error: 'Device lost' } })
-    expect(b.el.traceHelp.textContent).toMatch(/Device lost.*retry/)
-    expect(b.el.pathTracer.disabled).toBe(false)
-    b.refresh(store({ pathTracer: 'viewer' }), { pathTracer: { ok: false, reason: 'Unavailable' } })
-    expect(b.el.traceQualityRow.hidden).toBe(true)
-    expect(b.el.traceHelp.hidden).toBe(true)
-  })
-
-  it('reports edits as the pathTracer setting', () => {
-    const els = {}
-    const root = {
-      querySelectorAll: () =>
-        [...SETTINGS_HTML.matchAll(/data-k="([^"]+)"/g)].map(([, k]) => {
-          const el = { dataset: { k }, listeners: {}, classList: { toggle: () => true } }
-          el.addEventListener = (evt, fn) => (el.listeners[evt] = fn)
-          el.setAttribute = () => {}
-          els[k] = el
-          return el
-        }),
-    }
-    const onSetting = vi.fn()
-    new SettingsBlock(root, { onSetting })
-    els.pathTracer.value = 'realtime'
-    els.pathTracer.listeners.change()
-    expect(onSetting).toHaveBeenCalledWith('pathTracer', 'realtime')
-    els.traceQuality.value = 'quality'
-    els.traceQuality.listeners.change()
-    expect(onSetting).toHaveBeenCalledWith('pathTraceQuality', 'quality')
   })
 })
 
@@ -266,42 +194,5 @@ describe('FPS MONITOR select', () => {
     els.fpsMon.value = 'fps'
     els.fpsMon.listeners.change()
     expect(onSetting).toHaveBeenLastCalledWith('fpsMonitor', 'fps')
-  })
-})
-
-describe('EXPERIMENTAL MAPS checkbox', () => {
-  it('sits in the simple view, in its own MAPS group, never behind ADVANCED', () => {
-    const adv = SETTINGS_HTML.indexOf('data-k="adv"')
-    const box = SETTINGS_HTML.indexOf('data-k="expMaps"')
-    expect(box).toBeGreaterThan(SETTINGS_HTML.indexOf('<div class="group">MAPS</div>'))
-    expect(box).toBeLessThan(adv)
-    expect(SETTINGS_HTML.slice(0, box)).toMatch(/EXPERIMENTAL MAPS <input type="checkbox" $/)
-  })
-
-  it('shows the stored opt-in', () => {
-    const b = bareBlock()
-    b.refresh(store({}))
-    expect(b.el.expMaps.checked).toBe(false)
-    b.refresh(store({ experimentalMaps: true }))
-    expect(b.el.expMaps.checked).toBe(true)
-  })
-
-  it('reports edits as the experimentalMaps setting', () => {
-    const els = {}
-    const root = {
-      querySelectorAll: () =>
-        [...SETTINGS_HTML.matchAll(/data-k="([^"]+)"/g)].map(([, k]) => {
-          const el = { dataset: { k }, listeners: {}, classList: { toggle: () => true } }
-          el.addEventListener = (evt, fn) => (el.listeners[evt] = fn)
-          el.setAttribute = () => {}
-          els[k] = el
-          return el
-        }),
-    }
-    const onSetting = vi.fn()
-    new SettingsBlock(root, { onSetting })
-    els.expMaps.checked = true
-    els.expMaps.listeners.change()
-    expect(onSetting).toHaveBeenLastCalledWith('experimentalMaps', true)
   })
 })

@@ -4,7 +4,7 @@ import { UI_CSS } from './theme.js'
 import { SETTINGS_HTML, SettingsBlock } from './settingsPanel.js'
 import { CONTROL_CHIPS, HUD_HTML, exitDistText, starePrompt } from './hud.js'
 import { TITLE_HTML, familyNote, stepMenuIndex } from './titleMenu.js'
-import { displayNameOf } from '../world/families/registry.js'
+import { displayNameOf } from '../spatial/catalog.js'
 
 // The transition / loading card fades off the new level's first frames
 // (theme.js panel-out) before it is hidden.
@@ -97,6 +97,30 @@ export class UI {
     this.refreshSettings()
   }
 
+  saveRecovery({ retry, previous, restart }) {
+    this.saveDialog?.remove()
+    const dialog = this.saveDialog = document.createElement('dialog')
+    dialog.id = 'save-recovery'
+    dialog.setAttribute('aria-labelledby', 'save-error')
+    dialog.innerHTML = '<p id="save-error">This location is no longer safe. Your save is unchanged.</p>'
+    const action = (label, fn) => {
+      const button = document.createElement('button')
+      button.textContent = label
+      button.onclick = () => {
+        dialog.close()
+        fn?.()
+      }
+      dialog.append(button)
+    }
+    if (previous) action('Restore previous save', previous)
+    action('Retry', retry)
+    action('Return to title')
+    action('Start over', restart)
+    dialog.onclose = () => dialog.remove()
+    document.body.append(dialog)
+    dialog.showModal()
+  }
+
   graphicsRecovery(message) {
     if (!message) {
       this.recovery?.remove()
@@ -117,6 +141,7 @@ export class UI {
   }
 
   dispose() {
+    this.saveDialog?.remove()
     this.recovery?.remove()
     clearTimeout(this._captionTimer)
     clearTimeout(this._leaveT)
@@ -179,7 +204,6 @@ export class UI {
         new SettingsBlock(rootEl, {
           onSetting: (k, v) => {
             this.onSetting?.(k, v)
-            this.refreshSettings()
           },
           onReset: () => this.onResetSettings?.(),
         })
@@ -231,7 +255,6 @@ export class UI {
     })
     this.el.familySelect.addEventListener('change', () => {
       this._syncFamilyNote()
-      // Engine prefetches the picked family's prop packs before ENTER (§9.1).
       this.onFamilyChange?.(this.el.familySelect.value)
     })
     this.el.cancelLoad.addEventListener('click', () => this.onCancelLoad?.())
@@ -239,17 +262,13 @@ export class UI {
     this.el.btnRetry.addEventListener('click', () => this.onRestart?.())
     this.root.querySelector('#btn-restart-p').addEventListener('click', () => this.onRestart?.())
     this.root.querySelector('#btn-quit').addEventListener('click', () => this.onQuit?.())
-    // The map editor lives at its own entry (/editor, see vite.config.ts).
-    this.root.querySelector('#btn-editor').addEventListener('click', () => {
-      location.href = '/editor'
-    })
   }
 
   // Pull every control back from the store. Also the way anything that changes a
   // setting outside the panels (the M key, RESET DEFAULTS) re-syncs the widgets.
   refreshSettings() {
     for (const b of this.settingsBlocks) {
-      b.refresh(this.settings, { autoPreset: this.autoPreset, pathTracer: this.pathTracerSupport })
+      b.refresh(this.settings, { autoPreset: this.autoPreset, hdr: this.hdr })
     }
     // Photosensitivity: the title wordmark's failing-tube flicker (theme.js)
     // stops with the in-world strobe.
@@ -267,12 +286,6 @@ export class UI {
     this.refreshSettings()
   }
 
-  // Whether the experimental WebGPU path tracer can run here ({ ok, reason }).
-  setPathTracerSupport(report) {
-    this.pathTracerSupport = report
-    this.refreshSettings()
-  }
-
   setSeedInput(v) {
     this.el.seedInput.value = v
   }
@@ -286,61 +299,6 @@ export class UI {
 
   _syncFamilyNote() {
     if (this.el.familyNote) this.el.familyNote.textContent = familyNote(this.el.familySelect.value)
-  }
-
-  // DEV forced family (§8.4): a MAP option the shipped list does not carry,
-  // added under `group` so setFamilyInput keeps it. A plain legacy list first
-  // moves its options into a BUILDINGS group, the layout
-  // titleMenu.familyOptionsHtml gives a mixed list. No-op if already listed.
-  addFamilyOption(value, label, group = null) {
-    const select = this.el.familySelect
-    if (!select || [...select.options].some((o) => o.value === value)) return
-    const doc = select.ownerDocument ?? globalThis.document
-    const option = doc.createElement('option')
-    option.value = value
-    option.textContent = label
-    if (!group) {
-      select.appendChild(option)
-      return
-    }
-    const groups = () => [...select.querySelectorAll('optgroup')]
-    if (!groups().length) {
-      const keep = select.value
-      const buildings = doc.createElement('optgroup')
-      buildings.label = 'BUILDINGS'
-      buildings.append(...select.querySelectorAll('option'))
-      select.appendChild(buildings)
-      // Moving options can reset a <select>'s pick: restate it.
-      select.value = keep
-    }
-    let target = groups().find((g) => g.label === group)
-    if (!target) {
-      target = doc.createElement('optgroup')
-      target.label = group
-      select.appendChild(target)
-    }
-    target.appendChild(option)
-  }
-
-  // Undo addFamilyOption: drop `value` only if it sits under `group` (a
-  // shipped option of the same value is never touched), drop the group once
-  // empty, and unwrap a BUILDINGS group left alone so the list is plain again.
-  // A removed selection lands on office, like an unknown setFamilyInput.
-  removeFamilyOption(value, group) {
-    const select = this.el.familySelect
-    const option = select && [...select.options].find((o) => o.value === value)
-    const parent = option?.parentNode
-    if (!option || parent?.tagName !== 'OPTGROUP' || parent.label !== group) return
-    const keep = select.value === value ? 'office' : select.value
-    option.remove()
-    if (!parent.querySelector('option')) parent.remove()
-    const groups = [...select.querySelectorAll('optgroup')]
-    if (groups.length === 1 && groups[0].label === 'BUILDINGS') {
-      select.append(...groups[0].querySelectorAll('option'))
-      groups[0].remove()
-    }
-    // Moving options can reset a <select>'s pick: restate it.
-    this.setFamilyInput(keep)
   }
 
   // Title settings side sheet. Opening moves focus into the sheet; closing
@@ -449,9 +407,10 @@ export class UI {
     this._syncFamilyNote()
     this._showOnly(Phase.TITLE)
   }
-  pursuitCue(above) {
+  pursuitCue(direction) {
     if (!this.settings.get('pursuitCaptions') || this._phase !== Phase.PLAYING) return
-    const text = above ? 'Footsteps above' : 'Footsteps below'
+    const text = direction === 'above' ? 'Footsteps above' :
+      direction === 'below' ? 'Footsteps below' : 'Footsteps nearby'
     if (this.el.caption.textContent !== text) this.el.caption.textContent = text
     clearTimeout(this._captionTimer)
     this._captionTimer = setTimeout(() => { this.el.caption.textContent = '' }, 1200)

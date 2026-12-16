@@ -1,5 +1,5 @@
 import { it, vi, expect } from 'vitest'
-import { prelink } from '../prelink.js'
+import { prelink, uploadSurfaces } from '../prelink.js'
 
 function fixture() {
   const gl = { isContextLost: vi.fn(() => false), getExtension: () => ({ COMPLETION_STATUS_KHR: 3 }),
@@ -30,4 +30,11 @@ it('uses non-blocking completion, with a deadline and a no-extension fallback', 
   gl.getExtension = () => null
   expect(await prelink(renderer, {}, {}, () => true)).toBe(false)
   expect(gl.getProgramParameter).toHaveBeenCalledTimes(2)
+})
+
+it('stops the texture upload batch if a newer scene replaces it', async () => {
+  const view = { surfaces: { loaded: new Set([{ image: {} }, { image: {} }]) } }
+  const renderer = { initTexture: vi.fn(() => { view.disposed = true }) }
+  await uploadSurfaces(renderer, view, () => true, 0)
+  expect(renderer.initTexture).toHaveBeenCalledOnce()
 })

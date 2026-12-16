@@ -10,13 +10,15 @@ import {
   Vector4,
 } from 'three'
 import { opticsGLSL } from './lighting/optics.js'
+import { shelterGLSL } from './lighting/rain.js'
+import { homesteadGLSL, interiorGLSL } from './lighting/interior.js'
 import { solarGLSL, penumbraGLSL } from './lighting/sunlight.js'
 import { cloudGLSL } from './lighting/sky.js'
 import { visibilityGLSL, localLightingGLSL, directGLSL } from './lighting/illumination.js'
 
 // The diving hall may sit directly above the inlet. Match a surface to
 // the nearest *vertical* tide inside the footprint of each local basin.
-const MAX_BATHS = 12
+const MAX_BATHS = 28
 const MAX_RINGS = 6
 
 // Keep the level of each impact. A lower bath may be directly under a
@@ -73,6 +75,12 @@ const surfaces = {
   rust: ['rust', 0xd3bd9e, 0.54, 0.47, 0.06],
   iron: ['iron', 0xa09787, 0.48, 0.78, 0.12],
   trim: [null, 0x8c9699, 0.38, 0.65, 0.11],
+  steel: ['rust', 0x505356, 0.281, 0.78, 0.23],
+  flange: ['rust', 0x89847b, 0.31, 0.78, 0.24],
+  safety: ['rust', 0xc58639, 0.365, 0.32, 0.12],
+  rubber: [null, 0x222428, 0.37, 0.09, 0.08],
+  grate: [null, 0x696e6f, 0.36, 0.7, 0.16],
+  guard: [null, 0x626a6c, 0.48, 0.57, 0.06],
   black: [null, 0x242124, 0.68, 0.13],
   root: [null, 0x47301b, 0.78],
   red: [null, 0x9d3119, 0.39, 0.56, 0.11],
@@ -98,6 +106,7 @@ const surfaces = {
   plastic: [null, 0xf3e9d4, 0.36, 0, 0.115],
   fabric: [null, 0xb8aa9d, 0.94],
   glass: [null, 0x628b9c, 0.2, 0.51, 0.77],
+  silvered: [null, 0x476070, 0.117, 0.65, 0.9],
   pane: [null, 0x7395ac, 0.19, 0.47, 0.21],
   mirror: [null, 0xafbbc2, 0.075, 0.95, 1],
   chequer: [null, 0xe4d9b6, 0.24, 0.08, 0.39],
@@ -114,6 +123,10 @@ const surfaces = {
   green: [null, 0x3d5c4e, 0.47, 0.11],
   litWindow: [null, 0xffbf79, 0.27, 0.02, 0.19, 1.61],
   frost: [null, 0x8eafce, 0.33, 0.07, 0.17, 0.83],
+  clerestory: [null, 0x605e54, 0.23, 0.41, 0.67, 1.06],
+  wiredGlass: [null, 0x475955, 0.25, 0.38, 0.62, 1.24],
+  nightGlass: [null, 0x17243a, 0.19, 0.61, 0.83, 0.65],
+  landscape: [null, 0xf7ead1, 0.53, 0, 0.12],
   porcelain: [null, 0xe6e9de, 0.33, 0, 0.09],
   mosaic: [null, 0xceebed, 0.29, 0, 0.22],
   lapis: [null, 0x214e79, 0.31, 0.08, 0.18],
@@ -181,18 +194,42 @@ const surfaceKind = {
   litWindow: 30,
   frost: 31,
   fluoro: 32,
+  steel: 33,
+  flange: 34,
+  safety: 35,
+  rubber: 36,
+  grate: 37,
+  guard: 38,
+  clerestory: 39,
+  wiredGlass: 40,
+  nightGlass: 41,
+  landscape: 42,
+  silvered: 43,
 }
 
 const vertexShader = `
 #include <skinning_pars_vertex>
-out vec3 vWorld, vNormal, vTint;
+out vec3 vWorld, vNormal, vTint, vLocal;
+#ifdef CREATURE
+in vec2 surface;
+out vec2 vSurface;
+#endif
 out vec2 vUv;
+#ifdef USE_INSTANCING
+in float stockBox;
+#endif
+flat out vec2 vFaceSize;
 in float emitterIndex;
 flat out int vEmitter;
 uniform int kind;
 uniform float motionTime;
 void main(){
   vec3 transformed=position, objectNormal=normal;
+  vFaceSize=vec2(0.);
+  vUv=uv;
+  #ifdef CREATURE
+    vSurface=surface;
+  #endif
   #include <skinbase_vertex>
   #include <skinning_vertex>
   #include <skinnormal_vertex>
@@ -200,8 +237,23 @@ void main(){
     transformed=(instanceMatrix*vec4(transformed,1.)).xyz;
     mat3 m=mat3(instanceMatrix);
     objectNormal=m*(objectNormal/max(vec3(1e-9),vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]))));
+    if(stockBox>.5){
+      vec3 extent=vec3(length(m[0]),length(m[1]),length(m[2]));
+      vFaceSize=abs(normal.x)>.5?extent.zy:abs(normal.y)>.5?extent.xz:extent.xy;
+      vUv*=vFaceSize;
+    }
   #endif
+  vLocal=transformed;
   vWorld=(modelMatrix*vec4(transformed,1.)).xyz;
+  #ifdef USE_INSTANCING
+    if(kind==29){
+      vec3 root=instanceMatrix[3].xyz;
+      float gust=sin(motionTime*1.73+dot(root.xz,vec2(.57,.89)));
+      float wave=sin(motionTime*3.1+root.x*2.3-root.z*1.64);
+      float h=length(instanceMatrix[1].xyz);
+      vWorld.xz+=uv.x*uv.x*h*vec2(.14*gust+.057*wave,.073*gust);
+    }
+  #else
   // Airflow bends the unsecured fabric. The pinned edge is always at u=0.
   if(kind==28 || kind==29){
     float t=motionTime;
@@ -216,8 +268,8 @@ void main(){
       vWorld.y+=reach*(.018*f+.021);
     }
   }
+  #endif
   vNormal=normalize(transpose(mat3(viewMatrix))*normalMatrix*objectNormal);
-  vUv=uv;
   vEmitter=int(emitterIndex)-1;
   #ifdef USE_COLOR
     vTint=color.rgb;
@@ -232,8 +284,12 @@ void main(){
 
 const fragmentShader = `
 precision highp float;
-in vec3 vWorld, vNormal, vTint;
+in vec3 vWorld, vNormal, vTint, vLocal;
+#ifdef CREATURE
+in vec2 vSurface;
+#endif
 in vec2 vUv;
+flat in vec2 vFaceSize;
 flat in int vEmitter;
 layout(location=0) out vec4 colorBuffer;
 layout(location=1) out vec4 normalBuffer;
@@ -246,7 +302,8 @@ uniform sampler2D albedo, packedArm, normalMap;
 uniform float time, materialScale, emission, neutral;
 uniform vec4 baths[${MAX_BATHS}];
 uniform float tideBase,tideRise,motionTime;
-uniform vec4 wake[${MAX_RINGS}], garage, court;
+uniform vec4 wake[${MAX_RINGS}];
+${shelterGLSL}
 ${solarGLSL}
 ${cloudGLSL}
 uniform float sunDisk;
@@ -284,9 +341,7 @@ vec2 ripples(vec3 p){
 }
 
 vec2 splatter(vec3 p){
-  bool atrium=p.x>court.x && p.x<court.y && p.z>court.z && p.z<court.w;
-  if(garage.x==0. || (!atrium && abs(p.x)<garage.x && p.z>garage.y && p.z<garage.z && p.y<garage.w-.08))
-    return vec2(0.);
+  if(garage.x==0. || covered(p))return vec2(0.);
   vec2 uv=p.xz*2.17;
   float tag=hash(floor(uv));
   vec2 d=fract(uv)-.33-.34*vec2(tag,fract(tag*27.3));
@@ -296,6 +351,8 @@ vec2 splatter(vec3 p){
 }
 ${penumbraGLSL}
 ${opticsGLSL}
+${interiorGLSL}
+${homesteadGLSL}
 
 vec3 shade(vec3 l,vec3 v,vec3 n,vec3 base,float rough,float metal) {
   float nl=max(dot(n,l),0.), nv=max(dot(n,v),.001);
@@ -313,8 +370,10 @@ vec3 shade(vec3 l,vec3 v,vec3 n,vec3 base,float rough,float metal) {
 
 ${directGLSL}
 void main(){
+  #ifdef SECONDARY_VIEW
   if(waterPlane.z>.5 && (vWorld.y<waterPlane.x+.003||kind==1||kind==12))discard;
   if((vWorld.x-clipWall.x)*clipWall.y<-.012) discard;
+  #endif
   vec3 n=normalize(vNormal);
   vec3 v=normalize(cameraPosition-vWorld);
   if(dot(n,v)<0.) n=-n;
@@ -322,8 +381,12 @@ void main(){
   vec2 uv=vUv*materialScale;
   vec3 base=diffuse*vTint;
   float rough=response.x, metal=response.y, reflectivity=response.z, occ=1.;
+  #ifdef CREATURE
+    rough=vSurface.x;
+    metal=vSurface.y;
+  #endif
   vec2 grain=vWorld.xz+vWorld.y*vec2(.33,.51);
-  if(scan) {
+  if(scan && kind<33) {
     vec3 col=texture(albedo,uv).rgb;
     vec3 arm=texture(packedArm,uv).rgb;
     vec3 detail=texture(normalMap,uv).xyz*2.-1.;
@@ -506,9 +569,72 @@ void main(){
     float seam=1.-smoothstep(.003,.012+pixel*.04,abs(fract(uv.x/.548)-.5));
     base*=(1.-.158*printInk)*(.8+.2*fibre)*(1.-stain*.26)*(1.-.084*seam);
     base*=1.-(1.-smoothstep(.09,.54,uv.y))*.14;
+  } else if(kind>=33 && kind<=38) {
+    // Weathering in metres, independent of the length of each instanced
+    // section. Streaks run down the steel. Pits break up the reflected rim.
+    float pixel=max(length(dFdx(vLocal)),length(dFdy(vLocal)));
+    float streak=noise(vLocal.xz*19.+vLocal.y*.47);
+    vec2 q=vec2(vLocal.x+vLocal.z*.77,vLocal.y+vLocal.z*.25);
+    float grit=mix(noise(q*181.),.5,smoothstep(.003,.016,pixel));
+    float wear=.23*noise(q*2.4)+.24*noise(vLocal.zy*3.2)+.19*noise(vLocal.xz*15.7)+.18*streak+.16*grit;
+    float chips=smoothstep(.65,.76,wear+.132*(grit-.5));
+    if(scan) {
+      // Triplanar in assembly coordinates. The patina follows the cabin
+      // through its stroke and wraps around barrels without a UV seam.
+      vec3 weights=face*face;
+      weights*=weights;
+      weights/=dot(weights,vec3(1.));
+      vec3 p=vLocal*materialScale;
+      vec3 rust=texture(albedo,p.zy).rgb*weights.x+texture(albedo,p.xz).rgb*weights.y+texture(albedo,p.xy).rgb*weights.z;
+      vec3 pits=texture(normalMap,p.zy).xyz*weights.x+texture(normalMap,p.xz).xyz*weights.y+texture(normalMap,p.xy).xyz*weights.z;
+      float scuff=clamp((rust.r-rust.b)*3.4,0.,1.);
+      float damage=smoothstep(.48,.67,scuff*(.24+wear)+.4*chips);
+      chips=mix(chips,damage,.78);
+      base*=.72+.5*scuff+.34*rust;
+      vec2 bump=(pits.xy-.5)*(.42+.61*chips);
+      n=normalize(n+vec3(bump.x,bump.y,-bump.x)*.65);
+    }
+    if(kind>=37){
+      // Deep bearing bars close up at a grazing angle. The net over a
+      // safety basket uses finer wire and stays open when viewed edge-on.
+      vec2 grid=uv*(kind==37?vec2(6.5,11.5):vec2(11.,10.));
+      vec2 line=.5-abs(fract(grid)-.5);
+      vec2 px=fwidth(grid);
+      float grazing=1.-abs(dot(face,v));
+      vec2 width=kind==37?vec2(.075,.117)+vec2(.104,.27)*grazing*grazing:vec2(.055);
+      if(kind==37)width=mix(width,vec2(.51),smoothstep(.53,1.36,px));
+      #ifdef MASKED
+        if(all(greaterThan(line,width)))discard;
+      #endif
+      float ridge=min(line.x/width.x,line.y/width.y);
+      base*=.46+.54*(1.-smoothstep(.41,1.,ridge));
+    }
+    base*=.66+.44*wear+.32*(grit-.5);
+    if(kind!=36) {
+      base=mix(base,kind==35?vec3(.074,.057,.042):vec3(.125,.047,.018),chips);
+      metal=mix(metal,kind==35?.65:.08,chips);
+    }
+    rough=clamp(rough+.23*(wear-.5)+.27*chips+.055*(grit-.5),.21,.72);
+    vec3 scratch=vec3(streak-.5,grit-.5,wear-.5);
+    n=normalize(n+scratch*(.098+.28*chips)*(1.-smoothstep(.008,.075,pixel)));
+  } else if(kind==43){
+    // Fine pitting at the foot of a mirror where the backing has lifted.
+    // Distortion lives in the panel, so the reflection moves with it.
+    vec2 q=vec2(vLocal.x+.67*vLocal.z,vLocal.y);
+    float grime=noise(q*4.3)+.24*noise(q*65.)+.13*noise(q*117.);
+    float stain=smoothstep(.83,1.05,grime+.29*(1.-smoothstep(.1,.81,uv.y)));
+    base=mix(base,vec3(.059,.032,.011),stain);
+    rough=mix(rough,.68,stain);
+    reflectivity*=1.-stain*.91;
+    n=normalize(n+vec3(.019*sin(q.y*3.),.015*cos(q.x*4.37),.017*sin(q.y*3.26)));
+  } else if(kind==42){
+    vec2 paint=uv+.005*(noise(uv*vec2(241.,113.))-.5);
+    base*=homestead(paint,0.,1.)*(.75+.38*noise(uv*221.));
   } else if(kind==4 || kind==18) {
     vec2 hole=abs(fract(uv*9.)-.5);
-    if(max(hole.x,hole.y)<.415) discard;
+    #ifdef MASKED
+      if(max(hole.x,hole.y)<.415) discard;
+    #endif
   } else if(kind==5) {
     float cracks=noise(grain*3.84)*.117+noise(grain*11.74)*.064;
     float exposure=garage.x>0.?.13:.011;
@@ -531,6 +657,23 @@ void main(){
     base*=mix(vec3(1.),vec3(.21,.38,.23),lichen);
     rough=mix(rough,.34,wet*.87);
   }
+  // Round the light over the last few millimetres of an extrusion. Recover
+  // both directions from the face itself, including on a sloping brace.
+  // Filter the lip away before it can sparkle at long range.
+  if(vFaceSize.x>0.) {
+    vec2 px=fwidth(vUv);
+    vec2 inset=min(vUv,vFaceSize-vUv);
+    float radius=min(.014,.17*min(vFaceSize.x,vFaceSize.y));
+    vec2 lip=(1.-smoothstep(vec2(0.),vec2(radius)+px*.36,inset))
+             *(1.-smoothstep(vec2(.5),vec2(2.4),px/max(.0001,radius)));
+    vec3 dx=dFdx(vWorld),dy=dFdy(vWorld);
+    vec2 a=dFdx(vUv),c=dFdy(vUv);
+    float det=a.x*c.y-a.y*c.x;
+    vec2 slope=lip*sign(vUv-.5*vFaceSize)*sign(det);
+    vec3 roll=dx*(c.y*slope.x-c.x*slope.y)+dy*(a.x*slope.y-a.y*slope.x);
+    n=normalize(n+.87*roll/max(1e-12,abs(det)));
+    rough=mix(rough,.34,.31*max(lip.x,lip.y));
+  }
   if(neutral>0.) {
     base=vec3(.46);
     metal=0.; rough=.78; n=face; reflectivity=0.;
@@ -541,6 +684,18 @@ void main(){
   vec3 room=ambient*(radiometry.x+sky*radiometry.z)+gi.rgb*radiometry.y;
   vec3 light=base*room*occ*(1.-metal*.85)*bodyContact(vWorld,n);
   if(kind!=1&&kind!=12)light+=surroundings(vWorld,n,v,base,rough,metal,reflectivity,room,sky);
+  if(kind>=33 && kind<=38 && neutral<.5 && opticalQuality>0) {
+    // Narrow reflections of the cold overhead runs on the oiled stock.
+    // Wider, duller reflections where the oxide has broken the finish.
+    vec3 r=reflect(-v,n);
+    float width=.009+.16*rough*rough;
+    vec2 slope=abs(vec2(r.x+.32*r.z,r.z-.46*r.y));
+    vec2 strip=1.-smoothstep(vec2(.0),vec2(width),slope);
+    float sheen=pow(1.-clamp(dot(n,v),0.,1.),4.);
+    float polish=1.-smoothstep(.24,.57,rough);
+    light+=upper*(.14+.86*sky)*(.04+.26*metal+.42*sheen)*polish*
+           ((strip.x+.71*strip.y)*smoothstep(-.24,.47,r.y)+.39*sheen);
+  }
   vec4 key=vec4(0.);
   if(sunTexel>0.){
     vec3 daylightFlux=shade(sunDir,v,n,base,rough,metal)*sun*daylight(vWorld,face)*cloudShade(vWorld,sunDir)*(actorSkin?1.:actorShade(vWorld,sunDir,45.));
@@ -559,6 +714,10 @@ void main(){
   }
   float circuit=kind==7?1.-amount:kind==8?amount:1.;
   vec3 filament=base;
+  #ifdef CREATURE
+    // Only polished eye and warning highlights retain light in the dark.
+    filament*=1.+6.*(1.-smoothstep(.22,.29,rough));
+  #endif
   if(vEmitter>=0 && emission>0.){
     vec3 watts=lamp(vEmitter,1).rgb;
     circuit=lamp(vEmitter,3).y;
@@ -570,7 +729,17 @@ void main(){
     // The dark diffuser remains visible when its circuit is open.
     light*=mix(.35,1.,min(1.,circuit));
   }
-  if(kind==30){
+  if(kind==41){
+    vec2 gaze=vec2(dot(v,cross(face,vec3(0.,1.,0.))),v.y);
+    vec2 p=uv*.083-.98*gaze/max(dot(face,v),.16);
+    p+=vec2(.51,.542);
+    p.x=fract(p.x);
+    filament=homestead(p,1.,cos(motionTime*.27))*(.9+.11*noise(uv*vec2(57.,2.3)));
+  } else if(kind==39||kind==40){
+    filament=behindGlass(uv,v,face,kind==40,circuit);
+    light*=.57;
+    circuit=.75+.25*circuit;
+  } else if(kind==30){
     // Deep sill behind two layers of glass. The slats are displaced by
     // the viewing angle, so they move relative to the actual mullions.
     vec2 window=vUv/vec2(1.82,1.48);
@@ -642,6 +811,7 @@ void main(){
 export class Surfaces {
   constructor(common, anisotropy) {
     this.common = common
+    this.reflected = new Map()
     this.anisotropy = anisotropy
     this.materials = new Map()
     this.maps = new Map()
@@ -705,7 +875,13 @@ export class Surfaces {
         }),
       )
     }
+    // Keep the main opaque program free of discard, so hidden floors
+    // fail the early depth test before evaluating the room's lights.
+    const defines = {}
+    if (this.common.canopy?.value.length) defines.ROOFS = this.common.canopy.value.length
+    if ([4, 18, 37, 38].includes(kind)) defines.MASKED = 1
     const mat = new ShaderMaterial({
+      defines,
       uniforms,
       vertexShader,
       fragmentShader,
@@ -716,12 +892,45 @@ export class Surfaces {
       depthWrite: kind !== 9 && kind !== 12,
     })
     mat.defaultAttributeValues.emitterIndex = [0]
+    mat.defaultAttributeValues.stockBox = [0]
     this.materials.set(key, mat)
     return mat
+  }
+  // Clipping belongs exclusively to a reflected camera. Resolve its
+  // materials once after loading the models. Both programs see the same
+  // uniforms, texture handles, instance colours and skinning streams.
+  reflectionPass(scene) {
+    const bindings = []
+    scene.traverse((mesh) => {
+      const m = mesh.material
+      if (!mesh.isMesh || !mesh.layers.isEnabled(0) || m.fragmentShader !== fragmentShader) return
+      if (!this.reflected.has(m)) {
+        const reflected = new ShaderMaterial({
+          uniforms: m.uniforms,
+          defines: { ...m.defines, SECONDARY_VIEW: 1 },
+          vertexShader,
+          fragmentShader,
+          side: m.side,
+          glslVersion: m.glslVersion,
+          vertexColors: m.vertexColors,
+          transparent: m.transparent,
+          depthWrite: m.depthWrite,
+        })
+        reflected.defaultAttributeValues = m.defaultAttributeValues
+        this.reflected.set(m, reflected)
+      }
+      bindings.push({ mesh, direct: m, reflected: this.reflected.get(m) })
+    })
+    return (active) => {
+      for (const entry of bindings)
+        entry.mesh.material = active ? entry.reflected : entry.direct
+    }
   }
   dispose() {
     this.disposed = true
     for (const m of this.materials.values()) m.dispose()
+    for (const m of this.reflected.values()) m.dispose()
+    this.reflected.clear()
     for (const texture of this.loaded) texture.dispose()
     this.loaded.clear()
     this.maps.clear()

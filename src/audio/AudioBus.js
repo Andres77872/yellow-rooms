@@ -1,20 +1,7 @@
 import * as THREE from 'three'
 import { AmbientCueDirector } from './ambientCueDirector.js'
 import { MusicPlayer } from './music/MusicPlayer.js'
-import {
-  MAP_FAMILY_HOTEL,
-  MAP_FAMILY_LATTICE,
-  MAP_FAMILY_OFFICE,
-  MAP_FAMILY_SEWER,
-  MAP_FAMILY_TOWER,
-} from '../world/mapTypes.js'
-import {
-  SURFACE_CARPET,
-  SURFACE_CONCRETE,
-  SURFACE_DECK,
-  SURFACE_TILE,
-} from '../world/stepSurface.js'
-import { byFamily, familyAudio } from '../world/families/registry.js'
+import familyMix from './familyMix.json' with { type: 'json' }
 
 // Procedural audio — every effect and bed is synthesised; the only assets are
 // the public-domain MIDI scores the PA music plays (music/MusicPlayer.js),
@@ -68,27 +55,27 @@ const FAMILY_GLIDE = 1.2
 //   oneShot/interval: the family's texture sound. Atmosphere only — threat
 //     pacing stays with the cue director.
 export const FAMILY_SPACES = Object.freeze({
-  [MAP_FAMILY_OFFICE]: {
+  office: {
     decay: 0.55, wet: 0.08, tone: 2400, damp: 0.75, hum: 1, oneShot: null,
     bed: { rumble: 0.12, rumbleLP: 240, air: 0.03, airF: 650, wind: 0, water: 0 },
     pad: { freqs: [110, 164.81, 246.94], gain: 0.016, lp: 520 },
   },
-  [MAP_FAMILY_HOTEL]: {
+  hotel: {
     decay: 0.6, wet: 0.08, tone: 2000, damp: 0.85, hum: 0.55, oneShot: null,
     bed: { rumble: 0.1, rumbleLP: 200, air: 0.022, airF: 480, wind: 0, water: 0 },
     pad: { freqs: [98, 146.83, 233.08], gain: 0.017, lp: 460 },
   },
-  [MAP_FAMILY_TOWER]: {
+  tower: {
     decay: 1.3, wet: 0.16, tone: 3200, damp: 0.5, hum: 0.7, oneShot: 'wind', interval: [18, 38],
     bed: { rumble: 0.07, rumbleLP: 220, air: 0.018, airF: 900, wind: 0.06, water: 0 },
     pad: { freqs: [130.81, 196, 293.66], gain: 0.014, lp: 760 },
   },
-  [MAP_FAMILY_SEWER]: {
+  sewer: {
     decay: 2.2, wet: 0.22, tone: 1500, damp: 0.6, hum: 0.8, oneShot: 'drip', interval: [3, 10],
     bed: { rumble: 0.13, rumbleLP: 170, air: 0.01, airF: 600, wind: 0, water: 0.04 },
     pad: { freqs: [73.42, 77.78, 110], gain: 0.018, lp: 340 },
   },
-  [MAP_FAMILY_LATTICE]: {
+  lattice: {
     decay: 1.5, wet: 0.15, tone: 2300, damp: 0.55, hum: 0.6, oneShot: 'creak', interval: [14, 32],
     bed: { rumble: 0.11, rumbleLP: 190, air: 0.016, airF: 1100, wind: 0.03, water: 0 },
     pad: { freqs: [87.31, 123.47, 185], gain: 0.015, lp: 580 },
@@ -115,7 +102,7 @@ export class AudioBus {
     this.ambientCues = new AmbientCueDirector()
     this.volume = 0.9
     this._muted = false
-    this.family = MAP_FAMILY_OFFICE
+    this.family = 'office'
     this.whiteBuf = null
     this.pinkBuf = null
     this._padOsc = []
@@ -334,7 +321,7 @@ export class AudioBus {
 
   get _space() {
     // A liminal family's own record row first, then its base family's (§5.1).
-    return familyAudio(this.family)?.space ?? byFamily(FAMILY_SPACES, this.family)
+    return familyMix[this.family]?.space ?? FAMILY_SPACES[this.family] ?? FAMILY_SPACES.office
   }
 
   _applySpace() {
@@ -705,20 +692,20 @@ export class AudioBus {
     if (primary) this._retire(primary, nodes)
   }
 
-  // Surface-aware footstep (see world/stepSurface.js): each material gets its
+  // Surface-aware footstep: each material gets its
   // own procedural recipe — a soft filtered scuff on carpet, gaining a heel
   // tick, body knock and modal ring as the floor hardens. Every layer is
   // jittered, alternating feet sit a hair left/right, and the whole family is
   // pink-noise based and band-limited: footsteps are the most frequent sound
   // in the game, so they carry body, never hiss, and sit ~4 dB under the old
   // white-noise steps (against a room tone that dropped ~7 dB).
-  footstep(speed = 0, surface = SURFACE_CARPET) {
+  footstep(speed = 0, surface = 'carpet') {
     if (!this.started) return
     const loud = Math.min(1.25, 0.62 + speed * 0.04)
     const r = Math.random
     this._stepSide = -this._stepSide
     const pan = this._stepSide * 0.08
-    if (surface === SURFACE_TILE) {
+    if (surface === 'tile') {
       // Hard ceramic: soft heel tick + short body knock + faint ping.
       this._noiseVoice({
         vol: 0.055 * loud, dur: 0.025, attack: 0.002, pan,
@@ -729,7 +716,7 @@ export class AudioBus {
         filters: [{ type: 'bandpass', freq: 1050 + r() * 350, q: 1.3 }],
       })
       this._ringVoice({ freqs: [2200 + r() * 600], vols: [0.01 * loud], dur: 0.14, pan })
-    } else if (surface === SURFACE_CONCRETE) {
+    } else if (surface === 'concrete') {
       // Dense slab: dull mid thud with a dry grit tail, no ring.
       this._noiseVoice({
         vol: 0.15 * loud, dur: 0.08, pan,
@@ -739,7 +726,7 @@ export class AudioBus {
         vol: 0.045 * loud, dur: 0.12, rate: 1.1, pan,
         filters: [{ type: 'bandpass', freq: 1500 + r() * 500, q: 0.8 }, { type: 'lowpass', freq: 4000 }],
       })
-    } else if (surface === SURFACE_DECK) {
+    } else if (surface === 'deck') {
       // Raised metal: low hollow boom + clank + inharmonic catwalk ring.
       this._noiseVoice({
         vol: 0.15 * loud, dur: 0.14, rate: 0.5 + r() * 0.1, pan,
@@ -767,7 +754,7 @@ export class AudioBus {
   // Landing after genuine airborne time (drops through slab holes — stair
   // walking is glue-to-ground and never fires this): a weighted body thump
   // scaled by fall speed, layered over the surface's own step.
-  land(impact = 0, surface = SURFACE_CARPET) {
+  land(impact = 0, surface = 'carpet') {
     if (!this.started) return
     const w = Math.min(1, Math.max(0, (impact - 2.5) / 9))
     if (w <= 0) return
@@ -949,7 +936,14 @@ export class AudioBus {
       ...context,
       tension: this.tension,
     })
-    if (cue === 'distant') this._distantEvent()
+    if (cue === 'distant' && !this._muted && !this._stalled()) {
+      const layers = context.distant?.()
+      if (!layers) this._distantEvent()
+      else for (const layer of layers) {
+        if (layer.freqs) this._ringVoice(layer)
+        else this._noiseVoice(layer)
+      }
+    }
     if (!this._stalled() && !this._muted) this.music.update()
     // Family texture (drips/creaks/gusts) runs on its own clock; it is scenery,
     // so unlike the fake-outs it doesn't pause for danger.

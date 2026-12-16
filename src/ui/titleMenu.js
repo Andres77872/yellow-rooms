@@ -1,9 +1,5 @@
 import { IS_TOUCH } from '../core/device.js'
-import { MAP_FAMILY_ORDER } from '../world/mapFamily.js'
-import { DEFAULT_WORLD_CONFIG } from '../world/config.js'
-import { displayNameOf, isLiminal, noteOf } from '../world/families/registry.js'
-import { selectableFamilies } from '../world/families/select.js'
-import { WORLD_GEN_VERSION } from '../world/constants.js'
+import { worlds, worldIds } from '../spatial/catalog.js'
 import { SETTINGS_HTML } from './settingsPanel.js'
 import { CONTROL_CHIPS } from './hud.js'
 
@@ -13,15 +9,8 @@ import { CONTROL_CHIPS } from './hud.js'
 // Lifecycle (open/close, focus, arrow keys) lives in overlays.js; styles in
 // theme.js. Element ids are the UI class's cache contract — keep them stable.
 
-// One-line spatial identity per map family, shown under the MAP picker.
-// Mirrors the README family table; unknown families show nothing. The text
-// lives in the family records (families/legacy.js, families/<id>/record.js).
-export const FAMILY_NOTES = Object.freeze(Object.fromEntries(
-  MAP_FAMILY_ORDER.map((family) => [family, noteOf(family)])
-))
-
 export function familyNote(family) {
-  return Object.hasOwn(FAMILY_NOTES, family) ? FAMILY_NOTES[family] : ''
+  return Object.hasOwn(worlds, family) ? worlds[family][1] : ''
 }
 
 // ArrowUp/ArrowDown focus step through the menu's [data-nav] items, wrapping
@@ -40,19 +29,7 @@ const tubes = (word, from, failAt = -1) =>
     .map((ch, i) => `<span class="lt${i === failAt ? ' fail' : ''}" style="--i:${from + i}">${ch}</span>`)
     .join('')
 
-// The MAP list: the families the shipped config enables, in code order. With
-// any liminal family enabled the list splits into BUILDINGS / LIMINAL
-// optgroups; with none (until the release) it is the plain legacy list, byte
-// for byte. The DEV forced family is added at runtime (overlays.js).
-const familyOption = (f) => `<option value="${f}">${displayNameOf(f)}</option>`
-export function familyOptionsHtml(families) {
-  const buildings = families.filter((f) => !isLiminal(f))
-  const liminal = families.filter((f) => isLiminal(f))
-  if (liminal.length === 0) return buildings.map(familyOption).join('')
-  return `<optgroup label="BUILDINGS">${buildings.map(familyOption).join('')}</optgroup>` +
-    `<optgroup label="LIMINAL">${liminal.map(familyOption).join('')}</optgroup>`
-}
-const familyOpts = familyOptionsHtml(selectableFamilies(DEFAULT_WORLD_CONFIG))
+const familyOpts = worldIds.map((id) => '<option value="' + id + '">' + worlds[id][0] + '</option>').join('')
 
 const footNote = IS_TOUCH ? 'best with headphones · landscape only' : 'best with headphones'
 
@@ -79,15 +56,13 @@ export const TITLE_HTML = `
             <select id="family-select" aria-label="map family">${familyOpts}</select></label>
           <div class="world-note" id="family-note"></div>
         </div>
-        <a id="world-mode" class="mi" data-nav href="?world=sewer">NEW WORLDS<span class="mi-caret" aria-hidden="true">▸</span></a>
         <button id="btn-settings" class="mi" data-nav aria-expanded="false" aria-controls="title-settings">SETTINGS<span class="mi-caret" aria-hidden="true">▸</span></button>
-        <button id="btn-editor" class="mi" data-nav>MAP EDITOR<span class="mi-caret" aria-hidden="true">▸</span></button>
       </nav>
     </div>
     <div class="jp-vert" aria-hidden="true">黄色の部屋</div>
     <div class="title-foot">
       <div class="chips">${CONTROL_CHIPS}</div>
-      <div class="build">${footNote} · world-gen v${WORLD_GEN_VERSION}</div>
+      <div class="build">${footNote} · vol. 02</div>
     </div>
     <aside class="sheet hidden" id="title-settings" role="dialog" aria-modal="true" aria-label="Settings">
       <div class="sheet-head">

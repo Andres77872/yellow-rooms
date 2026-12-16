@@ -1,14 +1,5 @@
-import { Settings } from './core/Settings.js'
-import { loadOptionalMaps } from './world/families/optionalMaps.js'
-import { isLiminal } from './world/families/registry.js'
-import { worldConfigForFamilyOrOffice } from './world/mapFamily.js'
 import { BootLoader, painted, settleWithin } from './ui/bootLoader.js'
 
-// The boot screen (index.html) stays up until the title can be shown over a
-// drawn world: a GPU that never presents a frame still reaches the menu after
-// FIRST_FRAME_WAIT_MS, and the Blender models get ASSET_WAIT_MS beyond the
-// first frame before the title opens without them (chunks then swap their box
-// furniture in place when the models land, as before).
 const FIRST_FRAME_WAIT_MS = 10000
 const ASSET_WAIT_MS = 2500
 
@@ -53,42 +44,11 @@ function hasWebGL2() {
 
 function showBootFailure(err) {
   console.error('[yellow-rooms] engine failed to boot:', err)
-  if (err?.name === 'DeferredUnsupportedError') {
-    // capabilities.js: the GPU cannot allocate the deferred G-buffer
-    // (float colour attachments / multiple render targets).
-    showFatal(
-      '「描画不能」',
-      'RENDER FAILURE',
-      'This GPU cannot allocate the renderer\'s floating-point render targets.<br/>' +
-        'Update your graphics drivers, enable hardware acceleration, or try another browser.'
-    )
-  } else {
-    showFatal(
-      '「描画不能」',
-      'RENDER FAILURE',
-      'The renderer failed to start on this GPU.<br/>Update your graphics drivers or try another browser.'
-    )
-  }
-}
-
-// The classic catalogue and the spatial catalogue share IDs. Keep the
-// selected place and any typed seed when switching between the engines.
-function linkNewWorlds(ui) {
-  const link = ui.el.title.querySelector('#world-mode')
-  const { familySelect, seedInput } = ui.el
-  const update = () => {
-    const query = new URLSearchParams({ world: familySelect.value || 'office' })
-    const seed = seedInput.value.trim().slice(0, 128)
-    if (seed) query.set('seed', seed)
-    link.setAttribute('href', '?' + query.toString())
-  }
-  familySelect.addEventListener('change', update)
-  seedInput.addEventListener('input', update)
-  // A return from a run sets the controls programmatically.
-  link.addEventListener('focus', update)
-  link.addEventListener('pointerdown', update)
-  link.addEventListener('click', update)
-  update()
+  showFatal(
+    '「描画不能」',
+    'RENDER FAILURE',
+    'The renderer failed to start on this GPU.<br/>Update your graphics drivers or try another browser.'
+  )
 }
 
 async function boot() {
@@ -110,16 +70,8 @@ async function boot() {
   try {
     const params = new URLSearchParams(location.search)
     const app = document.getElementById('app')
-    if (params.has('world')) {
-      const { SpatialEngine } = await import('./spatial/engine.js')
-      engine = new SpatialEngine(app, params)
-    } else {
-      const requested = params.get('family')?.trim().toLowerCase()
-      if (isLiminal(requested) && (new Settings().get('experimentalMaps') ||
-          !worldConfigForFamilyOrOffice(requested).fellBack)) await loadOptionalMaps()
-      const { Engine } = await import('./core/Engine.js')
-      engine = new Engine(app)
-    }
+    const { SpatialEngine } = await import('./spatial/engine.js')
+    engine = new SpatialEngine(app, params)
     // expose for debugging in the console
     window.__game = engine
     // The title waits under the boot screen: its arrival (tubes powering on,
@@ -128,7 +80,6 @@ async function boot() {
     loader.stage('lights')
     await painted()
     engine.start()
-    if (!params.has('world')) linkNewWorlds(engine.ui)
   } catch (err) {
     loader.remove()
     showBootFailure(err)

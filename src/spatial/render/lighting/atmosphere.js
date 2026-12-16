@@ -1,8 +1,54 @@
 import { solarGLSL } from './sunlight.js'
-import { Color, Vector2, Vector4 } from 'three'
+import { Color, Data3DTexture, LinearFilter, RedFormat, RepeatWrapping, Vector2, Vector3, Vector4 } from 'three'
+import { RNG } from '../../../core/rng.js'
+import { smooth } from '../../shape.js'
 import { IGN } from '../../../render/shaders/common.js'
 import { visibilityGLSL } from './illumination.js'
 import { Stage, imageTarget } from './pass.js'
+
+const MAX_BANKS = 6
+
+// A small repeating lattice of independent samples. Linear hardware
+// interpolation and two different periods make the density continuous
+// in world coordinates even while a light or the camera is moving.
+function turbulence() {
+  const r = RNG.fromString('suspended moisture')
+  const n = 32
+  const tex = new Data3DTexture(
+    Uint8Array.from({ length: n ** 3 }, () => r.next() * 256),
+    n,
+    n,
+    n,
+  )
+  tex.format = RedFormat
+  tex.wrapS = tex.wrapT = tex.wrapR = RepeatWrapping
+  tex.minFilter = tex.magFilter = LinearFilter
+  tex.needsUpdate = true
+  return tex
+}
+
+// Keep the strongest six local volumes, independent of view direction.
+// Fade both at the edge of the march and into the next candidate, so a
+// camera crossing the selection boundary cannot swap a visible bank.
+export function selectVapour(banks, eye, amount, positions, shape) {
+  const tide = smooth(amount)
+  for (const bank of banks) {
+    const [x, y, z] = bank.p
+    bank.y = y + tide * (bank.rise ?? 0)
+    bank.range = Math.hypot(x - eye.x, bank.y - eye.y, z - eye.z) - Math.max(bank.radius, bank.height)
+  }
+  banks.sort((a, b) => a.range - b.range)
+  const limit = Math.min(38, banks[MAX_BANKS]?.range ?? 38)
+  let n = 0
+  for (const b of banks) {
+    if (n >= MAX_BANKS || b.range >= limit) break
+    const fade = Math.min(1, (limit - b.range) / 4)
+    positions[n].set(b.p[0], b.y, b.p[2], 1 / b.radius)
+    shape[n].set(1 / b.height, b.density * fade * fade * (3 - 2 * fade))
+    n++
+  }
+  return n
+}
 
 const scatter = /* glsl */ `
  precision highp float;
@@ -17,10 +63,32 @@ const scatter = /* glsl */ `
  uniform sampler2D depthMap;
  uniform vec4 mediumParams;
  uniform vec4 opening[6];
- uniform vec2 openingInfo[6];
+ uniform vec3 openingInfo[6];
  uniform float clock,shaftGain;
  uniform int taps,openCount,lightCount;
  uniform int contributors[8];
+ uniform highp sampler3D turbulenceMap;
+ uniform vec4 plume[${MAX_BANKS}];
+ uniform vec2 section[${MAX_BANKS}];
+ uniform int plumeCount;
+
+ float moisture(vec3 p) {
+   float mass=0.;
+   for(int i=0;i<${MAX_BANKS};i++){
+     if(i>=plumeCount)break;
+     vec3 q=p-plume[i].xyz;
+     q.xz*=plume[i].w;
+     q.y*=section[i].x;
+     float f=max(0.,1.-dot(q,q));
+     mass+=f*f*section[i].y;
+   }
+   if(mass<=0.)return 0.;
+   vec3 wind=p-vec3(.21,.086,.137)*clock;
+   float coarser=textureLod(turbulenceMap,wind*vec3(.016,.033,.016),0.).r;
+   vec3 eddies=wind.yzx*.047+vec3(.0051,0.,-.0017)*clock;
+   float grain=textureLod(turbulenceMap,eddies,0.).r;
+   return mass*smoothstep(.17,.85,coarser*.76+grain*.24);
+ }
 
  float phaseTerm(float a,float g) {
    float v=max(.015,1.+g*g-2.*a*g);
@@ -60,6 +128,7 @@ const scatter = /* glsl */ `
      if(d.y<0.||d.y>openingInfo[i].x)continue;
      bool follow=opening[i].w<0.;
      float width=follow?.116+d.y*focus.w:opening[i].w*(1.+.056*d.y);
+     if(openingInfo[i].z>0.)width=opening[i].w+d.y*openingInfo[i].z;
      vec2 off=d.xz+(follow?focus.xy*d.y:vec2(0.));
      float r=dot(off,off)/(width*width);
      if(r>1.)continue;
@@ -75,6 +144,9 @@ const scatter = /* glsl */ `
      }
      float rim=1.-smoothstep(.01,1.,r);
      float floorFade=1.-smoothstep(.66,1.,d.y/openingInfo[i].x);
+     // A shallow pool of light beside the eye must not lay the sampling
+     // pattern of a volume over the whole field of view.
+     if(openingInfo[i].z>0.)rim*=smoothstep(.67,3.7,t);
      c+=colour*rim*floorFade*(follow?1.93:shaftGain);
    }
    return c;
@@ -97,6 +169,9 @@ const scatter = /* glsl */ `
      vec3 p=eye+t*ray;
      float drift=.54*sin(dot(p,vec3(.77,.18,.42))+clock*.159)+.46*cos(p.y*1.94-p.z*.27-clock*.201);
      float haze=mediumParams.x*(1.+mediumParams.y*drift*.51);
+     // Add only in-scattered light. No luminous sprite in a dark room.
+     // Solid depth terminates the integration at the first surface.
+     if(plumeCount>0)haze+=moisture(p);
      float transmittance=exp(-mediumParams.z*t);
      illumination+=sampleMedium(p,ray,t)*(next-travel)*haze*transmittance;
      travel=next;
@@ -121,13 +196,19 @@ export class Scattering {
       mediumParams: new Vector4(...profile.air),
       openCount: 0,
       opening: Array.from({ length: 6 }, () => new Vector4()),
-      openingInfo: Array.from({ length: 6 }, () => new Vector2()),
+      openingInfo: Array.from({ length: 6 }, () => new Vector3()),
       taps: 16,
       lightCount: 0,
       contributors: this.sourceSet,
+      turbulenceMap: null,
+      plume: Array.from({ length: MAX_BANKS }, () => new Vector4()),
+      section: Array.from({ length: MAX_BANKS }, () => new Vector2()),
+      plumeCount: 0,
     })
   }
-  attach(common) {
+  attach(common, effects) {
+    this.banks = effects.filter(e => e.type === 'vapour').map(e => ({ ...e, range: 0 }))
+    this.pass.u.clock = common.motionTime
     for (const k of [
       'cellTable',
       'cellExtent',
@@ -161,7 +242,7 @@ export class Scattering {
   configure(s) {
     this.resolution = s.volResolution
     this.taps = { off: 0, low: 6, medium: 10, high: 14, ultra: 20 }[s.volQuality] ?? 14
-    this.pass.u.taps.value = s.preset === 'cinematic' ? 30 : this.taps
+    this.pass.u.taps.value = s.preset === 'cinematic' && s.volQuality === 'ultra' ? 30 : this.taps
     this.lights = { off: 0, low: 2, medium: 3, high: 5, ultra: 8 }[s.volQuality] ?? 5
     this.resize(this.width, this.height)
   }
@@ -171,10 +252,14 @@ export class Scattering {
     const scale = this.resolution === 'half' || (this.resolution !== 'quarter' && h < 1000) ? 0.5 : 0.25
     this.target.setSize(Math.ceil(w * scale), Math.ceil(h * scale))
   }
-  render(renderer, lamps, shafts, time) {
+  render(renderer, lamps, shafts) {
     if (!this.taps) return
     const u = this.pass.u
-    u.clock.value = time
+    u.plumeCount.value = 0
+    if (this.taps >= 14 && this.banks.length) {
+      u.turbulenceMap.value ??= turbulence()
+      u.plumeCount.value = selectVapour(this.banks, u.eye.value, u.amount.value, u.plume.value, u.section.value)
+    }
     let count = 0
     for (const l of lamps.ranked) {
       if (l.energy < 0.005) continue
@@ -187,11 +272,12 @@ export class Scattering {
     for (let i = 0; i < n; i++) {
       const s = shafts[i]
       u.opening.value[i].set(...s.p, s.follow ? -s.radius : s.radius)
-      u.openingInfo.value[i].set(s.height, s.source)
+      u.openingInfo.value[i].set(s.height, s.source, s.spread ?? 0)
     }
     this.pass.run(renderer, this.target)
   }
   dispose() {
+    this.pass.u.turbulenceMap.value?.dispose()
     this.pass.dispose()
     this.target.dispose()
   }

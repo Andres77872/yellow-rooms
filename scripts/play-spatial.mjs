@@ -4,6 +4,7 @@
 import { parseArgs } from 'node:util'
 import { Vector3 } from 'three'
 import { generate } from '../src/spatial/generate.js'
+import { dimensions } from '../src/spatial/dimensions.js'
 import { worlds } from '../src/spatial/catalog.js'
 import { Space } from '../src/spatial/space.js'
 import { Cycle } from '../src/spatial/cycle.js'
@@ -17,14 +18,19 @@ const { values } = parseArgs({
     family: { type: 'string' },
     seed: { type: 'string', default: '0' },
     level: { type: 'string', default: '1' },
+    size: { type: 'string' },
+    levels: { type: 'string' },
     trace: { type: 'boolean' },
     detour: { type: 'boolean' },
     clearance: { type: 'boolean' },
     delay: { type: 'string', default: '0' },
+    seconds: { type: 'string', default: '900' },
   },
 })
 const level = Number(values.level),
-  delay = Number(values.delay)
+  delay = Number(values.delay),
+  seconds = Number(values.seconds)
+const layout = values.size || values.levels ? dimensions(values) : null
 if (
   !Number.isSafeInteger(level) ||
   level < 1 ||
@@ -34,6 +40,8 @@ if (
   delay > 90
 )
   throw Error('Invalid level or start time')
+if (!Number.isSafeInteger(seconds) || !Number.isSafeInteger(seconds * 90) || seconds <= delay)
+  throw Error('Simulation duration must be a whole number of seconds longer than the start delay')
 const tick = 1 / 90
 const vec = (p) => new Vector3(...p)
 const fix = (x) => Number(x.toFixed(2))
@@ -59,6 +67,7 @@ function travel(data, s, views) {
   const rooms = new Set(),
     report = {
       family: data.family,
+      dimensions: data.dimensions,
       seed: data.seed,
       level,
       delay,
@@ -88,7 +97,9 @@ function travel(data, s, views) {
         path[index]?.p.toArray().map(fix),
       )
   }
-  for (let frame = 0; frame < 900 * 90; frame++) {
+  // The longest 21-storey walks can exceed three kilometres. Only
+  // extend the simulation budget, never the stride or physics step.
+  for (let frame = 0; frame < seconds * 90; frame++) {
     const p = actor.pos
     const last = p.clone()
     const moving = clock.moving,
@@ -230,7 +241,7 @@ function travel(data, s, views) {
   }
 }
 for (const id of values.family?.split(',') ?? Object.keys(worlds)) {
-  const w = generate(id, values.seed, level),
+  const w = generate(id, values.seed, level, 0, layout),
     s = new Space(w)
   try {
     const views = values.clearance ? await (await import('./spatial-clearance.mjs')).eyeCheck(w) : null

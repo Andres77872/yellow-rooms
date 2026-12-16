@@ -1,6 +1,5 @@
 import { IS_TOUCH } from '../core/device.js'
-import { MINIMAP_SIZE } from './Minimap.js'
-import { MAP_FAMILY_STAIRWELL } from '../world/families/ids.js'
+export const MINIMAP_SIZE = 150
 
 const bar = (id, label, jp) => `
   <div class="bar">
@@ -67,7 +66,7 @@ export function starePrompt(charge, on, battery) {
 // storey numbers are part of the fiction (the stairwell's lying floor
 // numbers, doc 04 §4.5), which gets direction only, "below" / "above", so
 // the count never becomes a hard gate.
-export const COMPASS_DIRECTION_ONLY = Object.freeze([MAP_FAMILY_STAIRWELL])
+export const COMPASS_DIRECTION_ONLY = Object.freeze(['stairwell'])
 
 export function exitDistText(dist, floorDelta = 0, family = null) {
   const m = `${Math.round(dist)}m`

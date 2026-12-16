@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { createHash } from 'node:crypto'
 import { Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
-import { MAP_FAMILY_ORDER } from '../../world/mapFamily.js'
+const STABLE_IDS = ["office", "sewer", "tower", "lattice", "hotel", "stairwell", "nightlot", "showroom", "poolrooms", "babel", "suburb", "terminal", "theater", "playplace", "train", "house", "funhouse"]
 import { worlds, worldId, objective } from '../catalog.js'
 import { locationAt, layerAt } from '../layers.js'
 import { generate } from '../generate.js'
@@ -23,8 +23,8 @@ function shape(data) {
 }
 
 describe('Browser world catalogue', () => {
-  it('uses the exact 17 classic family ids, never resolves a prototype as a generator', () => {
-    expect(ids).toEqual([...MAP_FAMILY_ORDER])
+  it('uses the exact 17 public family ids, never resolves a prototype as a generator', () => {
+    expect(ids).toEqual([...STABLE_IDS])
     for (const bad of ['__proto__', 'toString', 'bogus']) {
       expect(worldId(bad)).toBe('sewer')
       expect(() => generate(bad, 'example')).toThrow('Unknown world')
@@ -56,7 +56,11 @@ describe('Browser world catalogue', () => {
       }
       for (const p of [data.spawn.p, data.exit.p]) expect(locationAt(data, point(p))).toBeTruthy()
       for (const batch of data.batches) {
-        expect(batch.position.length % 9).toEqual(0)
+        if (batch.index) {
+          expect(batch.position.length % 3).toEqual(0)
+          expect(batch.index.length % 3).toEqual(0)
+          expect(batch.index.every((v) => v < batch.position.length / 3)).toBe(true)
+        } else expect(batch.position.length % 9).toEqual(0)
         expect(batch.position.every(Number.isFinite)).toBe(true)
         expect(batch.uv.length * 3).toEqual(batch.position.length * 2)
         expect(batch.uv.every(Number.isFinite)).toBe(true)

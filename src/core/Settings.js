@@ -6,7 +6,6 @@ import {
   REFLECTION_QUALITY,
   SHAFT_RESOLUTIONS,
   TIER_ORDER,
-  WORLD_DETAIL_ORDER,
 } from './graphics.js'
 import { DEFAULT_LOOK, LOOK_ORDER } from '../render/lookProfile.js'
 
@@ -23,14 +22,7 @@ export const SENS_MAX = SENS_DEFAULT * 3
 // clean), 'always' keeps the constant floor of the classic look, 'off' kills it.
 export const NOISE_MODES = ['off', 'danger', 'always']
 
-// EXPERIMENTAL path tracer (render/pathtrace, three-gpu-pathtracer on
-// WebGPU): 'viewer' lets P open a frozen, converging path-traced view of the
-// frame; 'realtime' replaces the deferred lighting with path-traced lighting
-// while the game runs (P flips back to raster for an A/B).
-export const PATH_TRACER_MODES = ['off', 'viewer', 'realtime']
-export const PATH_TRACE_QUALITY = ['performance', 'balanced', 'quality']
-
-// Frame-rate limit for live play (Engine._frameLimitDue): 'off' draws on
+// Frame-rate limit for live play: 'off' draws on
 // every display refresh, 'half' on every second one (evenly paced on any
 // refresh rate), a number caps the average rate. Independent of graphics
 // presets; Auto uses the selected cadence as its target frame budget.
@@ -51,43 +43,25 @@ export const DEFAULTS = {
   noise: 'danger',
   // Preserve existing looks unless the player requests a cleaner signal.
   sensor: 'style',
-  surfaceDetail: 'auto',
-  decalDetail: 'auto',
   // Visual style (render/lookProfile.js): the semi-realistic physical look,
   // the liminal-photo and camcorder looks, the classic stylised anime look,
   // or the neutral reference.
   look: DEFAULT_LOOK,
-  // Camera motion blur is opt-in (motion sickness); only looks that ask for
-  // it (camcorder) blur even when on.
-  motionBlur: false,
   // Dynamic resolution: always on for the 'auto' preset, opt-in otherwise
   // (see dynamicResEnabled).
   dynamicRes: false,
-  outline: true,
   volume: 0.9,
   // The PA music (audio/music), relative to the master volume.
   music: 0.5,
   minimap: true,
-  // Photosensitivity: caps the bad-tube strobe (<= 2 steps/s, < 10% swing)
-  // and softens the global tube hum and dead-tube dip, keeping every lamp
-  // flicker under the WCAG 2.3.1 flash limits (world/lampCharacter.js). ON by
-  // default — the full ~9 Hz strobe is an opt-in, never a surprise.
+  // Reduce flicker and animated static unless the player opts in.
   reduceFlicker: true,
   highContrastHud: false,
   pursuitCaptions: false,
-  // EXPERIMENTAL, OFF by default (PATH_TRACER_MODES). Not a graphics key: no
-  // preset turns it on, and while off nothing WebGPU is ever loaded.
-  pathTracer: 'off',
-  pathTraceQuality: 'balanced',
   // Bound work on high-refresh panels. Existing explicit choices, including
   // 'off' and 'half', survive a reload and changes of graphics preset.
   frameLimit: 60,
   fpsMonitor: 'off',
-  // EXPERIMENTAL, OFF by default: lists the liminal map families (still
-  // disabled in the shipped config) under EXPERIMENTAL in the title MAP
-  // picker, and lets a run start in them (Engine._configFor). Not a graphics
-  // key: no preset changes it.
-  experimentalMaps: false,
   // Graphics: the preset plus the advanced keys it pins (core/graphics.js).
   // Fresh installs are 'auto' (classified per device at boot); the advanced
   // defaults are the pre-classification fallback EXPANDED, so the advanced
@@ -114,25 +88,17 @@ const COERCE = {
   bob: bool,
   cameraFx: bool,
   noise: oneOf(NOISE_MODES),
-  surfaceDetail: oneOf(['auto', 'low', 'high']),
-  decalDetail: oneOf(['auto', 'low', 'high']),
   sensor: oneOf(['style', 'clean', 'light', 'subtle']),
   look: oneOf(LOOK_ORDER),
-  motionBlur: bool,
   dynamicRes: bool,
-  outline: bool,
   minimap: bool,
   reduceFlicker: bool,
   highContrastHud: bool,
   pursuitCaptions: bool,
-  pathTracer: oneOf(PATH_TRACER_MODES),
-  pathTraceQuality: oneOf(PATH_TRACE_QUALITY),
   frameLimit: oneOf(FRAME_LIMITS),
   fpsMonitor: oneOf(FPS_MONITOR_MODES),
-  experimentalMaps: bool,
   preset: oneOf(PRESET_CHOICES),
   renderScale: num(0.5, 1),
-  worldDetail: oneOf(WORLD_DETAIL_ORDER),
   aoQuality: oneOf(TIER_ORDER),
   shadowQuality: oneOf(TIER_ORDER),
   flashShadowQuality: oneOf(TIER_ORDER),
@@ -185,12 +151,13 @@ export class Settings {
         // picking it again saves a v2 blob that is never migrated again.
         if (this.data.preset === AUTO_FALLBACK_PRESET) this.data.preset = 'auto'
       }
-      // The first experimental build stored a boolean (webgpuPathTracer):
-      // an opt-in becomes the viewer it switched on.
-      if (!('pathTracer' in stored) && stored.webgpuPathTracer === true) this.data.pathTracer = 'viewer'
     }
     // Fresh = nothing stored yet: the engine may classify the device and
     // choose the 'auto' preset's concrete tiers.
+    // Preserve unrelated settings on disk without exposing removed controls.
+    this.other = stored && typeof stored === 'object'
+      ? Object.fromEntries(Object.entries(stored).filter(([k]) => !Object.hasOwn(DEFAULTS, k)))
+      : {}
     this.fresh = !stored || typeof stored !== 'object'
   }
 
@@ -223,7 +190,7 @@ export class Settings {
 
   _save() {
     try {
-      localStorage.setItem(KEY, JSON.stringify(this.data))
+      localStorage.setItem(KEY, JSON.stringify({ ...this.other, ...this.data }))
     } catch {
       /* ignore */
     }

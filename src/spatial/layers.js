@@ -14,7 +14,16 @@ export function layerAt(storeys, y) {
 }
 
 export function locationAt(data, p) {
-  const { garage, storeys } = data
+  const { storeys, region } = data
+  const floor = layerAt(storeys, p.y)
+  const place = localName(data, p, floor)
+  if (!data.dimensions) return place
+  const sector = region ? '  ·  Sector ' + region.x + ', ' + region.z : ''
+  return 'Floor ' + (storeys.indexOf(floor) + 1) + '/' + storeys.length + '  ·  ' + place + sector
+}
+
+function localName(data, p, floor) {
+  const { garage } = data
   if (garage && (p.z < garage.minZ || p.z > garage.maxZ || Math.abs(p.x) > garage.halfWidth))
     return 'Floodplain'
   if (data.family === 'suburb') {
@@ -23,12 +32,12 @@ export function locationAt(data, p) {
     )
     if (house) {
       const n = Math.round((p.y - house.p[1]) / house.height)
-      return house.number + '  /  ' + (n === 2 ? 'Attic' : n === 1 ? 'Upstairs' : 'Entrance')
+      const label = n === (house.stories ?? 3) - 1 && n > 1 ? 'Attic' : n > 0 ? 'Upstairs' : 'Entrance'
+      return house.number + '  /  ' + label
     }
     return Math.abs(p.x) < 9.4 ? 'Storm channel' : p.z < data.turnaround ? 'Turnaround' : 'Elm Drive'
   }
-  const s = layerAt(storeys, p.y)
-  return s?.name ?? ''
+  return floor?.name ?? ''
 }
 
 export function compassText(distance, elevation) {

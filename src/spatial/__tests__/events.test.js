@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Group, MeshBasicMaterial, Matrix4, Vector3, Vector4 } from 'three'
 import { generate } from '../generate.js'
-import { Space, HUNTER } from '../space.js'
+import { Space } from '../space.js'
 import { Hunter } from '../hunter.js'
 import { Fixtures } from '../render/fixtures.js'
 import { Footprints } from '../render/surface.js'
@@ -107,25 +107,16 @@ describe('Environmental cues', () => {
     },
     20000,
   )
-  it('waits for a new entry if the floor of a hidden encounter has moved', () => {
-    const actor = Object.assign(Object.create(Hunter.prototype), {
-      space: { valid: () => false },
-      player: { pos: new Vector3(0, 0, 18) },
-      pos: new Vector3(),
-      route: [new Vector3()],
-      height: HUNTER.height,
-      agent: HUNTER,
-      next: 0.34,
-      delayed: true,
-    })
-    const cycle = { moving: true }
-    expect(actor.tick(0.05, { cycle })).toBe(false)
-    expect(actor.delayed).toBe(true)
-    cycle.moving = false
-    expect(actor.tick(0.05, { cycle })).toBe(false)
+  it('rejects a pending placement if its floor moved or disappeared', () => {
+    const space = { valid: () => false, amount: 0 }
+    const player = { pos: new Vector3(0, 0, 24) }
+    const actor = new Hunter(space, player, 'pursuer')
+    const reply = { from: [0, 0, 0], route: [[0, 0, 0]], id: 0, spawning: true }
+    actor.receive({ ...reply, amount: 1 })
+    expect(actor.pos).toBeNull()
+    actor.receive({ ...reply, amount: 0 })
     expect(actor.pos).toBeNull()
     expect(actor.route).toEqual([])
-    expect(actor.next).toBe(0)
   })
   it.each([
     ['playplace', 'balloon'],

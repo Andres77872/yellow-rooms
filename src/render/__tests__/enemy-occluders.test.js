@@ -16,11 +16,7 @@ import {
 } from '../enemyOccluders.js'
 import { ENEMY_MODEL_FILES, bakeEnemyRig, createEnemyRig } from '../enemyModels.js'
 import { ENEMY_CLIPS } from '../enemyAnimator.js'
-import { createGeometries, disposeGeometries } from '../geometries.js'
-import { Stalker } from '../../entities/Stalker.js'
-import { Pursuer } from '../../entities/Pursuer.js'
-import { Husk } from '../../entities/Husk.js'
-import { EYE_H } from '../../world/constants.js'
+import { EYE_H } from '../../core/constants.js'
 
 // The capsule tables (render/enemyOccluders.js) are only as good as their fit
 // to the meshes the entities really show. These tests re-derive both shapes
@@ -34,7 +30,6 @@ const MODELS_DIR = path.resolve(
   '../../../public/models/enemies'
 )
 const KINDS = ['stalker', 'pursuer', 'husk']
-const ENTITY = { stalker: Stalker, pursuer: Pursuer, husk: Husk }
 const TOL = 0.03 // m: vertex slack beyond a capsule surface (soft occlusion blurs more than this)
 
 // --- minimal GLB reader (glTF 2.0 binary) ------------------------------------
@@ -295,33 +290,24 @@ function silhouettes(fig, caps) {
   return Object.fromEntries(Object.entries(VIEWS).map(([name, axes]) => [name, silhouette(fig, caps, axes)]))
 }
 
-// Precision floors sit ~10% under the fitted values, so a re-fit has headroom
-// while a 25% radius inflation fails (checked below, so the floor provably
-// bites). Fitted: glb stalker .68/.43/.39, pursuer .27/.21/.25, husk
-// .73/.82/.47; single stalker .53/.42/.30, pursuer .36/.31/.25, husk
-// .60/.67/.35. The Pursuer's are low by necessity: its four thin, arched legs
-// can only be bounded, not traced.
+// Minimum projection precision for the Office trio. Allow ~10% headroom
+// against the measured fit and independently reject inflated radii below.
 const PRECISION_FLOOR = {
   glb: {
-    stalker: { front: 0.6, top: 0.38, side: 0.35 },
-    pursuer: { front: 0.24, top: 0.19, side: 0.22 },
-    husk: { front: 0.66, top: 0.74, side: 0.42 },
+    stalker: { front: 0.58, top: 0.66, side: 0.48 },
+    pursuer: { front: 0.60, top: 0.51, side: 0.49 },
+    husk: { front: 0.59, top: 0.48, side: 0.45 },
   },
   single: {
-    stalker: { front: 0.47, top: 0.37, side: 0.26 },
-    pursuer: { front: 0.32, top: 0.27, side: 0.22 },
-    husk: { front: 0.53, top: 0.6, side: 0.31 },
+    stalker: { front: 0.55, top: 0.56, side: 0.27 },
+    pursuer: { front: 0.43, top: 0.44, side: 0.35 },
+    husk: { front: 0.59, top: 0.46, side: 0.42 },
   },
 }
-
-// A single capsule is the whole body's shadow on the 1-capsule tiers: most of
-// the vertices, and the flashlight's (front) silhouette. The Pursuer's
-// spread legs cap what one capsule can hold (fitted: .69 vertices, .73
-// front); a fatter one only trades precision for it.
 const SINGLE_FLOOR = {
-  stalker: { coverage: 0.9, front: 0.95 },
-  pursuer: { coverage: 0.6, front: 0.7 },
-  husk: { coverage: 0.9, front: 0.9 },
+  stalker: { coverage: 0.95, front: 0.95 },
+  pursuer: { coverage: 0.85, front: 0.9 },
+  husk: { coverage: 0.91, front: 0.92 },
 }
 
 describe('enemy capsule tables (shape)', () => {
@@ -401,7 +387,7 @@ describe('GLB capsules fit the shipped enemy meshes (bind pose, no three.js)', (
   it.each(KINDS)('%s: the full set encloses at least 90 percent of the vertices and barely overlaps', (kind) => {
     const caps = ENEMY_CAPSULES[kind].glb
     const { verts } = FIGURES[kind]
-    expect(coverage(verts, caps)).toBeGreaterThanOrEqual(0.9) // stalker .955, pursuer .942, husk .970
+    expect(coverage(verts, caps)).toBeGreaterThanOrEqual(0.9)
     // Every capsule earns its slot: part of the figure is enclosed by it alone.
     caps.forEach((c, i) => {
       const others = caps.filter((_, j) => j !== i)
@@ -418,8 +404,8 @@ describe('GLB capsules fit the shipped enemy meshes (bind pose, no three.js)', (
     const fig = FIGURES[kind]
     const caps = ENEMY_CAPSULES[kind].single
     const floor = SINGLE_FLOOR[kind]
-    expect(coverage(fig.verts, caps)).toBeGreaterThanOrEqual(floor.coverage) // .979 / .693 / .946
-    expect(silhouette(fig, caps, VIEWS.front).recall).toBeGreaterThanOrEqual(floor.front) // .99 / .73 / .94
+    expect(coverage(fig.verts, caps)).toBeGreaterThanOrEqual(floor.coverage)
+    expect(silhouette(fig, caps, VIEWS.front).recall).toBeGreaterThanOrEqual(floor.front)
   })
 
   it.each(KINDS.flatMap((k) => ['glb', 'single'].map((s) => [k, s])))('%s %s: grounded (reaches the floor, AO under the body)', (kind, state) => {
@@ -429,9 +415,7 @@ describe('GLB capsules fit the shipped enemy meshes (bind pose, no three.js)', (
     expect(bottom(caps)).toBeGreaterThanOrEqual(-0.1)
     expect(bottom(caps)).toBeLessThanOrEqual(0.25)
     // Capsule AO on the floor under the body (lighting.js capsuleAO at full
-    // strength) is what keeps a figure from floating. Fitted: glb .00 / .26 /
-    // .12, single .00 / .38 / .25; the old ad-hoc capsules gave .36 / .23 /
-    // .39, a lifted torso alone (the old 1-capsule tier) .86 / .31 / .94.
+    // strength) is what keeps a figure from floating.
     expect(capsuleAO(floorUnder(fig), [0, 1, 0], caps)).toBeLessThanOrEqual(0.5)
   })
 
@@ -453,131 +437,6 @@ describe('GLB capsules fit the shipped enemy meshes (bind pose, no three.js)', (
   })
 })
 
-// --- procedural fallback ------------------------------------------------------
-
-// The CapsuleGeometry surface, analytically (three r185: `height` is the
-// middle section only; caps are hemispheres of `radius` on either end, the
-// profile revolved about y). Dense rows so the check covers the ideal surface
-// the tessellated vertices lie on, not just those vertices.
-function capsuleSurface(radius, height, rows = 24, around = 36) {
-  const pts = []
-  const ring = (y, rho) => {
-    for (let i = 0; i < around; i++) {
-      const t = (i / around) * Math.PI * 2
-      pts.push([-rho * Math.cos(t), y, rho * Math.sin(t)])
-    }
-  }
-  for (let i = 0; i <= rows; i++) {
-    const phi = (i / rows) * (Math.PI / 2)
-    ring(-height / 2 - radius * Math.cos(phi), radius * Math.sin(phi))
-    ring(height / 2 + radius * Math.sin(phi), radius * Math.cos(phi))
-    ring(-height / 2 + (i / rows) * height, radius)
-  }
-  return pts
-}
-
-const capsuleVolume = (len, r) => Math.PI * r * r * len + (4 / 3) * Math.PI * r ** 3
-
-// Where the player stands relative to the entity for the placement tests
-// (the entity's own _faceMesh turns the mesh toward it: a non-trivial yaw).
-const TO_PLAYER = [2.6, 0, -1.9]
-
-describe('tables live in enemy.mesh space (fallback capsule, static GLB swap)', () => {
-  it.each(KINDS)('%s: exact enclosure through a yawed, scaled matrixWorld', (kind) => {
-    const geom = createGeometries()
-    try {
-      // The entity constructor picks the geometry, scale and meshYOffset.
-      const entity = new ENTITY[kind]({ add() {} }, {}, geom, {})
-      const { mesh } = entity
-      const { radius, height } = mesh.geometry.parameters
-      expect(mesh.geometry.type).toBe('CapsuleGeometry')
-      expect(mesh.scale.x).toBe(mesh.scale.z)
-      // Placement exactly as the entity does it.
-      entity.pos.set(3.2, 7.1, -5.4)
-      entity._faceMesh({ x: entity.pos.x + TO_PLAYER[0], z: entity.pos.z + TO_PLAYER[2] })
-      expect(Math.abs(Math.sin(mesh.rotation.y))).toBeGreaterThan(0.5)
-      mesh.updateMatrixWorld(true)
-      const m = mesh.matrixWorld.elements
-
-      const out = new Float32Array(CAPSULES_PER_ENEMY_MAX * CAPSULE_RECORD)
-      const n = transformCapsules(capsuleSet(kind, 'fallback'), m, out, 0, 2)
-      expect(n).toBe(1)
-      const [cap] = unpack(out, 0, n)
-      expect(cap.owner).toBe(2)
-      expect(cap.r).toBeCloseTo(radius * mesh.scale.x, 5)
-
-      const surface = capsuleSurface(radius, height).map((p) => apply(m, p))
-      const pos = mesh.geometry.attributes.position
-      const tessellated = Array.from({ length: pos.count }, (_, i) => apply(m, [pos.getX(i), pos.getY(i), pos.getZ(i)]))
-      for (const pts of [surface, tessellated]) {
-        const excess = pts.map((p) => segDist(p, cap.a, cap.b) - cap.r)
-        expect(excess.filter((e) => e <= 1e-4).length / pts.length).toBeGreaterThanOrEqual(0.95)
-        expect(Math.max(...excess)).toBeLessThan(1e-3) // in fact exact
-        expect(Math.max(...excess)).toBeGreaterThan(-1e-3) // and touching
-      }
-      // Tight: at most 10% more volume than the scaled capsule mesh (a
-      // cylinder plus two spheroidal caps of radii r*sx and r*sy).
-      const sx = mesh.scale.x
-      const sy = mesh.scale.y
-      const meshVolume = Math.PI * (radius * sx) ** 2 * height * sy + (4 / 3) * Math.PI * (radius * sx) ** 2 * radius * sy
-      const len = Math.hypot(cap.b[0] - cap.a[0], cap.b[1] - cap.a[1], cap.b[2] - cap.a[2])
-      const ratio = capsuleVolume(len, cap.r) / meshVolume
-      expect(ratio).toBeGreaterThanOrEqual(1 - 1e-4)
-      expect(ratio).toBeLessThan(1.1)
-      // Follows the mesh down to (in fact into) the floor: grounded.
-      expect(bottom([cap]) - entity.pos.y).toBeLessThanOrEqual(0.25)
-    } finally {
-      disposeGeometries(geom)
-    }
-  })
-
-  it.each(KINDS)('%s: glb tables follow the static swap (feet, yaw, facing)', (kind) => {
-    const entity = new ENTITY[kind]({ add() {} }, {}, {}, {})
-    const geometry = new THREE.BufferGeometry()
-    entity.upgradeModel(geometry, {})
-    expect(entity.modelState).toBe('glb')
-    entity.pos.set(-4, 3.6, 11)
-    const player = { x: entity.pos.x + TO_PLAYER[0], z: entity.pos.z + TO_PLAYER[2] }
-    entity._faceMesh(player)
-    entity.mesh.updateMatrixWorld(true)
-    const m = entity.mesh.matrixWorld.elements
-    const yaw = entity.mesh.rotation.y
-    expect(Math.abs(Math.sin(yaw))).toBeGreaterThan(0.5)
-    for (const caps of [capsuleSet(kind, 'glb'), capsuleSet(kind, 'glb', 1)]) {
-      const out = []
-      const n = transformCapsules(caps, entity.mesh.matrixWorld, out, 0, 0)
-      expect(n).toBe(caps.length)
-      unpack(out, 0, n).forEach((c, i) => {
-        // Every coordinate: the local table through the entity's own matrix
-        // (feet at pos, turned by the yaw, unscaled)...
-        apply(m, caps[i].a).forEach((x, k) => expect(c.a[k]).toBeCloseTo(x, 5))
-        apply(m, caps[i].b).forEach((x, k) => expect(c.b[k]).toBeCloseTo(x, 5))
-        expect(c.r).toBeCloseTo(caps[i].r, 6)
-        expect(c.a[1]).toBeCloseTo(entity.pos.y + caps[i].a[1], 5)
-      })
-    }
-    // ...and the facing convention: the capsule furthest toward local +z
-    // (the Stalker/Husk head, the Pursuer's head-and-forelegs blob) lands on
-    // the player's side of the entity, as far forward as it sits locally.
-    const caps = capsuleSet(kind, 'glb')
-    const fwd = (c) => (c.a[2] + c.b[2]) / 2
-    const front = caps.reduce((best, c) => (fwd(c) > fwd(best) ? c : best))
-    expect(fwd(front)).toBeGreaterThan(0.1)
-    const out = []
-    transformCapsules([front], m, out, 0, 0)
-    const [w] = unpack(out, 0, 1)
-    const facing = [Math.sin(yaw), Math.cos(yaw)]
-    const toPlayer = Math.hypot(TO_PLAYER[0], TO_PLAYER[2])
-    expect(facing[0]).toBeCloseTo(TO_PLAYER[0] / toPlayer, 6)
-    expect(facing[1]).toBeCloseTo(TO_PLAYER[2] / toPlayer, 6)
-    const ahead = ((w.a[0] + w.b[0]) / 2 - entity.pos.x) * facing[0] + ((w.a[2] + w.b[2]) / 2 - entity.pos.z) * facing[1]
-    expect(ahead).toBeCloseTo(fwd(front), 5)
-    geometry.dispose()
-  })
-})
-
-// --- rigged runtime path (three.js) --------------------------------------------
-
 async function loadRig(kind) {
   const buf = readFileSync(path.join(MODELS_DIR, `${ENEMY_MODEL_FILES[kind]}.glb`))
   const data = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)
@@ -585,10 +444,8 @@ async function loadRig(kind) {
   return bakeEnemyRig(asset)
 }
 
-// Clips a static table must hold through their whole loop: what each entity
-// shows most of the time it is near the player (standing, or for the
-// Pursuer, which never stops while it has a route, crawling). Speeds are
-// representative ground speeds; gait clips are sampled over exactly one loop.
+const TO_PLAYER = [2.6, 0, -1.9]
+
 const HELD_CLIPS = [
   ['stalker', 'idle', 0],
   ['pursuer', 'idle', 0],
@@ -604,11 +461,8 @@ describe('GLB capsules on the live rig (world space, whole loop)', () => {
     const rig = await loadRig(kind)
     expect(rig).not.toBeNull()
     const { object, animator } = createEnemyRig(kind, rig, new THREE.MeshBasicMaterial())
-    const entity = new ENTITY[kind]({ add() {} }, {}, {}, {})
-    entity.upgradeRig(object, animator)
-    expect(entity.mesh).toBe(object)
-    entity.pos.set(12, -3.4, 5)
-    entity._faceMesh({ x: entity.pos.x + TO_PLAYER[0], z: entity.pos.z + TO_PLAYER[2] })
+    object.position.set(12, -3.4, 5)
+    object.rotation.y = Math.atan2(TO_PLAYER[0], TO_PLAYER[2])
     let skinned
     object.traverse((node) => node.isSkinnedMesh && (skinned = node))
     const pose = { base: clip, speed, hold: false, overlays: {} }
@@ -632,8 +486,6 @@ describe('GLB capsules on the live rig (world space, whole loop)', () => {
       }
       covs.push(coverage(pts, caps))
     }
-    // Measured minima: stalker idle .879, pursuer idle .919 / crawl .896,
-    // husk idle .879.
     expect(Math.min(...covs)).toBeGreaterThanOrEqual(0.86)
     animator.dispose()
   })

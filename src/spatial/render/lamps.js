@@ -160,8 +160,8 @@ export class LampCache {
       indirectPoint: { value: new Vector4() },
       indirectColor: { value: new Vector3() },
       indirectNormal: { value: new Vector3() },
-      actorOccluder: { value: new Vector4() },
-      actorCapsules: { value: new Float32Array(24) },
+      actorOccluder: { value: new Float32Array(3 * 4) },
+      actorCapsules: { value: new Float32Array(3 * 3 * 8) },
       actorCount: { value: 0 },
       focus: { value: new Vector4(0, 0, -1, 0) },
     }
@@ -202,6 +202,7 @@ export class LampCache {
     u.focus.value.set(0, 0, -1, 0)
     camera.getWorldDirection(viewDirection)
     let active = 0
+    this.hum = 0
     for (const l of this.lights) {
       const transform = space.transforms[l.group]
       l.pos.fromArray(l.p).applyMatrix4(transform)
@@ -234,6 +235,8 @@ export class LampCache {
         -(dx * viewDirection.x + dy * viewDirection.y + dz * viewDirection.z) / Math.max(0.1, distance)
       const seen =
         !atlas || distance > l.radius || visibleFrom(atlas, l.index, q < 0.5 ? 0 : 1, dx, dy, dz, l.radius)
+      if (seen && distance < 5.8 && (l.cue === 'ballast' || l.sensor || l.cue === 'tunnel'))
+        this.hum = Math.max(this.hum, Math.min(1, l.factor) * (1 - distance / 5.8) ** 2)
       const side = facing < -0.1 && distance > l.radius ? 0.22 : 1
       // Hysteresis prevents cache churn at adjacent doorways. Lamps
       // behind opaque walls keep their baked shadows for the next room.
@@ -336,6 +339,7 @@ export class LampCache {
           l.last !== space.amount &&
           (l.group || i === this.refresh || i === (this.refresh + 1) % count))
       if (changed) {
+        if (!refreshed) this.casters?.update(scene)
         this.draw(renderer, scene, l)
         l.last = space.amount
         refreshed++
@@ -348,6 +352,7 @@ export class LampCache {
           l.areaWeight = l.lastFrame == null ? 1 : 0
         }
         if (fresh || changed) {
+          if (!refreshed) this.casters?.update(scene)
           const first = this.slots.length + 2 * l.pair
           this.draw(renderer, scene, l, first, -0.61)
           this.draw(renderer, scene, l, first + 1, 0.61)
@@ -385,6 +390,7 @@ export class LampCache {
     face.position.copy(light.pos).addScaledVector(light.axis, offset)
     face.far = light.radius + 0.5
     face.updateProjectionMatrix()
+    this.casters?.select(face)
     for (let i = 0; i < 6; i++) {
       const [x, y, z] = vectors[i]
       face.up.set(0, y ? 0 : 1, y ? -y : 0)
@@ -392,10 +398,11 @@ export class LampCache {
       map.viewport.set(n * (i + 6 * (slot % this.cols)), n * Math.floor(slot / this.cols), n, n)
       map.scissor.copy(map.viewport)
       renderer.setRenderTarget(map)
-      renderer.render(scene, face)
+      renderer.render(this.casters?.face(i) ?? scene, face)
     }
   }
   dispose() {
+    this.casters = null
     this.textures.dispose()
     this.atlas.dispose()
     this.beam.dispose()

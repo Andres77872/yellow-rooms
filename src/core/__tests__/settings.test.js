@@ -4,7 +4,6 @@ import {
   DEFAULTS,
   FPS_MONITOR_MODES,
   FRAME_LIMITS,
-  PATH_TRACER_MODES,
   SENS_DEFAULT,
   SENS_MIN,
   SENS_MAX,
@@ -194,61 +193,6 @@ describe('dynamicResEnabled', () => {
   })
 })
 
-describe('experimental WebGPU path tracer setting', () => {
-  beforeEach(() => vi.unstubAllGlobals())
-
-  it('is off by default and for fresh installs', () => {
-    expect(DEFAULTS.pathTracer).toBe('off')
-    expect(PATH_TRACER_MODES).toEqual(['off', 'viewer', 'realtime'])
-    stubStorage()
-    expect(new Settings().get('pathTracer')).toBe('off')
-  })
-
-  it('remembers the tracing budget separately without opting into a renderer', () => {
-    stubStorage()
-    const s = new Settings()
-    expect(s.get('pathTraceQuality')).toBe('balanced')
-    expect(GRAPHICS_KEYS).not.toContain('pathTraceQuality')
-    s.set('pathTraceQuality', 'quality')
-    expect(new Settings().get('pathTraceQuality')).toBe('quality')
-    expect(new Settings().get('pathTracer')).toBe('off')
-    expect(s.set('pathTraceQuality', 'extreme')).toBe('balanced')
-    s.set('pathTraceQuality', 'performance')
-    s.reset()
-    expect(s.get('pathTraceQuality')).toBe('balanced')
-  })
-
-  it('persists an explicit choice and coerces junk back to off', () => {
-    const store = stubStorage()
-    const s = new Settings()
-    expect(s.set('pathTracer', 'realtime')).toBe('realtime')
-    expect(saved(store).pathTracer).toBe('realtime')
-    expect(new Settings().get('pathTracer')).toBe('realtime')
-    expect(s.set('pathTracer', 'turbo')).toBe('off')
-    stubStorage({ pathTracer: true })
-    expect(new Settings().get('pathTracer')).toBe('off')
-  })
-
-  it('migrates the first build\'s boolean opt-in to the viewer it enabled', () => {
-    stubStorage({ webgpuPathTracer: true })
-    expect(new Settings().get('pathTracer')).toBe('viewer')
-    stubStorage({ webgpuPathTracer: false })
-    expect(new Settings().get('pathTracer')).toBe('off')
-    stubStorage({ webgpuPathTracer: true, pathTracer: 'realtime' })
-    expect(new Settings().get('pathTracer')).toBe('realtime')
-  })
-
-  it('is not a graphics key: no preset can switch it on, RESET switches it off', () => {
-    expect(GRAPHICS_KEYS).not.toContain('pathTracer')
-    for (const preset of Object.values(GRAPHICS_PRESETS)) expect('pathTracer' in preset).toBe(false)
-    stubStorage()
-    const s = new Settings()
-    s.set('pathTracer', 'realtime')
-    s.reset()
-    expect(s.get('pathTracer')).toBe('off')
-  })
-})
-
 describe('frame rate limit setting', () => {
   beforeEach(() => vi.unstubAllGlobals())
 
@@ -304,31 +248,5 @@ describe('FPS monitor setting', () => {
   it('is not a graphics key: presets never touch it', () => {
     expect(GRAPHICS_KEYS).not.toContain('fpsMonitor')
     for (const preset of Object.values(GRAPHICS_PRESETS)) expect('fpsMonitor' in preset).toBe(false)
-  })
-})
-
-describe('Experimental maps setting', () => {
-  beforeEach(() => vi.unstubAllGlobals())
-
-  it('is off by default and persists the opt-in', () => {
-    expect(DEFAULTS.experimentalMaps).toBe(false)
-    const store = stubStorage()
-    const s = new Settings()
-    expect(s.get('experimentalMaps')).toBe(false)
-    expect(s.set('experimentalMaps', true)).toBe(true)
-    expect(saved(store).experimentalMaps).toBe(true)
-    expect(new Settings().get('experimentalMaps')).toBe(true)
-  })
-
-  it('coerces junk back to off', () => {
-    stubStorage({ experimentalMaps: 'yes' })
-    const s = new Settings()
-    expect(s.get('experimentalMaps')).toBe(false)
-    expect(s.set('experimentalMaps', 1)).toBe(false)
-  })
-
-  it('is not a graphics key: presets never touch it', () => {
-    expect(GRAPHICS_KEYS).not.toContain('experimentalMaps')
-    for (const preset of Object.values(GRAPHICS_PRESETS)) expect('experimentalMaps' in preset).toBe(false)
   })
 })

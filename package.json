@@ -10,26 +10,18 @@
     "build:enemies": "blender --background --factory-startup --python scripts/blender/build_enemies.py",
     "build:pack": "blender --background --factory-startup --python scripts/blender/build_pack.py --",
     "build:music": "node scripts/build-music.mjs",
-    "audit:world": "node scripts/audit-worldgen.mjs",
     "audit:spatial": "node scripts/audit-spatial.mjs",
-    "review:structures": "node scripts/review-structures.mjs",
-    "report:liminal": "node scripts/liminal-report.mjs",
-    "report:families": "node scripts/family-distinctness.mjs",
-    "benchmark:map-families": "node scripts/benchmark-map-families.mjs",
-    "benchmark:render-scene": "node scripts/benchmark-render-scene.mjs",
-    "benchmark:light-grid": "node scripts/benchmark-light-grid.mjs",
-    "benchmark:streaming": "node scripts/benchmark-streaming-builds.mjs",
-    "check:browser": "node scripts/check-browser.mjs",
     "check:spatial": "node scripts/check-spatial.mjs",
-    "check:path-tracer": "node scripts/check-path-tracer.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "play:spatial": "node scripts/play-spatial.mjs",
+    "check:browser": "node scripts/check-spatial.mjs --full",
+    "verify:dist": "node scripts/verify-dist.mjs"
   },
   "dependencies": {
     "three": "0.187.0",
-    "three-gpu-pathtracer": "0.0.31",
     "three-mesh-bvh": "0.10.1"
   },
   "devDependencies": {

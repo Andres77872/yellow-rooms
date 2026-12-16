@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -8,8 +8,6 @@ import {
   ENEMY_MODEL_FILES,
   bakeEnemyRig,
   createEnemyRig,
-  createEnemyModelLibrary,
-  upgradeEnemyModels,
 } from '../enemyModels.js'
 import {
   ENEMY_CLIPS,
@@ -21,9 +19,6 @@ import {
   pursuerPose,
   stalkerPose,
 } from '../enemyAnimator.js'
-import { Husk } from '../../entities/Husk.js'
-import { Stalker } from '../../entities/Stalker.js'
-import { Pursuer } from '../../entities/Pursuer.js'
 
 // The rig half of the enemy pipeline: build_enemies.py skins each figure to
 // its own armature and exports named in-place clips; the runtime clones one
@@ -242,64 +237,10 @@ describe('clip policies', () => {
     expect(mid.overlays.reach).toBeLessThan(1)
   })
 
-  it('pursuer skitters whenever it moves; husk cowers when cornered', () => {
+  it('selects the follower gait and the stationary hazard warning', () => {
     expect(pursuerPose({ speed: 0 }).base).toBe('idle')
     expect(pursuerPose({ speed: 2.9 }).base).toBe('crawl')
     expect(huskPose({ label: 'watching' }).base).toBe('idle')
     expect(huskPose({ label: 'cornered' }).base).toBe('cornered')
-  })
-})
-
-describe('entity rig upgrade', () => {
-  it.each([Stalker, Pursuer, Husk])('%s swaps its capsule for the rig in place', (Entity) => {
-    const scene = new THREE.Scene()
-    const entity = new Entity(scene, {}, {}, {})
-    const capsule = entity.mesh
-    entity.pos.set(4, 3.6, -1)
-    capsule.rotation.y = 1.1
-    capsule.visible = true
-    const object = new THREE.Group()
-    const animator = { drive: vi.fn(), dispose: vi.fn() }
-    entity.upgradeRig(object, animator)
-    expect(capsule.parent).toBeNull()
-    expect(object.parent).toBe(scene)
-    expect(entity.mesh).toBe(object)
-    expect(object.position.equals(entity.pos)).toBe(true)
-    expect(object.rotation.y).toBe(1.1)
-    expect(object.visible).toBe(true)
-    expect(entity.meshYOffset).toBe(0)
-    entity.animate(0.016, { x: 0, y: 0, z: 0 })
-    expect(animator.drive).toHaveBeenCalledWith(0.016, entity, { x: 0, y: 0, z: 0 })
-    // A second upgrade releases the first animator.
-    entity.upgradeRig(new THREE.Group(), { drive: vi.fn(), dispose: vi.fn() })
-    expect(animator.dispose).toHaveBeenCalledOnce()
-  })
-
-  it('upgradeEnemyModels prefers the rig when the skinned material is supplied', () => {
-    const lib = createEnemyModelLibrary()
-    const geo = new THREE.BoxGeometry(1, 1, 1)
-    const root = new THREE.Group()
-    const bone = new THREE.Bone()
-    bone.name = 'hips'
-    root.add(bone)
-    const skinned = new THREE.SkinnedMesh(geo, null)
-    root.add(skinned)
-    skinned.bind(new THREE.Skeleton([bone]))
-    lib.geometries.set('husk', geo)
-    lib.rigs.set('husk', { geometry: geo, root, clips: [] })
-    lib.loaded = true
-    const husk = { upgradeModel: vi.fn(), upgradeRig: vi.fn() }
-    upgradeEnemyModels(lib, { husk }, { stub: 'static' })
-    expect(husk.upgradeModel).toHaveBeenCalledWith(geo, { stub: 'static' }) // no skinned material
-    const skinnedMaterial = { stub: 'skinned' }
-    upgradeEnemyModels(lib, { husk }, { stub: 'static' }, skinnedMaterial)
-    expect(husk.upgradeRig).toHaveBeenCalledOnce()
-    const [object, animator] = husk.upgradeRig.mock.calls[0]
-    let mesh
-    object.traverse((n) => n.isSkinnedMesh && (mesh = n))
-    expect(mesh.material).toBe(skinnedMaterial)
-    expect(mesh.geometry).toBe(geo)
-    animator.dispose()
-    geo.dispose()
   })
 })

@@ -8,12 +8,16 @@ const approach = (dt, rate) => 1 - Math.exp(-rate * dt)
 // when idle. A motion-sickness toggle can hold amp at 0.
 export class HeadBob {
   constructor() {
-    this.t = 0
-    this.amp = 0
+    this.reset()
     this.enabled = true
     // CAMERA FX polish: reshaped bob curve + sway roll. Off must reproduce the
     // plain-sine bob exactly, so the fx branch never touches the base path.
     this.fx = true
+  }
+
+  reset() {
+    this.t = 0
+    this.amp = 0
   }
 
   update(dt, speed, moving) {

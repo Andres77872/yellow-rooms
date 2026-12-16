@@ -58,6 +58,8 @@ const trace = /* glsl */ `
 
 export class Occlusion {
   constructor(camera, buffer) {
+    this.width = this.height = 1
+    this.scale = 0.5
     this.raw = imageTarget()
     this.local = imageTarget()
     this.resolved = imageTarget(false, 2)
@@ -86,13 +88,24 @@ export class Occlusion {
     const ao = AO_TIERS[s.aoQuality] ?? AO_TIERS.high
     const shadow = SHADOW_TIERS[s.shadowQuality] ?? SHADOW_TIERS.high
     this.enabled = ao.enabled
+    // At half resolution alternating balusters, grate edges and the
+    // fingers of a window blind can miss the depth sample entirely.
+    // Keep all three passes on the same pixel grid, including after
+    // changing the preset without a canvas resize.
+    this.scale = s.preset === 'cinematic' && s.aoQuality === 'ultra' ? 1 : 0.5
+    for (const stage of [this.trace, this.horizon, this.resolve]) stage.u.uScale.value = this.scale
+    this.resize(this.width, this.height)
     this.horizon.u.uSteps.value = ao.steps
     this.horizon.u.uSlices.value = ao.slices
     this.horizon.u.uRadius.value = ao.radius
     this.trace.u.taps.value = shadow.enabled ? shadow.contactSteps : 0
   }
   resize(w, h) {
-    for (const rt of [this.raw, this.local, this.resolved]) rt.setSize(Math.ceil(w / 2), Math.ceil(h / 2))
+    this.width = w
+    this.height = h
+    const width = this.enabled ? Math.ceil(w * this.scale) : 1
+    const height = this.enabled ? Math.ceil(h * this.scale) : 1
+    for (const rt of [this.raw, this.local, this.resolved]) rt.setSize(width, height)
   }
   render(renderer, camera, h) {
     if (!this.enabled) return

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { MAP_FAMILY_ORDER } from '../../world/mapFamily.js'
+import { worldIds } from '../../spatial/catalog.js'
 import { SOUNDTRACK } from '../music/scores/soundtrack.js'
 import { PROGRAMS } from '../music/instruments.js'
 import { arrange } from '../music/arrangement.js'
@@ -11,16 +11,16 @@ const { general, families } = JSON.parse(file('index.json'))
 
 describe('shipped instrumental soundtrack', () => {
   it('has a distinct score for each playable family plus a shared bed', () => {
-    expect(Object.keys(families)).toEqual(MAP_FAMILY_ORDER)
+    expect(Object.keys(families)).toEqual(worldIds)
     const signatures = new Set()
     for (const { file: path } of [general, ...Object.values(families)]) {
       const { notes } = readMidi(file(path))
       signatures.add(notes.map(n => [n.time, n.pitch, n.dur].join(':')).join(' '))
     }
-    expect(signatures.size).toBe(MAP_FAMILY_ORDER.length + 1)
+    expect(signatures.size).toBe(worldIds.length + 1)
   })
 
-  it.each(['general', ...MAP_FAMILY_ORDER])('%s is reproducible, sourced and on the loop grid', (id) => {
+  it.each(['general', ...worldIds])('%s is reproducible, sourced and on the loop grid', (id) => {
     const meta = id === 'general' ? general : families[id]
     const bytes = file(meta.file)
     const song = arrange(id, SOUNDTRACK[id])

@@ -1,9 +1,116 @@
 import { add, box, column, deck, dir, lift, local, railing, tube } from '../shape.js'
 import { floodlight, model, switchbox, threshold } from '../kit.js'
 import { stairs } from '../stairs.js'
+import { beam, collar, pin, plate } from '../stock.js'
+import { interiorWindow } from './glazing.js'
+
+// Pallets travel above the walkways whenever the displays turn. No
+// hanging carton is lower than 2.3 m over the top deck, even at maximum
+// storey pitch. The two chains run in opposite directions.
+function conveyor(b, d, roof) {
+  const r = b.random('despatch')
+  for (const s of [-1, 1]) {
+    const x = s * 1.48
+    const at = (u, y, z) => [x + u, roof + y, z]
+    for (const y of [-1.61, -1.318]) plate(b, 'hazard', at(0, y, 0), 0.246, 0.078, d * 2)
+    plate(b, 'steel', at(0, -1.47, 0), 0.067, 0.271, d * 2)
+    for (let z = -d + 2; z < d; z += 6.15) {
+      plate(b, 'steel', at(0, -0.93, z), 0.142, 0.83, 0.189)
+      for (const u of [-0.073, 0.073])
+        beam(b, 'trim', at(u, -1.28, z), at(u * 9, -0.56, z), 0.079, 0.079, false)
+    }
+    b.motion({ delta: [0, 0, s * 4.31], decor: true }, () => {
+      for (let z = -d + 7; z < d - 7; z += 8.31) {
+        if (r.chance(0.29)) continue
+        for (const sign of [-1, 1]) {
+          const v = z + sign * 0.672
+          plate(b, 'steel', at(0, -1.71, v), 0.326, 0.193, 0.283)
+          for (const u of [-1, 1]) {
+            plate(b, 'steel', at(u * 0.14, -1.587, v), 0.052, 0.213, 0.199, 0, false)
+            pin(b, 'trim', at(u * 0.14, -1.49, v), at(u * 0.434, -2.65, v), 0.024)
+          }
+          plate(b, 'hazard', at(0, -2.627, v), 1.011, 0.088, 0.129)
+        }
+        const count = r.int(2, 4)
+        for (let j = 0; j < count; j++) plate(b, 'veneer', at(0, -2.513 + 0.146 * j, z), 0.794, 0.139, 1.91)
+        for (const offset of [-0.419, 0.419])
+          plate(b, 'paint', at(0, -2.582 + count * 0.073, z + offset), 0.803, count * 0.147, 0.054, 0, false)
+      }
+    })
+  }
+}
+
+function displayTrim(b, at, a, type, i) {
+  // Thin facades stop at the sales floor. On the reverse the cabling,
+  // ballast box, screws and braced uprights give the reset away.
+  plate(b, 'lapis', at(1.602, 3.082, 0), 0.144, 0.37, 7.87, a)
+  plate(b, 'hazard', at(1.684, 2.927, 0), 0.047, 0.073, 7.91, a, false)
+  for (const s of [-1, 1]) {
+    plate(b, 'veneer', at(0.88, 1.61, s * 3.837), 0.103, 3.22, 0.186, a)
+    plate(b, 'paint', at(-0.72, 0.11, s * 3.769), 3.08, 0.181, 0.067, a, false)
+    beam(b, 'lapis', at(0.84, 2.51, s * 3.84), at(1.601, 3.08, s * 3.84), 0.137, 0.157)
+    for (const v of [-1, 1]) {
+      const foot = at(-2.542, 2.71, s * 2 + v)
+      plate(b, 'trim', foot, 0.086, 0.284, 0.184, a, false)
+      pin(b, 'steel', foot, at(-2.617, 2.71, s * 2 + v), 0.032)
+    }
+  }
+  plate(b, 'steel', at(-2.507, 2.67, 0), 0.228, 0.37, 0.544, a)
+  for (const offset of [-0.148, 0, 0.148])
+    tube(
+      b,
+      'black',
+      [
+        at(-2.51, 2.61, offset),
+        at(-2.61, 2.41, offset),
+        at(-2.62, 2.19, offset + 0.52),
+        at(-2.56, 2.41, offset + 1.16),
+        at(-2.45, 3.08, offset + 1.16),
+      ],
+      0.021,
+      7,
+    )
+  if (type === 'living') {
+    interiorWindow(b, at(-2.256, 0, -0.36), a, 2.82, false, 1 + (i % 2))
+  } else if (type === 'sleep') {
+    for (const s of [-1, 1]) {
+      const q = at(-2.21, 1.96, 0.14 + s * 0.63)
+      plate(b, 'wood', q, 0.093, 0.94, 1.14, a, false)
+      plate(b, 'cream', add(q, dir(a), 0.051), 0.012, 0.81, 1.02, a, false)
+      const z = 0.14 + s * 0.63
+      b.quad(
+        'landscape',
+        at(-2.144, 1.61, z - 0.46),
+        at(-2.144, 1.61, z + 0.46),
+        at(-2.144, 2.31, z + 0.46),
+        at(-2.144, 2.31, z - 0.46),
+        'detail',
+        [
+          [0, 0],
+          [1, 0],
+          [1, 1],
+          [0, 1],
+        ],
+      )
+    }
+    for (let j = 0; j < 3; j++)
+      plate(b, 'fabric', at(-1.7, 0.713 + 0.083 * j, 1.68), 0.382, 0.079, 0.459, a + 0.038 * j, false)
+  } else {
+    for (let j = 0; j < 6; j++) {
+      const z = -1.54 + j * 0.61
+      plate(b, 'cream', at(-1.737, 2.052, z), 0.061, 0.851, 0.571, a)
+      plate(b, 'trim', at(-1.694, 1.891, z + (j % 2 ? -0.211 : 0.211)), 0.062, 0.168, 0.034, a, false)
+    }
+    for (const z of [-0.681, 0.26]) {
+      collar(b, 'cream', at(0.53, 1.021, z), [0, 1, 0], 0.165, 0.049)
+      pin(b, 'lapis', at(0.38, 1.009, z + 0.292), at(0.38, 1.19, z + 0.292), 0.069)
+    }
+  }
+}
 
 function set(b, p, a, type, i, r) {
   const at = local(p, a)
+  displayTrim(b, at, a, type, i)
   // One-sided domestic scene. Unfinished flats expose the braces, fasteners
   // and unlit service aisle when seen from behind.
   b.tint(r.pick([0xf0e2c4, 0x929c7f, 0xaa6758, 0xd1b394]), () => {
@@ -66,23 +173,40 @@ function set(b, p, a, type, i, r) {
     tube(b, 'trim', [at(1.52, 0.016, z), at(1.52, 0.73, z)], 0.014, 6)
     box(b, 'paint', at(1.52, 0.73, z), 0.033, 0.16, 0.23, a, 'detail')
     box(b, 'lapis', at(1.54, 0.853, z), 0.014, 0.04, 0.23, a, 'detail')
+    b.relief(11, () => {
+      for (let j = -7; j <= 7; j++)
+        plate(b, 'black', at(1.538, 0.766, z + j * 0.012), 0.004, 0.036, (i + j) % 2 ? 0.005 : 0.01, a)
+      plate(b, 'skirt', at(1.538, 0.828, z), 0.004, 0.013, 0.18, a)
+    })
   }
 }
 
-function storage(b, x, d, r) {
+function storage(b, x, d, r, extraHeight) {
+  // Extend the original five tiers up to the new roof without changing
+  // the seed stream that lays out the model homes and connecting bridges.
+  const upper = b.random('upper inventory ' + x)
+  const tiers = 5 + Math.floor(extraHeight / 2.68)
   for (let i = -d + 3; i <= d - 3; i += 5.43) {
     for (const z of [i - 2.68, i + 2.68])
-      for (const s of [-1, 1]) box(b, 'lapis', [x + s * 1.28, 0, z], 0.17, 14, 0.17)
-    for (let j = 0; j < 5; j++) {
+      for (const s of [-1, 1]) box(b, 'lapis', [x + s * 1.28, 0, z], 0.17, 14 + extraHeight, 0.17)
+    for (let j = 0; j < tiers; j++) {
+      const stock = j < 5 ? r : upper
       const y = 0.22 + 2.68 * j
       box(b, 'hazard', [x, y, i], 2.8, 0.18, 5.36)
+      for (const s of [-1, 1]) {
+        const q = [x + s * 1.28, y + 0.11, i - 2.66]
+        const c = [x + s * 1.28, y + 0.11, i + 2.66]
+        if (j + 1 < tiers)
+          beam(b, 'trim', j % 2 ? q : c, lift(j % 2 ? c : q, 2.68), 0.081, 0.11, false)
+        for (const foot of [q, c]) plate(b, 'steel', foot, 0.264, 0.42, 0.238, 0, false)
+      }
       for (const z of [-1.23, 1.23]) {
-        if (r.chance(0.22)) continue
+        if (stock.chance(0.22)) continue
         const p = [x, y + 0.23, i + z]
-        model(b, 'showroom/flatpack', p, 0, 2.18, r.range(0.64, 1.89), 2.21, 'detail')
+        model(b, 'showroom/flatpack', p, 0, 2.18, stock.range(0.64, 1.89), 2.21, 'detail')
       }
     }
-    box(b, null, [x, 0, i], 2.78, 12.87, 5.36)
+    box(b, null, [x, 0, i], 2.78, 12.87 + extraHeight, 5.36)
   }
 }
 
@@ -139,12 +263,14 @@ function picking(b, d, r) {
 
 export function showroom(b) {
   const r = b.random('flats')
-  const n = r.int(8, 11),
+  const levels = b.plan?.levels ?? 3
+  const n = r.int(8, 11) + 2 * b.sizeStep,
     d = n * 5 + 8.46
   const h = r.range(4.5, 5.16)
+  const roof = 15.4 + h * (levels - 3)
   const departments = r.shuffle(['sleep', 'living', 'kitchen'])
   Object.assign(b.data, {
-    variant: n * 6 + ' displays · self service warehouse',
+    variant: n * levels * 2 + ' displays · self service warehouse',
     surface: 'deck',
     spacing: 0.46,
     climate: {
@@ -158,24 +284,24 @@ export function showroom(b) {
     cycle: { initial: 0, period: 57, travel: 4.4, warning: 6, names: ['Show floor', 'Behind the flats'] },
   })
   box(b, 'concrete', [0, -0.23, 0], 44, 0.23, d * 2, 0, 'floor')
-  box(b, 'black', [0, 15.4, 0], 44, 0.27, d * 2)
-  box(b, 'concrete', [0, 0, -d], 44, 15.44, 0.18)
-  box(b, 'concrete', [0, 3.62, d], 44, 11.92, 0.19)
+  box(b, 'black', [0, roof, 0], 44, 0.27, d * 2)
+  box(b, 'concrete', [0, 0, -d], 44, roof + 0.04, 0.18)
+  box(b, 'concrete', [0, 3.62, d], 44, roof - 3.48, 0.19)
   for (const side of [-1, 1]) {
-    storage(b, side * 19.39, d, r)
-    box(b, 'iron', [21.91 * side, 0, 0], 0.19, 15.44, 2 * d)
+    storage(b, side * 19.39, d, r, roof - 15.4)
+    box(b, 'iron', [21.91 * side, 0, 0], 0.19, roof + 0.04, 2 * d)
     box(b, 'iron', [16.03 * side, 0, d], 11.96, 3.71, 0.21)
     box(b, 'iron', [3.64 * side, 0, d], 3.77, 3.71, 0.21)
     for (let i = 0; i < n; i++) {
       const z = 10 * (i - (n - 1) * 0.5)
-      column(b, 'trim', [side * 14.99, 0, z + 4.63], 0.13, 15.37, 9)
+      column(b, 'trim', [side * 14.99, 0, z + 4.63], 0.13, roof - 0.03, 9)
     }
   }
   const flip = r.pick([1, -1])
   const displays = b.random('endcaps')
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < levels; k++) {
     const y = k * h
-    b.storey(['Order collection', 'Model homes', 'Display loft'][k], y)
+    b.storey(['Order collection', 'Model homes', 'Display loft'][k] ?? 'Gallery ' + (k + 1), y)
     const bridges = [-d * 0.47 + r.range(-6, 6), d * 0.29 + r.range(-8.3, 9.33)]
     for (const side of [-1, 1]) {
       const x = 10.48 * side
@@ -191,17 +317,17 @@ export function showroom(b) {
             [
               [side * 4.93, y - 0.18, z],
               [side * 4.56, y - 0.18, z],
-              [side * 4.56, k === 1 ? 2 * h - 0.22 : 15.4, z],
+              [side * 4.56, k < levels - 1 ? (k + 1) * h - 0.22 : roof, z],
             ],
             0.051,
           )
-          if (k === 1)
+          if (k < levels - 1)
             tube(
               b,
               'black',
               [
-                [side * 4.56, 2 * h - 0.22, z],
-                [side * 4.93, 2 * h - 0.22, z],
+                [side * 4.56, (k + 1) * h - 0.22, z],
+                [side * 4.93, (k + 1) * h - 0.22, z],
               ],
               0.051,
             )
@@ -216,7 +342,7 @@ export function showroom(b) {
       for (let i = 0; i < n; i++) {
         const z = (i - (n - 1) * 0.5) * 10
         const angle = (side === 1 ? Math.PI : 0) + (r.chance(0.22) ? Math.PI : 0)
-        const key = r.chance(0.41) ? departments[k] : r.pick(departments)
+        const key = r.chance(0.41) ? departments[k % departments.length] : r.pick(departments)
         const p = [x + r.range(-0.54, 0.57), y, z]
         // Endcaps swing across the exposed aisle, making the gaps behind
         // the staged rooms and the cross-bridges useful during a reset.
@@ -289,6 +415,12 @@ export function showroom(b) {
     }
     if (k)
       for (const z of bridges) {
+        for (const s of [-1, 1]) {
+          plate(b, 'steel', [0, y - 0.18, z + s * 1.32], 9.92, 0.35, 0.151)
+          plate(b, 'hazard', [0, y - 0.351, z + s * 1.32], 9.92, 0.071, 0.304, 0, false)
+        }
+        for (let j = -7; j <= 7; j++)
+          plate(b, 'trim', [j * 0.662, y - 0.075, z], 0.088, 0.146, 2.81)
         deck(b, 'mesh', [-5.01, y, z], [5.01, y, z], 2.92, 0)
         for (const s of [-1, 1])
           railing(b, 'trim', [
@@ -297,11 +429,12 @@ export function showroom(b) {
           ])
       }
   }
-  for (const k of [0, 1]) {
-    const z = (k ? 1 : -1) * (d - 4.07)
-    const s = (k ? 1 : -1) * flip
+  for (let k = 0; k < levels - 1; k++) {
+    const z = (k % 2 ? 1 : -1) * (d - 4.07)
+    const s = (k % 2 ? 1 : -1) * flip
     stairs(b, [-s * 6.45, k * h, z], [s * 4.88, (k + 1) * h, z], 2.65, 'iron', 'hazard')
-    b.sign([-s * 5.81, k * h + 2.78, z], s === 1 ? 0 : Math.PI, 1.17, 'LEVEL 0' + (k + 1), 'DOWN', 'warning')
+    const label = 'LEVEL ' + String(k + 1).padStart(2, '0')
+    b.sign([-s * 5.81, k * h + 2.78, z], s === 1 ? 0 : Math.PI, 1.17, label, 'DOWN', 'warning')
     b.mark('Public stair ' + (k + 1), [-s * 6.46, k * h, z])
   }
   for (let j = 0; j < 6; j++) {
@@ -324,15 +457,21 @@ export function showroom(b) {
   })
   switchbox(b, [2.13, 1.22, d - 0.28], -Math.PI / 2, 'Raise delivery shutter')
   for (let z = -d + 2; z < d; z += 6.15) {
-    box(b, 'trim', [0, 14.71, z], 44, 0.32, 0.2)
-    floodlight(b, [0, 13.92, z], 0, { power: 89, range: 19, w: 4.83, color: 0xd5edff })
+    plate(b, 'steel', [0, roof - 0.133, z], 44, 0.23, 0.26)
+    for (let i = 0; i < 36; i++) {
+      const x = -21.96 + i * 1.22
+      beam(b, 'trim', [x, roof - (i % 2 ? 0.13 : 0.57), z], [x + 1.22, roof - (i % 2 ? 0.57 : 0.13), z], 0.139, 0.125, false)
+    }
+    for (const s of [-1, 1]) pin(b, 'trim', [s * 0.91, roof - 0.54, z], [s * 0.91, roof - 1.48, z], 0.034)
+    box(b, 'trim', [0, roof - 0.69, z], 44, 0.32, 0.2)
+    floodlight(b, [0, roof - 1.48, z], 0, { power: 89, range: 19, w: 4.83, color: 0xd5edff })
     if (z < d - 7) b.lamp([0, 3.62, z], 0xe9e2ca, 13, 8)
     if (displays.chance(0.41)) {
       for (const s of [-1, 1]) {
         // Clear the highest crossing regardless of the generated slab spacing.
-        const point = [3.65 * s, 2 * h + 2.21, z]
+        const point = [3.65 * s, (levels - 1) * h + 2.21, z]
         for (const u of [-0.81, 0.81])
-          tube(b, 'black', [add(point, [u, 0, 0]), add(point, [u, 14.89 - point[1], 0])], 0.015, 4)
+          tube(b, 'black', [add(point, [u, 0, 0]), add(point, [u, roof - 0.51 - point[1], 0])], 0.015, 4)
         box(b, 'blue', point, 2.03, 1.74, 0.063, 0, 'detail')
         b.sign(
           lift(add(point, [0, 0, -0.043]), 1.09),
@@ -346,6 +485,7 @@ export function showroom(b) {
     }
   }
   picking(b, d, b.random('order'))
-  b.start([-6.23 * flip, h * 2, -d + 7.3], [9.26 * flip, h, -d + 22])
+  conveyor(b, d, roof)
+  b.start([-6.23 * flip, h * (levels - 1), -d + 7.3], [9.26 * flip, h, -d + 22])
   b.data.spawn.pitch = -0.21
 }

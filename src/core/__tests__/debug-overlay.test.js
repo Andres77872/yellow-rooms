@@ -18,7 +18,7 @@ const renderer = () => ({
 function run(o, { from = 0, ms, period, drawEvery = 1 }) {
   let i = 0
   let t = from
-  for (; t <= from + ms; t += period, i++) o.update(t, i % drawEvery === 0, { chunks: 9 })
+  for (; t <= from + ms; t += period, i++) o.update(t, i % drawEvery === 0, { lights: 9 })
   return t
 }
 
@@ -71,7 +71,7 @@ describe('DebugOverlay (FPS monitor)', () => {
     expect(el.textContent).toMatch(/slowest +90\.0 ms/)
     expect(el.textContent).toMatch(/calls +12/)
     expect(el.textContent).toMatch(/programs +2/)
-    expect(el.textContent).toMatch(/chunks +9/)
+    expect(el.textContent).toMatch(/lights +9/)
   })
 
   it('shows placeholders until the first window closes', () => {

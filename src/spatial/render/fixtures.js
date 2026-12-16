@@ -11,7 +11,7 @@ import {
   TorusGeometry,
   Vector3,
 } from 'three'
-import { RNG } from '../../world/core/rng.js'
+import { RNG } from '../../core/rng.js'
 import { TAU, clamp, smooth } from '../shape.js'
 import { sensorPower } from './lamps.js'
 import { callLevel } from '../signals.js'
@@ -60,6 +60,42 @@ function tint(part, energy) {
 }
 
 const features = {
+  trainStop({ p: [x,y,z], heading }, part) {
+    const lamp = part('bulb', 0xff5621, true)
+    return (_,amount,eye,reduced) => {
+      const index = reduced ? (amount < 0.5 ? -4 : 4) : Math.round(smooth(amount) * 8) - 4
+      const d = 0.167 * index
+      place(lamp,x + Math.sin(heading) * d,y,z - Math.cos(heading) * d,0.019,0.068,0.068,heading)
+    }
+  },
+  paceClock({ p: [x, y, z], heading }, part) {
+    const needle = part('rod', 0xdd2319)
+    return (time) => {
+      const a = time * TAU / 60
+      const s = Math.sin(a), c = Math.cos(a)
+      const dx = -s * Math.sin(heading), dz = s * Math.cos(heading)
+      rod(needle, x - dx * 0.139, y - c * 0.139, z - dz * 0.139,
+        x + dx * 0.574, y + c * 0.574, z + dz * 0.574, 0.03)
+    }
+  },
+  sheave({ p: [x, y, z], radius, travel }, part) {
+    const spokes = Array.from({ length: 6 }, (_, j) => part('rod', j ? 0x696c6b : 0xe4a042))
+    return (_, amount, eye, reduced) => {
+      const angle = reduced ? 0 : -smooth(amount) * travel / radius
+      for (let j = 0; j < spokes.length; j++) {
+        const t = angle + j * TAU / spokes.length
+        rod(spokes[j], x, y, z, x + radius * Math.cos(t), y + radius * Math.sin(t), z, 0.053)
+      }
+    }
+  },
+  manometer({ p: [x, y, z], heading }, part) {
+    const needle = part('rod', 0xba3014)
+    return (time, amount) => {
+      const t = 1.79 - 3.64 * smooth(amount) + 0.017 * Math.sin(time * 6.2 + x)
+      const side = 0.104 * Math.sin(t)
+      rod(needle, x, y, z, x - side * Math.sin(heading), y + 0.104 * Math.cos(t), z + side * Math.cos(heading), 0.011)
+    }
+  },
   relay(e, part) {
     const [x, y, z] = e.p,
       cover = part('box', 0xfff4d2, true),

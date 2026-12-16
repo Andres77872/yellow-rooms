@@ -35,3 +35,19 @@ export async function prelink(renderer, scene, camera, active, timeout = 750) {
   }
   return false
 }
+
+// Warm only the active level's own textures. Yield between uploads so input,
+// cancellation and loss events can be serviced before the next submission.
+export async function uploadSurfaces(renderer, view, active, budgetMs = 5) {
+  let start = performance.now()
+  for (const texture of view.surfaces.loaded) {
+    if (!active() || view.disposed) return
+    if (!texture.image) continue
+    renderer.initTexture(texture)
+    if (performance.now() - start >= budgetMs) {
+      if (globalThis.scheduler?.yield) await globalThis.scheduler.yield()
+      else await new Promise(resolve => setTimeout(resolve, 0))
+      start = performance.now()
+    }
+  }
+}

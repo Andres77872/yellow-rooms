@@ -1,22 +1,12 @@
 import * as THREE from 'three'
-import { bakeFurnitureGeometry, bakeModelPart, mergeModelParts, disposeModelScene } from './furnitureModels.js'
+import bestiary from '../entities/bestiary.json' with { type: 'json' }
+import { bakeGeometry, bakeModelPart, mergeModelParts, disposeModelScene } from './modelGeometry.js'
 import { EnemyAnimator } from './enemyAnimator.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js'
 
-// Blender-built enemy models (scripts/blender/build_enemies.py exports one GLB
-// per entity into public/models/enemies/). Each GLB carries the whole figure
-// in the entity local frame: front faces +z (the rotation.y=0 facing), origin
-// at the footprint centre ON THE FLOOR — so an entity swaps its capsule
-// silhouette mesh for the model with no placement math changes (meshYOffset 0).
-//
-// The bake is the furniture one: every primitive's material baseColorFactor
-// becomes a `color` vertex attribute and all primitives merge into ONE
-// BufferGeometry per entity. The shared `entityModel` G-buffer material
-// (matID 2, USE_PART_COLOR) shades albedo = vertexColor, preserving the old
-// capsule signature tints (Stalker ink, Pursuer blood-red, Husk ash) with
-// per-part accents (pale oval head, pinpoint eyes, hollow void face).
-//
+// Each family has one feet-origin model per role. Preserve skin weights,
+// vertex colour and material factors while combining parts into one draw.
 // Rigged GLBs (skin + named clips) additionally keep a rig TEMPLATE: the
 // glTF bone hierarchy with ONE merged SkinnedMesh (same baked colors and
 // surfaces, plus skinIndex/skinWeight) bound to it, and the clips. Each
@@ -32,8 +22,9 @@ export const ENEMY_MODEL_FILES = Object.freeze({
 // Shared registry held by the Engine. Starts empty: entities keep their
 // procedural capsule silhouettes until the GLBs arrive (or after a failed
 // load), so the game never waits on the network.
-export function createEnemyModelLibrary() {
-  return { geometries: new Map(), rigs: new Map(), loaded: false, failed: false, _revision: 0, _pending: null }
+export function createEnemyModelLibrary(family = 'office') {
+  const map = Object.hasOwn(bestiary, family) ? family : 'office'
+  return { family: map, geometries: new Map(), rigs: new Map(), loaded: false, failed: false, _revision: 0, _pending: null }
 }
 
 // Turn a loaded glTF into a rig template, or null when it carries no skin.
@@ -96,7 +87,8 @@ export function loadEnemyModels(library, { loader, baseUrl } = {}) {
   if (library._pending) return library._pending
   if (library.loaded) return Promise.resolve(library)
   const url = baseUrl ?? `${import.meta.env?.BASE_URL ?? '/'}models/enemies/`
-  const base = url.endsWith('/') ? url : `${url}/`
+  const folder = library.family === 'office' ? '' : `${library.family}/`
+  const base = (url.endsWith('/') ? url : `${url}/`) + folder
   const gltf = loader ?? new GLTFLoader()
   const revision = library._revision
   const jobs = Object.entries(ENEMY_MODEL_FILES).map(async ([key, name]) => {
@@ -107,7 +99,7 @@ export function loadEnemyModels(library, { loader, baseUrl } = {}) {
       // disposed library (or replace a subsequent load) with stale results.
       if (revision !== library._revision) return
       const rig = bakeEnemyRig(asset)
-      const geometry = rig ? rig.geometry : bakeFurnitureGeometry(asset.scene)
+      const geometry = rig ? rig.geometry : bakeGeometry(asset.scene)
       if (geometry) {
         library.geometries.get(key)?.dispose()
         library.geometries.set(key, geometry)
@@ -137,25 +129,6 @@ export function loadEnemyModels(library, { loader, baseUrl } = {}) {
     return library
   })
   return library._pending
-}
-
-// Swap each entity's silhouette for its loaded model (skips whatever failed
-// to load — that entity keeps its capsule). `material` is the shared
-// entityModel G-buffer material (white base, per-part vertex colors);
-// `skinnedMaterial` (entityModelSkinned) enables the rigged, animated path
-// for entities that support it — without it they get the static bind pose.
-export function upgradeEnemyModels(library, entities, material, skinnedMaterial = null) {
-  if (!library.loaded || !material) return
-  for (const [key, entity] of Object.entries(entities)) {
-    const rig = library.rigs?.get(key)
-    if (rig && skinnedMaterial && typeof entity.upgradeRig === 'function') {
-      const { object, animator } = createEnemyRig(key, rig, skinnedMaterial)
-      entity.upgradeRig(object, animator)
-      continue
-    }
-    const geometry = library.geometries.get(key)
-    if (geometry) entity.upgradeModel(geometry, material)
-  }
 }
 
 export function disposeEnemyModels(library) {

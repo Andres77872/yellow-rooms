@@ -1,10 +1,133 @@
 import { stairs } from '../stairs.js'
 import { lerp, mix, wall, box, column, lift, local, polar, sample, skin, strip, tube } from '../shape.js'
 import { floodlight, model, switchbox, threshold } from '../kit.js'
+import { beam as spar, collar, pin, plate } from '../stock.js'
 
 const origin = [0, 0, 0]
 const half = 1.66
 const bay = 0.82
+
+// The track stays in the tunnel when its carriage departs. Sample the
+// true concentric arcs, including the empty berth at each end of travel.
+function runningLine(b, base, radius, start, end, transfer = null) {
+  const twin = transfer !== null
+  const a = start + 0.53,
+    c = end - 0.58
+  const inner = radius - (twin ? 5.41 : 8.21)
+  const outer = radius + (twin ? 16.13 : 10.46)
+  const at = (t, r, y) => polar(base, mix(a, c, t), r, y)
+  const steps = Math.ceil(((a - c) * radius) / 0.86)
+  const profiles = sample(steps, (t) => [at(t, inner, -1.17), at(t, outer, -1.17)])
+  strip(b, 'stone', profiles, 'detail')
+  strip(
+    b,
+    'concrete',
+    profiles.map((pair) => pair.map((p) => lift(p, 7.81))),
+    'detail',
+  )
+  for (const line of twin ? [radius, radius + 7.71] : [radius]) {
+    const sleepers = Math.ceil(((a - c) * line) / 0.76)
+    for (let i = 0; i <= sleepers; i++) {
+      const t = i / sleepers
+      plate(b, 'veneer', at(t, line, -1.046), 2.67, 0.244, 0.283, mix(a, c, t), false)
+    }
+    for (const s of [-1, 1]) {
+      const rail = sample(steps, (t) => at(t, line + 0.78 * s, -0.853))
+      for (let i = 1; i < rail.length; i++) spar(b, 'trim', rail[i - 1], rail[i], 0.104, 0.172, false)
+    }
+  }
+  const bays = Math.ceil(((a - c) * radius) / 4.06)
+  for (let i = 0; i < bays; i++) {
+    const t = i / bays,
+      u = (i + 1) / bays
+    const arch = (x) => at(t, mix(inner, outer, x), 5.31 + Math.sin(x * Math.PI) * 1.29)
+    const span = sample(12, arch)
+    tube(b, 'steel', span, 0.171, 8)
+    for (const v of [0, 0.25, 0.75, 1]) {
+      const foot = arch(v)
+      pin(b, 'steel', foot, at(t, mix(inner, outer, v), 6.71), 0.112)
+    }
+    for (const [side, edge] of [inner, outer].entries()) {
+      const heading = mix(a, c, t)
+      // Leave both transfer staircases open, including between stacked
+      // platforms. Continue the header and utility run over the opening.
+      const gap = twin
+        ? side && heading > transfer - 0.15 && mix(a, c, u) < transfer + 0.15
+        : heading > start - 0.32 || heading < end + 0.32
+      const low = gap ? 5.29 : -1.17
+      const p = at(t, edge, low),
+        q = at(u, edge, low)
+      b.quad('concrete', p, q, at(u, edge, 6.64), at(t, edge, 6.64), 'detail')
+      plate(b, 'steel', at(t, edge, (6.61 + low) / 2), 0.34, 6.61 - low, 0.252, heading, false)
+      const s = side ? -1 : 1
+      for (const y of [5.51, 5.87, ...(gap ? [] : [0.52, 0.81, 2.61])]) {
+        const base = at(t, edge + s * 0.21, y)
+        pin(b, y < 1 ? 'red' : 'trim', base, at(u, edge + s * 0.21, y), 0.074)
+        plate(b, 'trim', base, 0.47, 0.203, 0.134, heading, false)
+      }
+      if (gap || (i + side) % 3) continue
+      const mid = (u + t) / 2
+      const light = at(mid, edge + s * 0.39, 1.86)
+      if (i % 2)
+        b.effect('vapour', at(mid, edge + s * 1.04, 0.12), { radius: 4.49, height: 1.61, density: 0.088 })
+      const yaw = mix(a, c, mid)
+      plate(b, 'black', at(mid, edge + s * 0.121, 1.86), 0.379, 0.384, 1.87, yaw)
+      b.lamp(
+        at(mid, edge + s * 0.58, 1.86),
+        i % 2 ? 0xff9d55 : 0x76b7ed,
+        24,
+        9,
+        { cue: 'tunnel', span: 1.57, heading: yaw + Math.PI / 2, circuit: i % 3 },
+        () => box(b, 'fluoro', lift(light, -0.092), 0.142, 0.19, 1.56, yaw, 'detail'),
+      )
+    }
+  }
+}
+
+function carriageTrim(b, at, h, length, layout, outer) {
+  const paint = layout === 'sleeper' ? 'green' : outer ? 'red' : 'lapis'
+  for (const s of [-1, 1]) {
+    // Perforated return air ducts and a recessed, ribbed light tray.
+    plate(b, 'black', at(0, 2.566, s * 0.526), 2 * length, 0.099, 0.244, h, false)
+    for (let j = 0; j < 5; j++)
+      plate(b, 'paint', at(0, 2.506, s * (0.433 + j * 0.046)), 2 * length, 0.034, 0.019, h, false)
+    plate(b, 'trim', at(0, 2.563, s * 0.298), 2 * length, 0.168, 0.076, h)
+    for (const x of [-1, 1]) {
+      const u = (x * (length + 1)) / 2
+      plate(b, paint, at(u, 0.987, s * 1.716), length - 1, 0.112, 0.031, h, false)
+      plate(b, paint, at(u, 2.274, s * 1.611), length - 1, 0.063, 0.029, h, false)
+      if (layout !== 'sleeper') {
+        for (let k = 0; k < 5; k++)
+          pin(
+            b,
+            'trim',
+            at(x, 2.013, s * (0.954 + 0.128 * k)),
+            at(x * length, 2.013, s * (0.954 + 0.128 * k)),
+            0.019,
+          )
+        for (const z of [1.24, length - 0.34]) {
+          spar(b, 'trim', at(x * z, 2.011, s * 0.937), at(x * z, 2.011, s * 1.639), 0.046, 0.041, false)
+          pin(b, 'trim', at(x * z, 2.011, s * 0.937), at(x * z, 2.64, s * 0.937), 0.019)
+        }
+      }
+      plate(b, 'steel', at(u, -0.341, 0), 1.79, 0.291, 2.39, h)
+      const axle = at(u, -0.514, s * 0.781)
+      const axis = [-Math.sin(h), 0, Math.cos(h)]
+      collar(b, 'steel', axle, axis, 0.31, 0.171, true)
+      collar(b, 'trim', axle, axis, 0.146, 0.216)
+    }
+    for (let i = -3; i <= 3; i++) {
+      const x = (length * i) / 3.18
+      spar(b, 'trim', at(x, 2.12, s * 0.734), at(x, 2.622, s * 0.734), 0.042, 0.043, false)
+      plate(b, 'paint', at(x, 2.49, s * 0.524), 0.042, 0.038, 0.26, h, false)
+    }
+    // Leave the centre of the gangway and the sliding door strokes clear.
+    for (const u of [-0.026, 0.026])
+      plate(b, paint, at(0, 0.004, s * (0.557 + u)), 2 * length, 0.006, 0.018, h, false)
+    for (let j = -3; j <= 3; j++)
+      plate(b, 'trim', at(j * 0.108, 0.006, s * 1.46), 0.067, 0.009, 0.203, h, false)
+  }
+}
 
 // Rigid carriages inscribed in a common arc. The accordion is its own
 // loft between the two differently oriented end profiles.
@@ -275,6 +398,30 @@ function ticketBanks(b, at, from, arc, n, middle, h) {
   }
 }
 
+// The backs of the car identifiers face the gangways. The route advances
+// across all nine stops, yet both ends announce the same interchange.
+function progressBoard(b, p, heading) {
+  const at = local(p, heading)
+  plate(b, 'black', at(0.009, 0, 0), 0.036, 0.39, 1.58, heading, false)
+  b.effect('sign', at(0.036, 0.041, 0), {
+    heading,
+    width: 0.98,
+    messages: [
+      { name: 'C E N T R A L', sub: 'NEXT STATION    /    00:01', style: 'theatre' },
+      { name: 'C E N T R A L', sub: 'NEXT STATION    /    00:01', style: 'theatre' },
+      { name: 'C E N T R A L', sub: 'NOW ARRIVING', style: 'warning' },
+    ],
+  })
+  plate(b, 'cream', at(0.034, -0.139, 0), 0.017, 0.016, 1.36, heading, false)
+  const axis = [Math.cos(heading), 0, Math.sin(heading)]
+  for (let k = -4; k <= 4; k++) {
+    const q = at(0.046, -0.139, k * 0.167)
+    collar(b, 'trim', q, axis, 0.045, 0.021)
+    collar(b, 'red', at(0.057, -0.139, k * 0.167), axis, 0.032, 0.009)
+  }
+  b.effect('trainStop', at(0.067, -0.139, 0), { heading })
+}
+
 function car(b, radius, pitch, i, n, outer, r, plan, upper = null) {
   const a = (upper?.offset ?? 0) - pitch * i,
     heading = a - Math.PI / 2
@@ -283,13 +430,17 @@ function car(b, radius, pitch, i, n, outer, r, plan, upper = null) {
   const l = radius * Math.sin(pitch * 0.5) - 0.5,
     door = 0
   const layout = i === 0 ? 'metro' : r.pick(plan)
+  carriageTrim(b, at, heading, l, layout, outer)
   const number = String(i + 1).padStart(2, '0')
   const legend = upper ? 'NIGHT LINE' : outer ? 'PLATFORM SHUTTLE' : 'CIRCLE LINE'
   for (const sign of [-1, 1]) {
     const u = sign * l * 0.76
-    box(b, 'lapis', at(u, 2.18, 0), 0.085, 0.37, 1.58, heading, 'detail')
+    for (const s of [-1, 1])
+      plate(b, 'trim', at(u, 2.51, s * 0.638), 0.07, 0.236, 0.066, heading, false)
+    box(b, 'lapis', at(u, 2.067, 0), 0.085, 0.39, 1.58, heading, 'detail')
+    progressBoard(b, at(u + 0.043 * sign, 2.262, 0), heading + (sign < 0 ? Math.PI : 0))
     b.sign(
-      at(u - 0.05 * sign, 2.36, 0),
+      at(u - 0.05 * sign, 2.262, 0),
       heading + (sign > 0 ? Math.PI : 0),
       1.35,
       legend,
@@ -338,8 +489,9 @@ function car(b, radius, pitch, i, n, outer, r, plan, upper = null) {
     ]) {
       seating(b, at, heading, left, right, sign, layout, r)
     }
-    floodlight(b, at(sign * l * 0.51, 2.427, 0), heading, {
-      w: l * 0.8,
+    // Keep the diffuser between the two route panels, clear of their faces.
+    floodlight(b, at(sign * l * 0.38, 2.427, 0), heading, {
+      w: l * 0.61,
       cue: 'tunnel',
       color: i % 3 ? 0xf9ebcf : 0xc0e7ef,
       power: 15,
@@ -396,6 +548,13 @@ function platform(b, r1, r2, start, end, side, originPoint = origin) {
   const mid = (r1 + r2) / 2
   for (let i = 2; i < stations.length - 2; i += 11) {
     const a = stations[i]
+    const p = polar(originPoint, a, mid)
+    for (const y of [0.104, 0.308, 3.74, 3.91]) collar(b, 'trim', lift(p, y), [0, 1, 0], 0.299, 0.123)
+    spar(b, 'steel', polar(originPoint, a, r1, 4.141), polar(originPoint, a, r2, 4.141), 0.241, 0.241)
+    for (const k of [-1, 1]) {
+      const x = k < 0 ? r1 : r2
+      spar(b, 'trim', lift(p, 3.26), polar(originPoint, a, mix(mid, x, 0.71), 4.117), 0.121, 0.142, false)
+    }
     column(b, 'tiles', polar(originPoint, a, mid, -0.06), 0.22, 4.29, 10)
     floodlight(b, polar(originPoint, a, mid, 4.02), a - Math.PI / 2, {
       w: 3.84,
@@ -428,6 +587,26 @@ function interchange(b, r, transfer, inside) {
     )
   }
   const middle = beam + 6.81
+  // Two inlaid routes run through the hall even when the fare gates
+  // lift. In the opposite direction they lead right back to the clock.
+  for (const side of [-1, 1]) {
+    const offset = middle + side * 3.65
+    for (const dx of [-0.176, 0.176])
+      band(offset + dx, offset + dx + 0.038, h + 0.009, 'trim', 'detail')
+    band(offset - 0.137, offset + 0.174, h + 0.011, side < 0 ? 'hazard' : 'lapis', 'detail')
+    const n = Math.ceil(arc * (inside + offset) / 2.611)
+    for (let i = 0; i < n; i++) {
+      const a = from + arc * (i + 0.5) / n
+      const mark = local(at(a, offset, h + 0.018), a)
+      for (const s of [-1, 1]) spar(b, 'stripe', mark(0, 0, side * 0.103), mark(s * 0.127, 0, -side * 0.06), 0.063, 0.006, false)
+    }
+  }
+  for (const s of [-1, 1]) {
+    for (const x of [2.71, 4.63, 6.34]) {
+      const run = sample(64, t => at(mix(from - 0.22, to + 0.22, t), middle + x * s, h + 5.44))
+      tube(b, x === 6.34 ? 'red' : 'trim', run, 0.102, 8)
+    }
+  }
   band(beam, beam + 13.62, h, 'marble', 'floor')
   band(beam - 0.2, beam + 13.83, h + 5.85, 'green', 'solid')
   for (const a of [from - 0.22, to + 0.22]) {
@@ -510,18 +689,45 @@ function interchange(b, r, transfer, inside) {
   for (let j = 0; j <= n; j++) {
     const a = from + (arc * j) / n
     const p = at(a, middle)
+    spar(b, 'paint', at(a, beam, h + 5.13), at(a, beam + 13.62, h + 5.13), 0.267, 0.352)
+    for (let m = -5; m <= 5; m++) {
+      const x = middle + m * 1.23
+      spar(b, 'trim', at(a, x - 0.6, h + 5.19), at(a, x + 0.61, h + 5.86), 0.104, 0.116, false)
+    }
     if (j === Math.round(n * split)) {
       model(b, 'props/station-booth', p, a, 4.16, 2.81, 3.28)
       b.prop('props/wall-clock', at(a, middle, h + 3.56), a - 0.03, 2.86)
+      const support = local(p, a)
+      for (const s of [-1, 1]) {
+        pin(b, 'trim', support(0.48 * s, 2.68, 0), support(0.48 * s, 5.31, 0), 0.069)
+        plate(b, 'green', support(0.48 * s, 2.91, 0), 0.31, 0.19, 0.46, a)
+      }
       b.effect('clock', lift(p, 3.81))
       b.mark('Station clock', p)
       switchbox(b, at(a, middle - 2.16, h + 1.21), a + Math.PI, 'Change the departure board')
     } else if (j % 4 === 3) {
       model(b, 'props/fare-gate-paddles', p, a, 1.39, 1.02, 1.46)
       for (const s of [-1, 1]) model(b, 'train/ticket_gate', at(a, middle + s * 2.21), a, 1.46, 1.14, 1.59)
-      b.sign(lift(p, 3.03), a, 2.67, 'TICKETS', 'LAST CONNECTION', 'warning')
+      const frame = local(p, a)
+      plate(b, 'trim', frame(0, 3.03, 0), 0.127, 0.917, 2.831, a)
+      for (const s of [-1, 1]) {
+        pin(b, 'trim', frame(0, 3.31, s * 1.117), frame(0, 5.85, s * 1.117), 0.043)
+        b.sign(frame(s * 0.073, 3.03, 0), s > 0 ? a : a + Math.PI, 2.67, 'TICKETS', 'LAST CONNECTION', 'warning')
+      }
     } else {
-      for (const s of [-1, 1]) column(b, 'tiles', at(a, middle + s * 1.37), 0.37, 5.99, 11)
+      for (const s of [-1, 1]) {
+        const base = at(a, middle + s * 1.37)
+        column(b, 'tiles', base, 0.37, 5.99, 11)
+        for (const y of [0.17, 1.57, 1.73, 4.34, 4.57, 5.03])
+          collar(b, y === 1.57 || y === 4.34 ? 'lapis' : 'trim', lift(base, y), [0, 1, 0], 0.388,
+            y === 0.17 ? 0.29 : y === 1.57 ? 0.164 : 0.083)
+        const anchor = local(base, a)
+        for (let k = -2; k <= 2; k++)
+          spar(b, 'trim', anchor(s * 0.217, 4.61 - Math.abs(k) * 0.11, 0.077 * k),
+            anchor(s * (1.78 - 0.307 * Math.abs(k)), 5.08, 0.077 * k), 0.069, 0.081, false)
+        for (const sign of [-1, 1])
+          pin(b, 'trim', anchor(0, 4.526, sign * 0.317), anchor(0, 5.83, sign * 0.89), 0.093)
+      }
       if (j % 3 === 2) b.prop('props/split-flap-board', lift(p, 2.82), a, 1.48)
       if (j > 1 && j < n - 1) {
         const u = middle + (j % 2 ? -5.71 : 5.71)
@@ -545,10 +751,11 @@ function interchange(b, r, transfer, inside) {
 
   const radius = inside + 2 * beam + 13.62 + 5.66
   const pitch = r.range(10.78, 14.32) / radius
-  const count = r.int(9, 13)
+  const count = r.int(9, 13) + 2 * b.sizeStep
   const origin2 = [0, h * 2 + 0.026, 0],
     start = to + pitch * (count - 1.48)
   const end = start - pitch * (count - 1)
+  runningLine(b, origin2, radius, start, end)
   const visiting = r.int(3, count - 4)
   const plan = r.pick([
     ['sleeper', 'sleeper', 'commuter'],
@@ -596,19 +803,58 @@ function interchange(b, r, transfer, inside) {
   b.prop('props/station-line-map', polar(origin2, flank, radius + 3.86, 1.16), flank + Math.PI * 0.5)
   b.mark('Night mail', polar(origin2, flank, radius + 2.39))
   switchbox(b, polar(origin2, flank, radius + 3.92, 0.98), flank + Math.PI, 'Signal the night service')
-  const out = polar(origin2, start + pitch * 0.36, radius + 6.51, -0.013)
-  threshold(b, out, start + pitch * 0.36 + Math.PI, 'paint')
-  b.mark('Lost luggage office', out)
+  const out = upperServices(b, r, origin2, radius, pitch, count, start, end, plan)
+  threshold(b, out.p, out.a, 'paint')
+  b.mark('Lost luggage office', out.p)
   b.storey('Circle line', 0)
   b.storey('Ticket hall', h)
   b.storey('Night service', origin2[1])
+}
+
+// The mail platform opens onto a return stair. At the next station the
+// connecting stair is at the other end of the consist, across the train.
+function upperServices(b, r, base, radius, pitch, count, start, end, plan) {
+  let outer = true
+  for (let k = 3; k < (b.plan?.levels ?? 3); k++) {
+    const side = outer ? 1 : -1
+    const a = outer ? start - pitch * 0.64 : end + pitch * 0.64
+    const edge = polar(base, a, radius + (outer ? 7.51 : -5.73), -0.013)
+    const at = local(edge, a + (outer ? 0 : Math.PI))
+    const h = 7.66
+    stairs(b, at(0, 0, -1.55), at(8.72, h / 2, -1.55), 2.58, 'stone', 'trim')
+    box(b, 'tiles', at(10.31, h / 2 - 0.21, 0), 3.21, 0.21, 6.2, a, 'floor')
+    stairs(b, at(8.72, h / 2, 1.55), at(0, h, 1.55), 2.58, 'stone', 'trim')
+    box(b, 'green', at(11.91, 0, 0), 0.21, h + 2.98, 6.27, a)
+    b.sign(at(11.77, h / 2 + 1.76, 0), a + (outer ? Math.PI : 0), 2.51, 'LINE ' + (k + 1), 'TRANSFER', 'blue')
+    floodlight(b, at(9, h / 2 + 3.11, 0), a + Math.PI / 2, { power: 27 })
+    base = lift(base, h)
+    runningLine(b, base, radius, start, end)
+    b.storey('Night line ' + (k - 1), base[1])
+    let previous
+    for (let i = 0; i < count; i++) {
+      const coach = car(b, radius, pitch, i, count, false, r, plan, { base, offset: start, visiting: -2 })
+      if (previous) bellows(b, previous.tail, coach.nose)
+      previous = coach
+      const heading = start - pitch * i
+      b.prop('props/straight-track', polar(base, heading, radius, -0.84), heading, [1.49, 0.21, radius * pitch])
+      if (i >= 3 && i < count - 3 && i % 2 === 1)
+        b.prop('props/tunnel-ribs', polar(base, heading, radius, -1.1), heading, [6.2, 6.11, 5.64])
+    }
+    platform(b, radius - 5.83, radius - 1.09, end + pitch * 2.39, end - 0.249, false, base)
+    platform(b, radius + 0.9, radius + 7.62, start + 0.193, start - pitch * 2.34, true, base)
+    b.mark('Platform ' + (k + 1), polar(base, a, radius + 3.54 * side))
+    outer = !outer
+  }
+  const angle = outer ? start + pitch * 0.36 : end - pitch * 0.36
+  const p = polar(base, angle, radius + (outer ? 6.51 : -4.97), -0.013)
+  return { p, a: angle + (outer ? Math.PI : 0) }
 }
 
 export function train(b) {
   const r = b.random('consist')
   const radius = r.range(44, 58),
     pitch = r.range(10.35, 13.8) / radius
-  const count = r.int(6, 9),
+  const count = r.int(6, 9) + b.sizeStep,
     next = radius + 7.71,
     shift = r.range(0.65, 1.04)
   const plan = r.pick([
@@ -637,6 +883,8 @@ export function train(b) {
       last = carriage
     }
   }
+  const transfer = -pitch * (count - 0.89)
+  runningLine(b, origin, radius, 0, -pitch * (count + 0.87), transfer)
   convoy(radius, false)
   b.motion({ spin: -pitch * shift, from: 0.19, to: 0.81, carry: true }, () => convoy(next, true))
   platform(b, radius + 0.83, next - 1.14, pitch * 0.43, -pitch * 2.59, false)
@@ -650,8 +898,7 @@ export function train(b) {
     2.21,
     2.21,
   )
-  const a = -pitch * (count - 0.89)
-  interchange(b, b.random('night train'), a, next + 6.59)
+  interchange(b, b.random('night train'), transfer, next + 6.59)
   b.mark('Change trains', polar(origin, -pitch, radius + 3.54, 0))
   b.effect('rail', polar(origin, -pitch, radius + 4.85, 1.4))
 }

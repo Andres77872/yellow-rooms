@@ -2,6 +2,7 @@ import { Vector3 } from 'three'
 import { callLevel } from './signals.js'
 import { pianoNote } from './piano.js'
 import { clamp } from './shape.js'
+import { RoomAcoustics } from './acoustics.js'
 
 const patterns = {
   pump: [47.4, 76.2, 0.054],
@@ -19,6 +20,19 @@ const machine = new Vector3(),
 // Diegetic sources share the existing master, mute, volume and limiter.
 // Keep the azimuth when obscured. A wall removes the upper harmonics first,
 // allowing a clock or pump to remain a landmark around a blind corner.
+// Use the actual contact triangle, including moving decks and overlapping floors.
+const steps = {
+  iron: 'deck', steel: 'deck', grate: 'deck', wood: 'deck', veneer: 'deck', flange: 'deck',
+  tiles: 'tile', chequer: 'tile', marble: 'tile', glass: 'tile', water: 'tile',
+  carpet: 'carpet', fabric: 'carpet', grass: 'carpet', rubber: 'carpet', leather: 'carpet',
+  stone: 'concrete', asphalt: 'concrete', concrete: 'concrete', brick: 'concrete', wet: 'concrete',
+}
+
+export function stepSurface(space, feet, depth = space.depth(feet)) {
+  if (depth > 0.033) return 'tile'
+  return steps[space.groundMaterial(feet)] ?? steps[space.data.surface] ?? space.data.surface
+}
+
 export class SpatialSound {
   constructor(bus, space) {
     this.bus = bus
@@ -31,6 +45,8 @@ export class SpatialSound {
     this.next = 0
     this.lastTick = -1
     this.room = bus.ctx
+    this.acoustics = new RoomAcoustics(space)
+    this.context = { distant: () => this.acoustics.distant(this.player, this.cycle) }
     if (this.source) this.install()
   }
   install() {
@@ -88,8 +104,7 @@ export class SpatialSound {
   }
   step(speed, feet) {
     const depth = this.space.depth(feet)
-    const surface = depth > 0.033 ? 'tile' : this.space.data.surface
-    this.bus.footstep(speed, surface === 'wet' || surface === 'stone' ? 'concrete' : surface)
+    this.bus.footstep(speed, stepSurface(this.space, feet, depth))
     if (depth > 0.033) this.pulse(1350 - depth * 1100, 0.16 + depth * 0.28, 0.045 + depth * 0.043, true)
   }
   playKey(player, time) {
@@ -138,8 +153,12 @@ export class SpatialSound {
       src.stop(start + duration + 0.01)
     }
   }
-  update(player, cycle) {
+  update(player, cycle, lamps, actors) {
     if (!this.bus.started) return
+    this.player = player
+    this.cycle = cycle
+    this.context.seen = !!actors?.stalker?.pos
+    this.context.realVerticalCue = actors?.pursuer?.pos?.distanceToSquared(player.pos) < 16 * 16
     const { time, warning, moving } = cycle
     if (this.piano) this.playKey(player, time)
     if (Math.floor(time) !== this.lastTick) {
@@ -148,8 +167,12 @@ export class SpatialSound {
       if (moving && !this.moving) this.pulse(113, 0.48, 0.05, true)
     }
     this.moving = moving
-    if (!this.source || time < this.next) return
+    if (time < this.next) return
     this.next = time + 0.05
+    // Reuse the live lighting evaluation, including dead circuits and
+    // motion sensors. An unpowered bank of tubes is completely quiet.
+    this.bus.setHumProximity(lamps.hum ?? 0)
+    if (!this.source) return
     // The closest audible clock or pump changes as the listener travels.
     // Use a little hysteresis at the boundary to prevent rapid switching.
     let best = Infinity,

@@ -1,0 +1,87 @@
+{
+  "office": {
+    "husk": "Carbon Bloom",
+    "pursuer": "The In-tray",
+    "stalker": "Busy Signal"
+  },
+  "sewer": {
+    "husk": "Grease Trap",
+    "pursuer": "Backwash",
+    "stalker": "Runnel"
+  },
+  "tower": {
+    "husk": "Beacon",
+    "pursuer": "Blackout",
+    "stalker": "Crosswind"
+  },
+  "lattice": {
+    "husk": "Dead Load",
+    "pursuer": "Spool",
+    "stalker": "Rivet"
+  },
+  "hotel": {
+    "husk": "No Vacancy",
+    "pursuer": "Late Checkout",
+    "stalker": "Valet"
+  },
+  "stairwell": {
+    "husk": "Vertigo",
+    "pursuer": "Half Step",
+    "stalker": "Handrail"
+  },
+  "nightlot": {
+    "husk": "Expired",
+    "pursuer": "Flatbed",
+    "stalker": "High Beams"
+  },
+  "showroom": {
+    "husk": "Fitting Room",
+    "pursuer": "Loveseat",
+    "stalker": "Anglepoise"
+  },
+  "poolrooms": {
+    "husk": "Undertow",
+    "pursuer": "Tidekeeper",
+    "stalker": "Afterimage"
+  },
+  "babel": {
+    "husk": "Concordance",
+    "pursuer": "Index",
+    "stalker": "Errata"
+  },
+  "suburb": {
+    "husk": "Open House",
+    "pursuer": "Topiary",
+    "stalker": "Yard Dog"
+  },
+  "terminal": {
+    "husk": "Unclaimed",
+    "pursuer": "Ground Control",
+    "stalker": "Final Approach"
+  },
+  "theater": {
+    "husk": "Standing Ovation",
+    "pursuer": "Requiem",
+    "stalker": "Fly Loft"
+  },
+  "playplace": {
+    "husk": "Ball Return",
+    "pursuer": "Stacker",
+    "stalker": "Hopscotch"
+  },
+  "train": {
+    "husk": "Red Signal",
+    "pursuer": "Night Freight",
+    "stalker": "The Collector"
+  },
+  "house": {
+    "husk": "Small Hours",
+    "pursuer": "Nightlight",
+    "stalker": "Attic Lace"
+  },
+  "funhouse": {
+    "husk": "Laugh Track",
+    "pursuer": "Last Ride",
+    "stalker": "Shatterstep"
+  }
+}

@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { MAP_FAMILY_ORDER } from '../src/world/mapFamily.js'
+import { worldIds } from '../src/spatial/catalog.js'
 import { SCORES } from '../src/audio/music/scores/index.js'
 import { SOUNDTRACK } from '../src/audio/music/scores/soundtrack.js'
 import { arrange } from '../src/audio/music/arrangement.js'
@@ -17,7 +17,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const out = join(root, 'public', 'music')
 const { values: { mixes } } = parseArgs({ options: { mixes: { type: 'string' } } })
 if (mixes && resolve(mixes) === out) throw new Error('Keep mixes separate from the playback layers')
-deepStrictEqual(Object.keys(SOUNDTRACK).sort(), ['general', ...MAP_FAMILY_ORDER].sort())
+deepStrictEqual(Object.keys(SOUNDTRACK).sort(), ['general', ...worldIds].sort())
 mkdirSync(out, { recursive: true })
 if (mixes) mkdirSync(mixes, { recursive: true })
 
@@ -47,7 +47,7 @@ function layer(id) {
 }
 
 const general = layer('general')
-const families = Object.fromEntries(MAP_FAMILY_ORDER.map((id) => [id, layer(id)]))
+const families = Object.fromEntries(worldIds.map((id) => [id, layer(id)]))
 
 // Keep the original full-length transcriptions available as reference files.
 const songs = []

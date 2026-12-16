@@ -4,17 +4,13 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { bakeFurnitureGeometry } from '../furnitureModels.js'
+import { bakeGeometry } from '../modelGeometry.js'
 import {
   ENEMY_MODEL_FILES,
   createEnemyModelLibrary,
   loadEnemyModels,
   disposeEnemyModels,
-  upgradeEnemyModels,
 } from '../enemyModels.js'
-import { Husk } from '../../entities/Husk.js'
-import { Stalker } from '../../entities/Stalker.js'
-import { Pursuer } from '../../entities/Pursuer.js'
 
 // The Blender pipeline (scripts/blender/build_enemies.py) exports one GLB per
 // entity. These tests lock the export contract the runtime relies on: origin
@@ -128,7 +124,7 @@ describe('enemy GLB exports (Blender pipeline contract)', () => {
       const scene = await new Promise((resolve, reject) => {
         new GLTFLoader().parse(arrayBuffer, '', (gltf) => resolve(gltf.scene), reject)
       })
-      const geo = bakeFurnitureGeometry(scene)
+      const geo = bakeGeometry(scene)
       expect(geo).not.toBeNull()
       expect(geo.boundingBox.min.y).toBeGreaterThanOrEqual(-0.005)
       expect(geo.attributes.uv).toBeUndefined()
@@ -145,62 +141,6 @@ describe('enemy GLB exports (Blender pipeline contract)', () => {
       expect(distinct.size).toBeGreaterThanOrEqual(2)
       geo.dispose()
     }
-  })
-})
-
-describe('upgradeEnemyModels', () => {
-  it('swaps entity geometry/material and resets scale + feet offset', () => {
-    const husk = new Husk({ add() {} }, { husk: undefined }, { husk: undefined }, {})
-    expect(husk.meshYOffset).toBeGreaterThan(0) // capsule: origin-centred
-    const geo = new THREE.BoxGeometry(1, 1, 1)
-    const material = { stub: true }
-    husk.upgradeModel(geo, material)
-    expect(husk.mesh.geometry).toBe(geo)
-    expect(husk.mesh.material).toBe(material)
-    expect(husk.mesh.scale.x).toBe(1)
-    expect(husk.mesh.scale.y).toBe(1)
-    expect(husk.meshYOffset).toBe(0) // GLB origin sits on the floor
-    geo.dispose()
-  })
-
-  it.each([Husk, Stalker, Pursuer])('places a frozen %s at its feet in the upgrade frame', (Entity) => {
-    const entity = new Entity({ add() {} }, {}, {}, {})
-    entity.active = true
-    entity.frozen = true
-    entity.pos.set(7, 3.6, -2)
-    entity.mesh.position.set(7, 3.6 + entity.meshYOffset, -2)
-    entity.mesh.rotation.y = 0.72
-    entity.mesh.visible = true
-    const geometry = new THREE.BoxGeometry(1, 1, 1)
-    entity.upgradeModel(geometry, {})
-    expect(entity.mesh.position.equals(entity.pos)).toBe(true)
-    expect(entity.mesh.rotation.y).toBe(0.72)
-    expect(entity.mesh.visible).toBe(true)
-    expect(entity.active).toBe(true)
-    geometry.dispose()
-  })
-
-  it('upgrades only entities with a loaded geometry', () => {
-    const lib = createEnemyModelLibrary()
-    const geo = new THREE.BoxGeometry(1, 1, 1)
-    lib.geometries.set('stalker', geo)
-    lib.loaded = true
-    const stalker = { upgradeModel: vi.fn() }
-    const pursuer = { upgradeModel: vi.fn() }
-    upgradeEnemyModels(lib, { stalker, pursuer }, { stub: true })
-    expect(stalker.upgradeModel).toHaveBeenCalledWith(geo, { stub: true })
-    expect(pursuer.upgradeModel).not.toHaveBeenCalled() // no GLB -> capsule
-    geo.dispose()
-  })
-
-  it('is a no-op when nothing loaded or the material is missing', () => {
-    const lib = createEnemyModelLibrary()
-    const stalker = { upgradeModel: vi.fn() }
-    upgradeEnemyModels(lib, { stalker }, { stub: true })
-    lib.loaded = true
-    lib.geometries.set('stalker', new THREE.BoxGeometry(1, 1, 1))
-    upgradeEnemyModels(lib, { stalker }, null)
-    expect(stalker.upgradeModel).not.toHaveBeenCalled()
   })
 })
 

@@ -1,18 +1,20 @@
 import { Controller } from '../player/Controller.js'
-import { EYE_H } from '../world/constants.js'
+import { EYE_H, EXPLORER_WALK } from '../core/constants.js'
 import { PLAYER } from './space.js'
 import { clamp } from './shape.js'
 
 export class Explorer extends Controller {
   place({ p, yaw, pitch = 0, low = false }) {
-    this.teleport(p[0], p[2], 0, yaw)
-    this.pos.fromArray(p)
+    this.teleport(p, yaw)
     this.pitch = pitch
     this.low = low
     this.height = low ? PLAYER.low : PLAYER.height
     this.eye = this.height - 0.114
     this.touchLow = false
     this.sliding = false
+    // The title and inspector may hold this pose indefinitely. A zero
+    // time step cannot ease out the final stride from the previous room.
+    this.headbob.reset()
     this.resetInput()
     this.applyFrame(0)
   }
@@ -34,7 +36,7 @@ export class Explorer extends Controller {
       this.state.stamina > 0.04 &&
       Math.hypot(f, r) > 0.02
     this.state.stamina = clamp(this.state.stamina + (this.sprinting ? -1 / 6 : 1 / 9) * dt)
-    const speed = this.low ? 1.72 : this.sprinting ? 5.35 : 3.09
+    const speed = this.low ? 1.72 : this.sprinting ? 5.35 : EXPLORER_WALK
     const t = (speed * this.speedMul) / Math.max(1, Math.hypot(f, r))
     const sin = Math.sin(this.yaw),
       cos = Math.cos(this.yaw)
@@ -57,8 +59,8 @@ export class Explorer extends Controller {
       this.grounded = false
     }
     if (p.y <= g + 0.025) {
-      if (!this.grounded && this.vy < -2.8) this.onLand?.(-this.vy)
       p.y = g
+      if (!this.grounded && this.vy < -2.8) this.onLand?.(-this.vy)
       this.vy = 0
       this.grounded = true
     }

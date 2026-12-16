@@ -94,7 +94,11 @@ export function tube(b, mat, path, radius, n = 8, kind = 'detail', cap = true) {
     normal = unit(cross(v, tangent))
     return sample(n, (t) => add(add(p, normal, radius * Math.cos(t * TAU)), v, radius * Math.sin(t * TAU)))
   })
-  skin(b, mat, rings, kind)
+  // A swept normal keeps highlights continuous around bends and across
+  // the UV seam. End caps retain a distinct flat normal. Sloping water
+  // goes through tri() to retain the fluid query faces used for wading.
+  if (kind === 'detail' && typeof mat === 'string' && mat !== 'water' && b.sweep) b.sweep(mat, rings, path)
+  else skin(b, mat, rings, kind)
   if (cap)
     for (const i of [0, path.length - 1]) {
       for (let j = 1; j <= n; j++) b.tri(mat, path[i], rings[i][j - 1], rings[i][j], kind)

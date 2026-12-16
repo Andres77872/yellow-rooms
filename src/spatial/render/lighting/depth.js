@@ -1,15 +1,22 @@
-import { DoubleSide, Mesh, ShaderMaterial } from 'three'
+import { DoubleSide, InstancedMesh, Mesh, ShaderMaterial } from 'three'
 
 // Long sightlines across storeys produce heavy overdraw when geometry is
 // batched by finish. Prime the main depth buffer with the solid envelopes
 // before any expensive lighting. Share each geometry and world transform.
-// Keep masked grilles, glass, the deforming cloth and props out of this set.
+// Keep masked grilles, transmissive panes, deforming cloth and props out.
+// Only the opaque silvered backing of the maze belongs in this pass.
 const occluders = new Set([
   'tiles',
   'concrete',
   'paper',
   'skirt',
   'plaster',
+  'silvered',
+  'clerestory',
+  'wiredGlass',
+  'nightGlass',
+  'litWindow',
+  'landscape',
   'porcelain',
   'mosaic',
   'carpet',
@@ -26,6 +33,10 @@ const occluders = new Set([
   'marble',
   'ceiling',
   'fabric',
+  'blue',
+  'lemon',
+  'candy',
+  'foam',
   'rose',
   'black',
   'brick',
@@ -35,6 +46,10 @@ const occluders = new Set([
   'curtain',
   'plastic',
   'rust',
+  'steel',
+  'flange',
+  'rubber',
+  'safety',
   'bindings',
   'brocade',
 ])
@@ -51,7 +66,11 @@ export function coverageMaterial() {
     polygonOffsetUnits: 3,
     vertexShader: `
       void main(){
-        vec3 p=(modelMatrix*vec4(position,1.)).xyz;
+        vec3 local=position;
+        #ifdef USE_INSTANCING
+          local=(instanceMatrix*vec4(position,1.)).xyz;
+        #endif
+        vec3 p=(modelMatrix*vec4(local,1.)).xyz;
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
       }`,
     fragmentShader: `void main(){gl_FragColor=vec4(0.);}`,
@@ -59,8 +78,14 @@ export function coverageMaterial() {
 }
 
 export function primeDepth(group, mesh, material) {
-  if (!occluders.has(mesh.name) || mesh.material.transparent || mesh.isInstancedMesh) return
-  const depth = new Mesh(mesh.geometry, material)
+  if (!occluders.has(mesh.name) || mesh.material.transparent) return
+  const depth = mesh.isInstancedMesh
+    ? new InstancedMesh(mesh.geometry, material, 0)
+    : new Mesh(mesh.geometry, material)
+  if (mesh.isInstancedMesh) {
+    depth.instanceMatrix = mesh.instanceMatrix
+    depth.count = mesh.count
+  }
   depth.layers.set(coverageLayer)
   depth.renderOrder = -1
   group.add(depth)

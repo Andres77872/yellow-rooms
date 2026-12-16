@@ -18,6 +18,99 @@ import {
 } from '../shape.js'
 import { model, switchbox, threshold } from '../kit.js'
 import { terrain } from '../terrain.js'
+import { beam, collar, globe, pin } from '../stock.js'
+
+// Looking down the well from the top ring reveals more of the drive
+// than the ride. Everything within this 4.8 m radius turns on the same
+// axle. The spiral and the route behind the mirrors remain stationary.
+function organ(b, origin, step, levels) {
+  const at = (t, r, y) => polar(origin, t * TAU, r, y)
+  const top = levels * step - 0.12
+  pin(b, 'brass', lift(origin, 4.52), lift(origin, top), 0.384, true)
+  const count = 28
+  for (let k = 1; k < levels; k++) {
+    const y = k * step - 0.88
+    const radius = k === 1 ? 4.79 : 3.32
+    const high = y + 2.33
+    for (const dy of [0.16, 0.44])
+      tube(
+        b,
+        'brass',
+        sample(56, (t) => at(t, radius, y + dy)),
+        0.061,
+        7,
+        'detail',
+        false,
+      )
+    for (let j = 0; j < count; j++) {
+      const t = j / count
+      const hood = sample(5, (f) => {
+        const r = radius * (1 - f) + 0.32 * f
+        const h = mix(y + 0.44, high, f) - 0.34 * Math.sin(f * Math.PI)
+        return [at(t, r, h), at((j + 1) / count, r, h)]
+      })
+      strip(b, j % 2 ? 'cream' : k % 2 ? 'candy' : 'blue', hood, 'detail')
+      tube(
+        b,
+        'brass',
+        hood.map(([p]) => p),
+        0.034,
+        6,
+      )
+      const scallop = sample(6, (f) => {
+        const a = t + f / count
+        return [at(a, radius, y + 0.46), at(a, radius, y + 0.14 - 0.143 * Math.sin(f * Math.PI))]
+      })
+      strip(b, j % 2 ? 'green' : 'rose', scallop, 'detail')
+      if (j % 2) continue
+      const foot = at(t, 2.18, high - 1.39)
+      const length = 2.34 + 0.61 * Math.sin(3 * TAU * t + k)
+      const end = lift(foot, length)
+      pin(b, 'brass', foot, end, 0.161)
+      collar(b, 'black', end, [0, 1, 0], 0.134, 0.038)
+      for (const dy of [0.61, length - 0.16]) collar(b, 'cream', lift(foot, dy), [0, 1, 0], 0.192, 0.087)
+      beam(b, 'green', lift(foot, 0.71), lift(origin, high - 0.68), 0.114, 0.139, false)
+      pin(b, 'brass', at(t, radius, y + 0.36), lift(origin, y + 0.36), 0.051)
+    }
+    collar(b, 'green', lift(origin, high), [0, 1, 0], 0.64, 0.41)
+    for (let j = 0; j < 7; j++) {
+      const p = at(j / 7 + 0.033, 2.32, high + 0.54)
+      pin(b, 'brass', p, lift(origin, high + 0.54), 0.057)
+      globe(b, j % 3 ? 'bulb' : 'cold', p, 0.262, 0.324, 0.262)
+    }
+  }
+}
+
+function panelTrim(b, u, v, a, glass, parity) {
+  const at = (t, y) => lift(lerp(u, v, t), y)
+  const hue = parity ? 'candy' : 'green'
+  beam(b, hue, at(0, 0.118), at(1, 0.118), 0.141, 0.184, false)
+  beam(b, 'brass', at(0, 0.226), at(1, 0.226), 0.155, 0.029, false)
+  // Keep all the filigree in the shallow frame, outside the body route.
+  for (const dy of [0.21, 2.46, 3.19]) collar(b, 'brass', lift(u, dy), [0, 1, 0], 0.129, 0.101)
+  const diamond = [at(0.5, 0.61), at(0.852, 1.522), at(0.5, 2.46), at(0.148, 1.522)]
+  for (const sign of [-1, 1]) {
+    const project = (p) => polar(p, a + Math.PI / 2, sign * 0.054)
+    const arch = sample(8, (f) => project(at(f, 2.44 + 0.69 * Math.sin(f * Math.PI))))
+    strip(
+      b,
+      hue,
+      arch.map((p, i) => [p, project(at(i / 8, 3.24))]),
+      'detail',
+    )
+    for (let j = 1; j < arch.length; j++) beam(b, 'brass', arch[j - 1], arch[j], 0.046, 0.059, false)
+    if (glass && parity) continue
+    const line = [...diamond, diamond[0]].map(project)
+    for (let j = 1; j < line.length; j++) beam(b, 'brass', line[j - 1], line[j], 0.027, 0.033, false)
+    const centre = project(at(0.5, 1.522))
+    b.relief(21, () => {
+      for (let j = 0; j < 4; j++) {
+        const p = lerp(centre, line[j], 0.36)
+        globe(b, j % 2 ? hue : 'brass', p, 0.128, 0.13, 0.051, a)
+      }
+    })
+  }
+}
 
 function barrel(b, z, length, twist) {
   const center = [0, 1.31, z]
@@ -25,6 +118,13 @@ function barrel(b, z, length, twist) {
   b.motion({ roll: TAU * 1.72, pivot: center, decor: true }, () => {
     const shell = sample(32, (t) => sample(36, (f) => ring(t, f * TAU + t * twist)))
     skin(b, (_, j) => (j % 2 ? 'black' : 'cream'), shell, 'detail')
+    for (let j = 1; j < 32; j += 5) {
+      const t = j / 32
+      for (const r of [2.369, 2.409])
+        tube(b, r > 2.4 ? 'red' : 'brass', sample(48, f => ring(t, TAU * f, r)), 0.042, 7, 'detail', false)
+      for (let i = 0; i < 18; i++)
+        globe(b, 'brass', ring(t, TAU * i / 18 + twist * t, 2.346), 0.124, 0.124, 0.076)
+    }
     for (const t of [0.012, 0.99]) {
       for (let i = 0; i < 36; i++)
         tube(b, 'bulb', [ring(t, (i * TAU) / 36, 2.35), ring(t, (i * TAU) / 36, 2.48)], 0.042, 7)
@@ -83,6 +183,10 @@ function mirror(b, side, w, mid, half, distort) {
     const p = frame[i][0]
     column(b, 'green', p, 0.21, 0.63, 10, 'detail', 0.17)
     column(b, 'brass', lift(p, 0.63), 0.115, 3.82, 12, 'detail')
+    for (const y of [0.61, 0.78, 2.76, 3.05, 4.36])
+      collar(b, 'green', lift(p, y), [0, 1, 0], 0.168, 0.086)
+    globe(b, 'brass', lift(p, 4.53), 0.331, 0.43, 0.331)
+    pin(b, 'brass', lift(p, 4.42), lift(p, 5.02), 0.089)
   }
   for (let i = 2; i < frame.length; i += 4)
     column(b, 'bulb', lift(frame[i].at(-1), 0.16), 0.054, 0.127, 7, 'detail')
@@ -119,10 +223,22 @@ function dial(b, p, a, s, k) {
   }
 }
 function midway(b, r, d) {
-  const lanes = r.int(4, 5),
+  const levels = b.plan?.levels ?? 3
+  const lanes = r.int(4, 5) + b.sizeStep,
     rad = 11.58 + lanes * 4.71,
     step = 5.48
   const origin = [0, 0, -d - rad + 0.12]
+  // The turning canopy is scenery inside the rail. A horizontal body
+  // ray can see straight through it. Frame the approach along the aisle
+  // instead of looking into the row of bulbs at arm's length.
+  b.viewLimit = (eye, direction) => {
+    const dx = origin[0] - eye.x, dz = origin[2] - eye.z
+    const proj = dx * direction.x + dz * direction.z
+    const side = dx * direction.z - dz * direction.x
+    const radius = eye.y < 7 ? 5.04 : 3.4
+    if (proj <= 0 || Math.abs(side) >= radius) return 32
+    return Math.max(0, Math.min(32, proj - Math.sqrt(radius * radius - side * side)))
+  }
   const at = (a, radius, y = 0) => polar(origin, a, radius, y)
   const arc = (radius, y, lo, hi, n = 112) => sample(n, (t) => at(mix(lo, hi, t), radius, y))
   const band = (mat, inner, outer, y, kind = 'floor') =>
@@ -150,6 +266,15 @@ function midway(b, r, d) {
       })
       strip(b, outer ? 'brocade' : 'chequer', line, 'floor')
       const wall = outer ? 1 : 0
+      // The open edge overlaps the lower aisle by 21–24 cm. A traveller
+      // can stand next to this ramp as it rises past eye level.
+      const ribs = line.map(pair => lerp(pair[1 - wall], pair[wall], 0.142))
+      for (const edge of [line.map(pair => pair[wall]), ribs]) {
+        strip(b, 'veneer', edge.map(p => [p, lift(p, -0.189)]), 'detail')
+        tube(b, 'brass', edge.map(p => lift(p, -0.134)), 0.039, 7)
+      }
+      for (let i = 0; i <= 56; i += 2)
+        beam(b, 'green', lift(line[i][wall], -0.124), lift(ribs[i], -0.124), 0.089, 0.141, false)
       railing(
         b,
         'brass',
@@ -173,10 +298,13 @@ function midway(b, r, d) {
       b.mark(outer ? 'Fly gallery' : 'Carousel ramp', line[0][0])
     }
   }
-  corkscrew(0, 5.31, 8.21, false)
-  corkscrew(step, rad - 0.24, rad + 2.91, true)
+  for (let k = 0; k < levels - 1; k++) {
+    if (k % 2) corkscrew(step * k, rad - 0.24, rad + 2.91, true)
+    else corkscrew(step * k, 5.31, 8.21, false)
+  }
   column(b, 'plaster', lift(origin, -0.3), 5.17, 0.26, 39, 'detail')
   b.motion({ pivot: origin, spin: TAU * 0.42 }, () => {
+    organ(b, origin, step, levels)
     b.prop('props/still-carousel', origin, 0, 1.12)
     // The lamps run backwards on the return rotation.
     b.effect('marquee', lift(origin, 4.54), { radius: 4.91 })
@@ -201,14 +329,15 @@ function midway(b, r, d) {
   })
   b.lamp(lift(origin, 4.48), 0xea7081, 83, 12, { pattern: 4, size: 0.27, down: 0.58 })
   b.effect('winch', origin)
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < levels; k++) {
+    const top = k === levels - 1
     const y = k * step
-    b.storey(['Hall of glass', 'False midway', 'Last performance'][k], y)
+    b.storey(!k ? 'Hall of glass' : top ? 'Last performance' : 'False midway ' + k, y)
     band(k === 1 ? 'brocade' : 'chequer', 8, rad, y)
     band(
-      k === 2 ? 'green' : 'curtain',
-      k === 2 ? 0.001 : 7.96,
-      k === 2 ? rad + 3.33 : rad,
+      top ? 'green' : 'curtain',
+      top ? 0.001 : 7.96,
+      top ? rad + 3.33 : rad,
       y + step - 0.13,
       'solid',
     )
@@ -232,7 +361,7 @@ function midway(b, r, d) {
       edge('curtain', arc(rad + 3.31, y, 0, TAU), step)
       if (k === 1) band('black', rad, rad + 3.32, y - 2.31, 'solid')
     }
-    if (k === 2) railing(b, 'brass', arc(8.14, y, 0, TAU), 1.05)
+    if (top && !(k % 2)) railing(b, 'brass', arc(8.14, y, 0, TAU), 1.05)
     const decor = b.random('festoon/' + k)
     for (let j = 0; j < 38; j++) {
       const a = (j * TAU) / 38
@@ -281,9 +410,10 @@ function midway(b, r, d) {
             v = frames[m]
           const a = angle(u, v)
           const glass = (m + j + k) % 4 !== 0
+          panelTrim(b, u, v, a, glass, (m + j + k) % 2)
           wall(
             b,
-            glass ? 'glass' : k === 1 ? 'curtain' : 'green',
+            glass ? 'silvered' : k === 1 ? 'curtain' : 'green',
             u,
             v,
             3.28,
@@ -293,6 +423,8 @@ function midway(b, r, d) {
           wall(b, 'brass', lift(u, 3.19), lift(v, 3.19), 0.117, 0.157, 'detail')
           box(b, 'brass', u, 0.12, 3.32, 0.125, a, 'detail')
           const bulb = lift(u, 3.54 + 0.21 * Math.sin(m))
+          pin(b, 'brass', lift(u, 3.262), lift(bulb, 0.021), 0.046)
+          collar(b, 'black', bulb, [0, 1, 0], 0.083, 0.061)
           const lens = () => column(b, m % 2 ? 'bulb' : 'cold', bulb, 0.086, 0.12, 7, 'detail')
           if (m % 4 !== 1) lens()
           if (m % 4 === 1) {
@@ -351,7 +483,7 @@ function midway(b, r, d) {
         b.motion({ spin: Math.PI * 0.5, pivot: mid, reverse: k === 1 }, () => {
           box(b, 'brass', mid, 0.15, 3.29, 2.88, a, 'glass')
           for (const s of [-1, 1]) {
-            box(b, 'glass', polar(mid, a, 0.1 * s), 0.06, 3.08, 2.71, a, 'detail')
+            box(b, 'silvered', polar(mid, a, 0.1 * s), 0.06, 3.08, 2.71, a, 'detail')
             if (j === 0 || j === 4) dial(b, mid, a, s, k)
           }
         })
@@ -361,7 +493,7 @@ function midway(b, r, d) {
     }
   }
   const chosen = r.range(0, TAU),
-    end = at(chosen, 8.49, step * 2)
+    end = at(chosen, 8.49, step * (levels - 1))
   threshold(b, end, chosen, 'brass')
   b.mark('The last turn', end)
 }
@@ -449,7 +581,7 @@ export function funhouse(b) {
     const a = r.range(-0.28, 0.28),
       span = r.range(2.06, 2.87)
     b.motion({ spin: side * 1.42, pivot, reverse: i % 3 === 2 }, () => {
-      box(b, 'glass', pivot, span, 4.17, 0.13, a)
+      box(b, 'silvered', pivot, span, 4.17, 0.13, a)
       for (const s of [-1, 1]) {
         column(b, 'brass', polar(pivot, a, (s * span) / 2), 0.086, 4.19, 8)
         tube(

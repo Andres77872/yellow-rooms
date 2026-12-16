@@ -1,5 +1,5 @@
 import { BufferAttribute, BufferGeometry, GLSL3, LineSegments, ShaderMaterial } from 'three'
-import { RNG } from '../../world/core/rng.js'
+import { RNG } from '../../core/rng.js'
 
 // World-space streaks are depth-tested against the rendered scene. The two
 // vertices of a drop use offsets along the same ballistic trajectory.
@@ -44,7 +44,7 @@ export function droplets(data, common) {
   geometry.setAttribute('settings', new BufferAttribute(new Float32Array(settings), 4))
   const material = new ShaderMaterial({
     glslVersion: GLSL3,
-    uniforms: { time: common.time, amount: common.amount },
+    uniforms: { time: common.motionTime, amount: common.amount },
     transparent: true,
     depthWrite: false,
     vertexShader: `

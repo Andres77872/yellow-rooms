@@ -1,5 +1,5 @@
 import { Color, DynamicDrawUsage, InstancedMesh, Matrix4, SphereGeometry } from 'three'
-import { RNG } from '../../world/core/rng.js'
+import { RNG } from '../../core/rng.js'
 
 // Low-mass decoration, kept out of the support mesh. The player displaces
 // each nearby ball. A damped spring models the pressure of its neighbours.

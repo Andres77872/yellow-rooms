@@ -1,4 +1,6 @@
-// Public, stable family ids are shared with the classic catalogue. Generation
+import { layerAt } from './layers.js'
+
+// Public, stable family IDs are also used for soundtracks and checkpoints. Generation
 // itself lives exclusively in a worker, not in the menu or the render loop.
 export const worlds = {
   office: ['Office', 'Look for the service stairs beyond the filing rooms.'],
@@ -20,19 +22,41 @@ export const worlds = {
   funhouse: ['Funhouse', 'Climb past the carousel. Find the last turn behind the glass.'],
 }
 
+export const worldIds = Object.freeze(Object.keys(worlds))
+export const displayNameOf = (id) => Object.hasOwn(worlds, id) ? worlds[id][0].toUpperCase() : ''
+
+// Shared links from the original game selected Office when the family was
+// omitted or unknown. Explicit spatial links keep their own default.
+export function requestedWorld(params) {
+  if (params.has('world')) return worldId(params.get('world'))
+  const id = params.get('family')?.trim().toLowerCase()
+  return Object.hasOwn(worlds, id) ? id : 'office'
+}
+
 export function objective(data) {
+  if (data.region) return 'Use the green chevrons to cross into another sector.'
   if (data.family === 'office') {
     return data.exit.p[1] > data.spawn.p[1]
       ? 'Take the service stairs up to Personnel.'
       : 'Take the service stairs down to Reception.'
   }
   if (data.family === 'suburb')
-    return `Cross the channel. Find the radio attic at ${data.address} Elm Drive.`
+    return (data.dimensions ? '' : 'Cross the channel. ') + `Find the radio attic at ${data.address} Elm Drive.`
+  if (data.dimensions) {
+    if (data.family === 'poolrooms' && data.storeys.length !== 5)
+      return 'Follow the aqueducts to the highest bath. Watch the tide.'
+    if (data.family === 'playplace') return 'Climb the play frame to the highest platform.'
+    if (data.family === 'theater' && data.storeys.length > 5)
+      return 'Find the exit on the lowest scenery store floor.'
+    if (data.family === 'train' && data.storeys.length > 3)
+      return 'Change trains at the stairs. Find lost luggage on the highest line.'
+  }
   return worlds[data.family][1]
 }
 // Estimate one walk on the actual floors at the initial stop. A bearing
 // across a stack of open wells can point just metres away through a slab.
 export function walkSummary(data) {
+  if (data.region) return 'New sectors load as you approach. Exits advance the run.'
   const path = data.routes[data.cycle.initial]
   let distance = 0
   for (let i = 1; i < path.length; i++) {
@@ -40,7 +64,10 @@ export function walkSummary(data) {
     const [u, v, w] = path[i]
     distance += Math.hypot(u - x, v - y, w - z)
   }
-  return data.storeys.length + ' sections  ·  Route A  ·  ' + Math.round(distance) + ' m on foot'
+  const start = data.dimensions
+    ? 'Start on floor ' + (data.storeys.indexOf(layerAt(data.storeys, data.spawn.p[1])) + 1)
+    : data.storeys.length + ' sections'
+  return start + '  ·  Route A  ·  ' + Math.round(distance) + ' m on foot'
 }
 
 export const worldId = (id) => (Object.hasOwn(worlds, id) ? id : 'sewer')

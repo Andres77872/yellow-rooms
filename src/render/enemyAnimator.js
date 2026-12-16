@@ -16,8 +16,7 @@ import * as THREE from 'three'
 //            heel strike at 0), so walk <-> run blends stay in step.
 //   minRate / maxRate  loops-per-second clamp: a creeping entity still visibly
 //            steps, and a sprinting one slides a little rather than blurring.
-//   overlay  additive layer (authored as a delta from the rest pose) weighted
-//            over whatever base clip is playing — the Stalker's rising arms.
+//   overlay  attack pose layered over locomotion, relative to the rest pose.
 export const ENEMY_CLIPS = Object.freeze({
   stalker: Object.freeze({
     idle: Object.freeze({}),
@@ -42,8 +41,8 @@ const TELEPORT_DIST = 1.5 // u in one frame: a relocation, not motion
 const MOVE_SPEED = 0.25 // u/s: below this an entity is standing
 export const STALKER_RUN_ON = 3.3 // u/s: walk -> run
 export const STALKER_RUN_OFF = 2.7 // u/s: run -> walk (hysteresis)
-export const STALKER_REACH_FAR = 7 // u: arms start rising
-export const STALKER_REACH_NEAR = 2.5 // u: arms fully raised
+export const STALKER_REACH_FAR = 7 // m where the attack starts
+export const STALKER_REACH_NEAR = 2.5 // m where the attack reaches full weight
 
 const smooth = (e0, e1, x) => {
   const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0)))
@@ -54,9 +53,8 @@ const smooth = (e0, e1, x) => {
 // state = { label, speed, dist, running }; pose = { base, speed, hold,
 // overlays: { name: weight }, running }.
 
-// Stalker: walk when stalking, run when the dark lets it sprint, and statue-
-// freeze mid-stride while the flashlight pins it. As it closes in, its arms
-// rise toward the player (additive over whatever the legs are doing).
+// Blend walk and run by actual travel speed. A flashlight can briefly pin
+// the ambusher mid-stride. Each species has its own close-range gesture.
 export function stalkerPose({ label, speed, dist, running = false }) {
   const run = running ? speed > STALKER_RUN_OFF : speed > STALKER_RUN_ON
   const moving = speed > MOVE_SPEED
@@ -75,7 +73,7 @@ export function pursuerPose({ speed }) {
   return { base: speed > MOVE_SPEED ? 'crawl' : 'idle', speed, hold: false, overlays: {} }
 }
 
-// Husk: stands its ground; cowers and trembles while the player crowds it.
+// Local warning movement inside the damage field. The root stays planted.
 export function huskPose({ label }) {
   return { base: label === 'cornered' ? 'cornered' : 'idle', speed: 0, hold: false, overlays: {} }
 }

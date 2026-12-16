@@ -1,5 +1,5 @@
 import { DEPTH_PX } from './common.js'
-import { GTAO_SLICES_MAX, GTAO_STEPS_MAX } from '../../world/constants.js'
+import { GTAO_SLICES_MAX, GTAO_STEPS_MAX } from '../../core/constants.js'
 
 // --- Ground-truth ambient occlusion (chapter 14 P11) ------------------------
 // Half-resolution GTAO (Jimenez et al. 2016, XeGTAO's formulation) for the

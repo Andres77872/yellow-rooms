@@ -56,6 +56,10 @@ export class Navigation {
     // miss the end of a chain-link fence. Check the route with a small
     // allowance for inertia in addition to the exact controller replay.
     this.steering = spacing > 0.58 ? { ...agent, radius: agent.radius + 0.018 } : null
+    // A long expedition can have hundreds of thousands of samples below
+    // the entry as well as above it. Favour progress towards the target
+    // storey. All returned paths must still pass the full controller sweep.
+    this.tall = space.data.dimensions?.levels >= 8
     this.nodes = []
     this.columns = new Map()
     this.build()
@@ -106,7 +110,7 @@ export class Navigation {
           exposed.p.y = Math.max(exposed.p.y, y)
           continue
         }
-        const node = { x, z, p: new Vector3(x * grid, y, z * grid), size: -1, edges: null, cost: Infinity }
+        const node = { x, z, p: new Vector3(x * grid, y, z * grid), size: -1, edges: null, cost: Infinity, closed: false }
         this.nodes.push(node)
         col.push(node)
       }
@@ -206,9 +210,10 @@ export class Navigation {
         found = true
         break
       }
-      if (cost > n.cost) continue
+      if (cost > n.cost || n.closed) continue
+      n.closed = this.tall
       for (const { to, size, length } of this.neighbors(n)) {
-        if (size < min) continue
+        if (size < min || to.closed) continue
         if (size === 1 && this.space.data.slides && this.againstSlide(n.p, to.p)) continue
         const g = cost + length * (size === 1 ? 1.21 : 1) * (avoid?.has(to) ? 6 : 1)
         if (to.cost <= g) continue
@@ -216,12 +221,17 @@ export class Navigation {
         to.cost = g
         to.parent = n
         to.clear = size
-        push(queue, { n: to, cost: g, priority: g + to.p.distanceTo(dest.p) })
+        const direct = to.p.distanceTo(dest.p)
+        const estimate = this.tall ? 2.6 * direct + 37 * Math.abs(to.p.y - dest.p.y) : direct
+        push(queue, { n: to, cost: g, priority: g + estimate })
       }
     }
     const route = []
     if (found) for (let n = dest; n; n = n.parent) route.push(n)
-    for (const n of visited) n.cost = Infinity
+    for (const n of visited) {
+      n.cost = Infinity
+      n.closed = false
+    }
     return route.reverse()
   }
   // Midpoint sampling prunes the open set cheaply. A narrow rib, step or

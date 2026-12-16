@@ -10,14 +10,7 @@
 //                                                     -> the bus's reverb
 import { readMidi } from './smf.js'
 import { INSTRUMENTS, PROGRAMS } from './instruments.js'
-import {
-  MAP_FAMILY_HOTEL,
-  MAP_FAMILY_LATTICE,
-  MAP_FAMILY_OFFICE,
-  MAP_FAMILY_SEWER,
-  MAP_FAMILY_TOWER,
-} from '../../world/mapTypes.js'
-import { byFamily, familyAudio } from '../../world/families/registry.js'
+import familyMix from '../familyMix.json' with { type: 'json' }
 
 // Seconds of notes scheduled ahead of the context clock. update() runs every
 // frame; a generous window survives a hitch without gaps.
@@ -33,11 +26,11 @@ const OUTPUT_LEVEL = 0.42
 // `lp` is the speaker/wall lowpass, `send` the reverb share. The sewer hears
 // it through a slab overhead; the hotel lobby speaker is the clearest.
 export const FAMILY_PA = Object.freeze({
-  [MAP_FAMILY_OFFICE]: { level: 1, lp: 3400, send: 0.5 },
-  [MAP_FAMILY_HOTEL]: { level: 1.1, lp: 4200, send: 0.45 },
-  [MAP_FAMILY_TOWER]: { level: 0.75, lp: 2600, send: 0.7 },
-  [MAP_FAMILY_SEWER]: { level: 0.5, lp: 900, send: 0.9 },
-  [MAP_FAMILY_LATTICE]: { level: 0.6, lp: 2000, send: 0.8 },
+  office: { level: 1, lp: 3400, send: 0.5 },
+  hotel: { level: 1.1, lp: 4200, send: 0.45 },
+  tower: { level: 0.75, lp: 2600, send: 0.7 },
+  sewer: { level: 0.5, lp: 900, send: 0.9 },
+  lattice: { level: 0.6, lp: 2000, send: 0.8 },
 })
 
 async function fetchLayer(root, meta) {
@@ -59,7 +52,7 @@ export class MusicPlayer {
     this.ctx = bus.ctx
     this.volume = 0.5
     this.tension = 0
-    this.family = MAP_FAMILY_OFFICE
+    this.family = 'office'
     this._voices = new Set()
     this._song = null
     this._next = 0
@@ -157,7 +150,7 @@ export class MusicPlayer {
 
   get _pa() {
     // A liminal family's own record row first, then its base family's (§5.1).
-    return familyAudio(this.family)?.pa ?? byFamily(FAMILY_PA, this.family)
+    return familyMix[this.family]?.pa ?? FAMILY_PA[this.family] ?? FAMILY_PA.office
   }
 
   _applyLevel(timeConstant) {

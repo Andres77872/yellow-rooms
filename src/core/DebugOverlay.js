@@ -91,6 +91,6 @@ export class DebugOverlay {
       `geoms    ${info.memory.geometries}\n` +
       `textures ${info.memory.textures}\n` +
       `programs ${info.programs?.length ?? '-'}\n` +
-      `chunks   ${this._extra.chunks ?? '-'}`
+      `lights   ${this._extra.lights ?? '-'}\nscale    ${this._extra.scale ?? 100}%`
   }
 }

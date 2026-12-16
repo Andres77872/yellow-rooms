@@ -5,6 +5,7 @@ import {
   wall,
   box,
   column,
+  lerp,
   lift,
   local,
   polar,
@@ -15,8 +16,149 @@ import {
   tube,
 } from '../shape.js'
 import { cage, model, switchbox, threshold } from '../kit.js'
+import { beam, collar, globe, pin, plate } from '../stock.js'
 
 const origin = [0, 0, 0]
+
+// A sunburst is repeated on the lift, the gallery and the desk. In the
+// spiral both ends of a bay have a different elevation and tangent.
+function balcony(b, p, q, i) {
+  const foot = (t, y) => lift(lerp(p, q, t), y)
+  for (const dy of [-0.203, 0.196, 0.28])
+    beam(b, dy === 0.196 ? 'veneer' : 'brass', lift(p, dy), lift(q, dy), 0.147, 0.052, false)
+  const bloom = foot(0.5, 0.291)
+  for (let j = 1; j <= 3; j++) pin(b, 'brass', bloom, foot(j / 4, 1), 0.014)
+  const curve = sample(8, (t) =>
+    foot(0.5 - 0.45 * Math.cos(t * Math.PI), 0.299 + 0.416 * Math.sin(t * Math.PI)),
+  )
+  tube(b, 'brass', curve, 0.017, 6)
+  if (i % 3) return
+  globe(b, 'brass', lift(q, 1.024), 0.12, 0.137, 0.12)
+  collar(b, 'veneer', lift(q, 0.637), [0, 1, 0], 0.037, 0.694)
+}
+
+// A colonnade follows each scallop of the spiral. The two ends of a bay
+// are at different heights, so every rib is sampled against the soffit.
+// The columns stay on the atrium side of the rail and clear both flights.
+function arcade(b, ring, start, count, rise, light, last) {
+  const at = (u, y, inset = -0.086) => ring(start + (9 * u) / count, inset, y)
+  const post = (u) => {
+    const foot = at(u, 0.13)
+    pin(b, 'veneer', foot, at(u, rise - 0.106), 0.156, true)
+    for (const [y, radius, height] of [
+      [0.19, 0.247, 0.23],
+      [0.33, 0.214, 0.081],
+      [0.94, 0.19, 0.096],
+      [rise - 1.61, 0.196, 0.086],
+      [rise - 1.48, 0.221, 0.121],
+      [rise - 0.34, 0.236, 0.372],
+    ]) {
+      collar(b, 'brass', at(u, y), [0, 1, 0], radius, height)
+    }
+    for (let i = 0; i < 12; i++) {
+      const angle = (TAU * i) / 12
+      const pos = polar(foot, angle, 0.157, 0.22)
+      pin(b, 'rose', pos, lift(pos, rise - 1.91), 0.029)
+    }
+  }
+  post(0)
+  if (last) post(1)
+  const arch = sample(36, (u) => {
+    const t = 0.5 - 0.5 * Math.cos(Math.PI * u)
+    const y = rise - 1.49 + 1.04 * Math.sin(Math.PI * u)
+    return [at(t, y), at(t, rise - 0.12)]
+  })
+  strip(b, 'veneer', arch, 'detail')
+  for (const height of [0, 0.113])
+    tube(
+      b,
+      'brass',
+      arch.map(([p]) => lift(p, height)),
+      0.038,
+      8,
+    )
+  for (const s of [-1, 1]) {
+    const fan = at(0.5 + s * 0.497, rise - 0.214)
+    for (let i = 0; i < 6; i++) pin(b, 'brass', fan, arch[s < 0 ? 2 + i * 2 : 34 - i * 2][0], 0.021)
+  }
+  const a = TAU * start
+  const mount = at(0, 1.94, -0.213)
+  const bulb = polar(mount, a, -0.274)
+  beam(b, 'brass', mount, bulb, 0.124, 0.117, false)
+  for (const dy of [-0.32, 0.32]) collar(b, 'brass', lift(bulb, dy), [0, 1, 0], 0.168, 0.09)
+  for (let j = 0; j < 6; j++) {
+    const p = polar(bulb, (TAU * j) / 6, 0.134)
+    pin(b, 'brass', lift(p, -0.31), lift(p, 0.31), 0.016)
+  }
+  b.lamp(polar(bulb, a, -0.23), 0xffb867, 6.6, 6.86, { circuit: light, size: 0.18, cue: 'aisle' }, () =>
+    column(b, 'bulb', lift(bulb, -0.284), 0.128, 0.568, 12, 'detail'),
+  )
+}
+
+function lantern(b, roof, petals, radius) {
+  const crown = lift(origin, roof - 0.25)
+  // The open centre keeps the view from the piano all the way to the
+  // roof. Light from the ring washes over the crystals in three drops.
+  for (let k = 0; k < 3; k++) {
+    const reach = 4.82 - k * 1.12
+    const y = -0.77 - k * 0.68
+    const loop = sample(72, (t) => polar(crown, TAU * t, reach, y))
+    tube(b, 'brass', loop, 0.104, 10)
+    for (let j = 0; j < petals * 2; j++) {
+      const a = (TAU * j) / (petals * 2)
+      const p = polar(crown, a, reach, y)
+      pin(b, 'brass', p, polar(crown, a, reach, 0.121), 0.036)
+      if (k || j % 2) continue
+      pin(b, 'brass', p, polar(crown, a, radius + 5, 0.11), 0.062)
+      b.lamp(lift(p, -0.37), 0xffc878, 30, 11, { down: 0.71, size: 0.24 }, () =>
+        column(b, 'bulb', lift(p, -0.28), 0.191, 0.207, 12, 'detail'),
+      )
+    }
+    const n = petals * (24 - k * 4)
+    for (let j = 0; j < n; j++) {
+      const a = ((j + 0.5) * TAU) / n
+      const head = polar(crown, a, reach, y)
+      const tip = lift(head, -0.59 - 0.33 * Math.cos(a * petals) - 0.098 * (j % 3))
+      pin(b, 'trim', head, tip, 0.032)
+      globe(b, j % 7 === 0 ? 'bulb' : 'brass', tip, 0.102, 0.212, 0.102)
+    }
+  }
+}
+
+function receptionDesk(b, floor) {
+  const r = b.random('keys left behind')
+  for (let j = 0; j < 32; j++) {
+    const a = (TAU * (j + 0.5)) / 32
+    const at = local(polar(floor, a, 2.638), a)
+    plate(b, 'veneer', at(0, 0.46, 0), 0.088, 0.778, 0.481, a)
+    for (const y of [0.146, 0.779]) plate(b, 'brass', at(0.051, y, 0), 0.037, 0.023, 0.49, a, false)
+    for (const s of [-1, 1]) plate(b, 'brass', at(0.051, 0.47, s * 0.217), 0.039, 0.631, 0.026, a, false)
+    if (j % 8 === 0) {
+      const foot = at(-0.19, 1.057, 0)
+      collar(b, 'black', foot, [0, 1, 0], 0.161, 0.042)
+      globe(b, 'brass', lift(foot, 0.054), 0.247, 0.171, 0.247)
+      collar(b, 'brass', lift(foot, 0.166), [0, 1, 0], 0.033, 0.081)
+    } else if (r.chance(0.47)) {
+      plate(b, 'cream', at(-0.14, 1.052, 0), 0.22, 0.019, 0.144, a + r.range(-0.8, 0.5), false)
+    }
+  }
+  // One empty pigeonhole at the same position in every row.
+  const at = local(lift(floor, 1.046), 0)
+  plate(b, 'veneer', at(0, 0.734, 0), 0.41, 1.469, 2.74)
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 11; i++)
+      for (let j = 0; j < 7; j++) {
+        const z = (i - 5) * 0.237,
+          y = 0.189 + j * 0.181
+        plate(b, 'black', at(s * 0.203, y, z), 0.024, 0.159, 0.213, 0, false)
+        if (i === 3 || !r.chance(0.81)) continue
+        plate(b, 'brass', at(s * 0.226, y + 0.024, z), 0.067, 0.057, 0.037, 0, false)
+        plate(b, 'cream', at(s * 0.247, y - 0.027, z), 0.019, 0.075, 0.058, 0, false)
+      }
+    b.sign(at(s * 0.223, 1.354, 0), s > 0 ? 0 : Math.PI, 0.74, 'MESSAGES', '', 'theatre')
+  }
+  plate(b, 'brass', at(0, 1.478, 0), 0.52, 0.064, 2.83)
+}
 
 function guestDoor(b, p, angle, number) {
   const at = local(p, angle)
@@ -28,6 +170,23 @@ function guestDoor(b, p, angle, number) {
   box(b, 'brass', at(0.156, 1.51, 0), 0.055, 0.105, 0.24, angle, 'detail')
   b.sign(at(0.186, 1.563, 0), angle, 0.33, number, '', 'theatre')
   box(b, 'brass', at(0.158, 1.01, 0.36), 0.11, 0.043, 0.19, angle, 'detail')
+  for (const s of [-1, 1]) {
+    plate(b, 'brass', at(0.153, 1.18, s * 0.571), 0.021, 2.37, 0.022, angle, false)
+    for (const y of [0.481, 1.786])
+      plate(b, 'wood', at(0.113, y, s * 0.229), 0.027, y < 1 ? 0.41 : 0.59, 0.324, angle, false)
+  }
+  plate(b, 'brass', at(0.123, 1.016, 0.367), 0.071, 0.291, 0.103, angle, false)
+  globe(b, 'black', at(0.173, 0.953, 0.367), 0.026, 0.047, 0.022, angle)
+  const r = b.random('do not disturb ' + p)
+  if (r.chance(0.42)) {
+    const card = at(0.197, 0.862, 0.305)
+    plate(b, 'cream', card, 0.018, 0.26, 0.136, angle, false)
+    for (let j = 0; j < 4; j++)
+      plate(b, 'red', lift(polar(card, angle, 0.012), 0.028 - j * 0.021), 0.007, 0.01, 0.096, angle, false)
+  }
+  if (r.chance(0.38))
+    b.lamp(at(0.23, 0.054, 0), 0xffbc66, 1.26, 2.6, { circuit: 2, span: 0.91, heading: angle + Math.PI / 2 }, () =>
+      box(b, 'bulb', at(0.103, 0.019, 0), 0.046, 0.038, 0.96, angle, 'detail'))
 }
 
 function drape(b, p, a, r, fold = null) {
@@ -175,6 +334,7 @@ function laundry(b, p, a, rise) {
   b.prop('props/laundry-chute', at(11.98, rise * 0.5, 2.34), a + Math.PI * 0.5, 0.88)
   b.effect('transformer', at(11.56, rise * 0.5 + 0.4, 0))
   b.mark('Linen landing', mark)
+  b.effect('vapour', at(10.81, rise * 0.5 + 1.54, 0), { radius: 2.41, height: 1.24, density: 0.072 })
   b.lamp(lift(mark, 2.39), 0x98e0e2, 31, 9)
   b.data.serviceStairs = { bottom: at(1.51, 0, 0), top: at(1.51, rise, 0) }
 }
@@ -189,6 +349,15 @@ function conservatory(b, at, h, end) {
       at(x, h - 0.12 + 5.56 * Math.sin(t * Math.PI), 12.87 * Math.cos(Math.PI * t)),
     )
     tube(b, 'brass', arch, 0.112, 7)
+    if (!i || i === 10) {
+      const centre = at(x, h - 0.13, 0)
+      for (let j = 0; j < arch.length - 1; j++) {
+        b.tri('frost', centre, arch[j], arch[j + 1], 'detail')
+        pin(b, 'brass', centre, arch[j], 0.091)
+      }
+      plate(b, 'veneer', centre, 0.26, 0.27, 25.86)
+      pin(b, 'brass', at(x - 0.18, h - 0.13, 0), at(x + 0.18, h - 0.13, 0), 0.67)
+    }
     if (i === 10) continue
     const offset = (end - 12.08) / 10
     const next = sample(16, (t) =>
@@ -224,6 +393,7 @@ function conservatory(b, at, h, end) {
     }
   }
   b.effect('shaft', at(mid, h + 4.86, 0), { height: h + 11, radius: 4.92 })
+  b.effect('vapour', at(mid, 0.46, 0), { radius: 10.18, height: 1.99, density: 0.062 })
   b.lamp(at(mid, h + 1.61, 0), 0x84bacc, 276, 24, { down: 0.9, pattern: 1, size: 0.74, span: 4.8 })
 }
 
@@ -239,13 +409,60 @@ function court(b, p, rise, wing, second, end, r) {
   b.mark('Winter garden', at(3.04, 0, 0))
   if (second) conservatory(b, at, h, end)
   if (!second) {
+    // Carry the iron greenhouse down into the tiled cistern. Along its
+    // sides the repeating arch is seen through the whole length of water.
+    const run = end - 12.08
+    // Step the end posts back into the pool, behind the actual rail.
+    // The long cornice stays under both the posts and the roof ribs.
+    const postX = (u) => 6.66 + (end - 13.69) * u
+    for (const s of [-1, 1]) {
+      const edge = (u, y) => at(postX(u), y, s * 11.96)
+      const mid = (y) => at(end / 2, y, s * 11.96)
+      plate(b, 'tiles', mid(-2.31), run + 0.24, 4.31, 0.22)
+      for (const y of [-1.12, -0.42, rise - 0.28]) {
+        plate(b, 'veneer', mid(y), run, 0.31, 0.41)
+        plate(b, 'brass', mid(y - 0.094), run, 0.036, 0.45)
+      }
+      for (let j = 0; j <= 10; j++) {
+        const u = j / 10
+        pin(b, 'green', edge(u, -4.42), edge(u, rise - 0.17), 0.165)
+        for (const y of [-1.14, -0.11, 2.17, rise - 0.32])
+          collar(b, 'brass', edge(u, y), [0, 1, 0], 0.225, 0.236)
+        if (j === 10) break
+        const arch = sample(20, t => edge(u + t * 0.1, 2.21 + (rise - 2.49) * Math.sin(Math.PI * t)))
+        tube(b, 'green', arch, 0.107, 9)
+        tube(b, 'brass', arch.map(p => lift(p, -0.105)), 0.032, 7)
+        if (j % 3 !== 1) continue
+        const lamp = edge(u, 1.82)
+        b.lamp(at(postX(u), 1.82, s * 12.36), 0xffbb77, 17, 8.7, { size: 0.26 }, () =>
+          column(b, 'bulb', lift(lamp, -0.256), 0.213, 0.512, 12, 'detail'))
+      }
+    }
+    // The suite below projects 8.6 m into the garden. Return both walls
+    // around its footprint and leave its glazed end overlooking the water.
+    const sill = 8.69
+    for (const s of [-1, 1]) {
+      plate(b, 'tiles', at(6.04, -2.3, s * 7.81), 0.219, 4.36, 8.38)
+      plate(b, 'tiles', at((6.04 + sill) / 2, -2.3, s * 3.71), sill - 6.04, 4.36, 0.158)
+      plate(b, 'veneer', at(sill, -2.29, s * 3.54), 0.24, 4.31, 0.31)
+    }
+    const lintel = rise - 3.44
+    plate(b, 'veneer', at(sill, -lintel / 2, 0), 0.26, lintel, 7.32)
+    plate(b, 'tiles', at(sill, -4.16, 0), 0.22, 0.61, 7.33)
+    plate(b, 'tiles', at(end - 6.04, -2.3, 0), 0.219, 4.36, 24)
+    b.effect('vapour', at(end / 2, -3.64, 0), { radius: 13.12, height: 2.11, density: 0.137 })
     for (let i = 0; i < 12; i++) {
-      const q = at(r.range(7, end - 7), -4.31, r.range(-8.9, 8.9))
+      const x = r.range(7, end - 7), z = r.range(-8.9, 8.9)
+      const q = at(Math.abs(z) > 5.37 ? x : Math.max(x, sill + 1.54), -4.31, z)
       column(b, 'marble', q, 0.79, 4.92, 14, 'detail', 0.49)
       b.prop('furniture/plant', lift(q, 4.84), r.next(), 3.08)
     }
-    box(b, 'tiles', at(end * 0.5, -4.46, 0), end, 0.12, 24, 0, 'detail')
-    box(b, 'poolwater', at(end * 0.5, -4.22, 0), end, 0.02, 24, 0, 'detail')
+    for (const [mat, y, depth] of [['tiles', -4.46, 0.12], ['poolwater', -4.22, 0.02]]) {
+      const length = end - 6.04 - sill
+      box(b, mat, at(sill + length / 2, y, 0), length, depth, 24, 0, 'detail')
+      for (const s of [-1, 1])
+        box(b, mat, at((sill + 6.04) / 2, y, s * 7.86), sill - 6.04, depth, 8.28, 0, 'detail')
+    }
     b.lamp(at(end * 0.52, -1.4, 0), 0x76c3ed, 158, 24)
     for (const x of [6.17, end - 6.48]) {
       railing(b, 'brass', [at(x, 0, -12.62), at(x, 0, 12.62)])
@@ -257,7 +474,7 @@ function court(b, p, rise, wing, second, end, r) {
     if (second && s === 1)
       for (const x of [6.17, end - 6.48]) railing(b, 'brass', [at(x, 0, -12.62), at(x, 0, 12.62)])
     const z = 14.95 * s
-    if (second) {
+    if (second && b.plan?.levels !== 3) {
       carpet(13.54, z, 14.73, 4.53)
       carpet((end + 23.6) * 0.5, z, end - 36.47, 4.53)
       // Gap over the upper landing of the two service stairs.
@@ -285,16 +502,29 @@ function court(b, p, rise, wing, second, end, r) {
     }
     for (const x of [2.33, 7.41, 18.2, end - 5.14, end - 2.71]) {
       const place = at(x, 2.95, s * 13.39)
+      pin(b, 'brass', lift(place, 0.203), at(x, h, s * 13.39), 0.031)
+      for (const dy of [0, 0.301])
+        collar(b, 'brass', lift(place, dy), [0, 1, 0], 0.171, 0.041)
       column(b, 'bulb', place, 0.13, 0.31, 7, 'detail')
       b.lamp(lift(place, -0.17), 0xffe1a1, 16, 8)
     }
     for (const x of [1.47, end - 1.34]) model(b, 'furniture/plant', at(x, 0, s * 9.37), s, 0.91, 2.01, 0.91)
+    for (const x of [0.23, end - 0.23]) {
+      const z = s * 8.16
+      const dir = x < 1 ? 1 : -1
+      const plateX = x - dir * 0.134
+      plate(b, 'brass', at(plateX, 2.24, z), 0.128, 1.42, 0.43)
+      b.lamp(at(x + dir * 0.238, 2.21, z), 0xffc887, 17.6, 9.36, { size: 0.247, cue: 'aisle' },
+        () => column(b, 'bulb', at(x, 1.77, z), 0.143, 0.871, 12, 'detail'))
+      for (const y of [1.78, 2.64])
+        collar(b, 'brass', at(x, y, z), [0, 1, 0], 0.179, 0.116)
+    }
     if (!second) {
       stairs(b, at(20.74, 0, z), at(30.08, rise, z), 2.71, 'wood', 'brass')
       for (const u of [-1, 1])
         railing(b, 'brass', [at(20.81, rise, z + 1.42 * u), at(30.22, rise, z + 1.42 * u)])
       b.sign(at(19.49, 2.24, s * 16.88), (s * Math.PI) / 2, 1.28, 'STAFF', 'UPPER SUITES', 'safety')
-    } else {
+    } else if (b.plan?.levels !== 3) {
       // The carpet returns beside the flight at its own elevation.
       for (const u of [-1, 1]) carpet(25.47, z + u * 1.84, 9.34, 0.86)
       railing(b, 'brass', [at(20.85, 0, z - 1.41), at(20.85, 0, z + 1.41)])
@@ -309,8 +539,9 @@ export function hotel(b) {
   const r = b.random('atrium'),
     leaves = b.random('creepers')
   const petals = r.int(5, 8),
-    radius = r.range(10.31, 12.61),
-    turns = r.int(4, 5) + Number(b.data.level > 3)
+    radius = r.range(10.31, 12.61) + (b.sizeStep < 0 ? -0.48 : b.sizeStep * 3),
+    usual = r.int(4, 5) + Number(b.data.level > 3),
+    turns = b.plan?.levels ? b.plan.levels - 2 : usual
   const rise = r.range(3.91, 4.36),
     top = turns * rise,
     phase = r.range(-0.53, 0.53)
@@ -361,21 +592,25 @@ export function hotel(b) {
       kind,
     )
   band('brocade', 0, width, 0, 0, 'floor')
+  for (const offset of [0.426, width - 0.46]) {
+    band('brass', offset, offset + 0.018, 0.004, 0.004, 'detail')
+    band('rose', offset + 0.034, offset + 0.104, 0.004, 0.004, 'detail')
+  }
   band('tiles', width, width + 2.49, 0, 0, 'floor')
   band('plaster', 0, width + 2.49, -0.23, -0.23, 'solid')
   const service = b.random('chambers')
   const wing = service.pick([-1, 1]),
-    end = service.range(49, 55)
+    end = service.range(49, 55) + 9 * b.sizeStep
   const open = new Set()
   const staff = b.random('linen')
-  const short = staff.int(1, turns - 2)
+  const short = turns >= 2 ? staff.int(turns > 2 ? 1 : 0, turns - 2) : null
   const drift = staff.chance(0.5) ? 2 : 0
   const door = drift === 0 ? staff.range(0.175, 0.278) : staff.range(0.712, 0.823)
   for (let level = 0; level <= turns; level++) {
     b.storey(level === 0 ? 'Reception' : level === turns ? 'Lantern' : 'Gallery ' + (level + 1), level * rise)
     if (level === turns) continue
     const slots = [service.range(0.186, 0.284), 0.5, service.range(0.702, 0.813)]
-    if (level === short || level === short + 1) slots[drift] = door
+    if (short !== null && (level === short || level === short + 1)) slots[drift] = door
     for (const f of slots) {
       const station = level * count + Math.round(f * count)
       const t = station / count,
@@ -470,6 +705,12 @@ export function hotel(b) {
           [t0, t].map((t) => [ring(t, width + 2.49), ring(t, width + 2.49, rise - 0.22)]),
         )
       if (!guestGap) {
+        for (const [y, depth] of [[0.93, 0.051], [rise - 0.41, 0.127]])
+          beam(b, 'veneer', ring(t0, width - 0.031, y), ring(t, width - 0.031, y), depth, depth, false)
+        if (j % 3 === 0) {
+          plate(b, 'veneer', ring(t, width - 0.014, 0.537), 0.107, 0.756, 0.068, a, false)
+          plate(b, 'brass', ring(t, width - 0.031, rise - 0.46), 0.167, 0.215, 0.137, a, false)
+        }
         strip(
           b,
           'rose',
@@ -485,6 +726,7 @@ export function hotel(b) {
       if (!opening) {
         const p = ring(t0, 0.065),
           q = ring(t, 0.065)
+        balcony(b, p, q, j)
         b.quad('rose', lift(p, -0.23), lift(q, -0.23), lift(q, 0.27), lift(p, 0.27), 'solid')
         b.quad(null, p, q, lift(q, 1.02), lift(p, 1.02), 'rail')
         tube(b, 'brass', [lift(p, 1), lift(q, 1)], 0.033, 6, 'detail', false)
@@ -521,6 +763,13 @@ export function hotel(b) {
         return [lift(line, -0.023), lift(line, 3.47)]
       })
     if (j % 9 === 1) {
+      // Keep whole bays clear over the bar stair, the lift and the ends
+      // of the spiral. No hanging plaster across the top of a flight.
+      const next = t + 9 / count
+      if (t > 1.041 && next + 1 < route.at(-1) && j + 9 < count) {
+        const last = next + 9 / count + 1 >= route.at(-1) || j + 18 >= count
+        arcade(b, ring, t, count, rise, (Math.floor(t) + Math.floor(j / 9)) % 3, last)
+      }
       const start = ring(t, -0.1, 0.28)
       for (let k = 0; k < 5; k++) {
         const h = r.range(0.27, 1.33)
@@ -539,6 +788,7 @@ export function hotel(b) {
   }
   // Open roof lantern, radial ribs and a cascade of warm pendant globes.
   const roof = top + 4.4
+  lantern(b, roof, petals, radius)
   b.prop('props/chandelier', [0, roof - 5.98, 0], 0, 2.94)
   column(b, 'skyhole', lift(origin, roof), radius + 8, 0.19, 64, 'detail')
   for (let i = 0; i < petals * 2; i++) {
@@ -594,8 +844,9 @@ export function hotel(b) {
     model(b, 'furniture/plant', polar(floor, a + 0.63, 4.44, 0.05), a, 0.81, 2.7, 0.92, 'solid')
   }
   column(b, 'veneer', floor, 2.65, 0.88, 32, 'solid')
+  receptionDesk(b, floor)
   b.mark('Lobby lounge', polar(floor, Math.PI, 6.12))
-  b.prop('props/wall-clock', [0, -0.51, -0.57], Math.PI, 0.87)
+  b.prop('props/wall-clock', [0, 0.78, -0.11], Math.PI, 0.87)
   b.effect('clock', lift(floor, 1.15))
   // Ebony upright with an uneven row of keys and a solitary stool.
   const piano = local(polar(floor, Math.PI, 7.27), 0)

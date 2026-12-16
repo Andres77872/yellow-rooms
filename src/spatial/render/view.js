@@ -1,9 +1,10 @@
 import {
-  Box3,
   BufferAttribute,
+  CapsuleGeometry,
   BufferGeometry,
   Color,
   Group,
+  InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -12,12 +13,15 @@ import {
   Vector3,
   Vector4,
 } from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { capsuleSet, transformCapsules } from '../../render/enemyOccluders.js'
-import { EnemyAnimator } from '../../render/enemyAnimator.js'
-import { dropModel, loadModel } from './staticModel.js'
-import { addCasters, indexLights } from './shadows.js'
+import {
+  createEnemyModelLibrary, loadEnemyModels, disposeEnemyModels, createEnemyRig, ENEMY_MODEL_FILES,
+} from '../../render/enemyModels.js'
+import bestiary from '../../entities/bestiary.json' with { type: 'json' }
+import { loadModel } from './staticModel.js'
+import { addCasters, indexLights, partitionCasters, PointCasters } from './shadows.js'
 import { coverageLayer, coverageMaterial, primeDepth } from './lighting/depth.js'
+import { rainUniforms, underCanopy } from './lighting/rain.js'
 import { Finish } from './finish.js'
 import { photography } from './lighting/profiles.js'
 import { LampCache } from './lamps.js'
@@ -30,6 +34,7 @@ import {
   WaterView,
 } from './lighting/transmission.js'
 import { Fixtures } from './fixtures.js'
+import { installParts } from './parts.js'
 import { BallPool } from './balls.js'
 import { mirrorUniforms, Mirrors } from './mirrors.js'
 import { sunUniforms, Sun } from './sun.js'
@@ -44,10 +49,15 @@ const unlit = new Set([
   'skyhole',
   'litWindow',
   'frost',
+  'clerestory',
+  'wiredGlass',
+  'nightGlass',
   'exit',
   'water',
   'glass',
   'mesh',
+  'grate',
+  'guard',
   'sodium',
   'cold',
   'pane',
@@ -57,7 +67,6 @@ const unlit = new Set([
   'streamer',
   'unbound',
 ])
-const loader = new GLTFLoader()
 const overhead = new Vector3(0, 1, 0)
 const shaftOrigin = new Vector3()
 // The car pack shares one green body material. Instance only the paint;
@@ -65,6 +74,24 @@ const shaftOrigin = new Vector3()
 const lacquer = [
   0xced1d4, 0x50565c, 0x1d3348, 0x6f221a, 0xd7cca2, 0x273028, 0x73a590, 0x281f22, 0x8a8993,
 ].map((hex) => new Color(hex).multiply(new Color(1 / 0.164, 1 / 0.345, 1 / 0.303)))
+
+// A failed or slow download must never remove a role from the simulation.
+// Use the same local-space capsule for the silhouette and its cast shadow.
+export function fallbackFigure(kind, material) {
+  const [{ a, b, r }] = capsuleSet(kind, 'fallback')
+  const geometry = new CapsuleGeometry(r, b[1] - a[1], 6, 12)
+  const count = geometry.attributes.position.count
+  const tint = new Color({ stalker: 0x963d32, pursuer: 0x866f52, husk: 0xb6b89a }[kind])
+  const colors = new Float32Array(3 * count)
+  const surface = new Float32Array(2 * count)
+  for (let i = 0; i < count; i++) {
+    tint.toArray(colors, 3 * i)
+    surface[2 * i] = 0.8
+  }
+  geometry.setAttribute('color', new BufferAttribute(colors, 3))
+  geometry.setAttribute('surface', new BufferAttribute(surface, 2))
+  return { object: new Mesh(geometry, material), fallback: true, height: b[1] - a[1] + 2 * r }
+}
 
 export class View {
   constructor(renderer, camera, space, quality = 'ultra') {
@@ -78,11 +105,9 @@ export class View {
     this.finish = new Finish(renderer, camera, climate, profile)
     this.lamps = new LampCache(data, this.finish.hdr, renderer.capabilities.maxTextureSize)
     this.footprints = new Footprints()
-    const g = data.garage
     this.common = {
       wake: { value: this.footprints.contacts },
-      court: { value: g?.court ? new Vector4(...g.court) : new Vector4() },
-      garage: { value: g ? new Vector4(g.halfWidth, g.minZ, g.maxZ, g.roof) : new Vector4(0, 0, 0, 0) },
+      ...rainUniforms(data),
       motionTime: { value: 0 },
       ...this.lamps.uniforms,
       ...tideUniforms(data.tide),
@@ -128,7 +153,7 @@ export class View {
     this.drops = droplets(data, this.common)
     if (this.drops) this.scene.add(this.drops)
     this.finish.motes = motes(data, this.common, this.finish.buffer.depthTexture)
-    this.finish.fog.attach(this.common)
+    this.finish.fog.attach(this.common, data.effects)
     this.finish.uniforms.weather = this.common.weather
     this.finish.uniforms.weatherTime = this.common.weatherTime
     this.shafts = data.effects
@@ -156,14 +181,17 @@ export class View {
       })
     this.models = new Map()
     this.coverage = coverageMaterial()
+    if (data.parts) this.updateParts = installParts(data.parts, this.groups, this.surfaces, this.coverage)
     camera.layers.enable(coverageLayer)
-    for (const { mat, position, uv, color, group, fixture, emitter } of data.batches) {
+    for (const { mat, position, uv, color, group, fixture, emitter, normal, index } of data.batches) {
       const geometry = new BufferGeometry()
+      if (index) geometry.setIndex(new BufferAttribute(index, 1))
       geometry.setAttribute('position', new BufferAttribute(position, 3))
       geometry.setAttribute('uv', new BufferAttribute(uv, 2))
       geometry.setAttribute('color', new BufferAttribute(color, 3, true))
       if (emitter) geometry.setAttribute('emitterIndex', new BufferAttribute(emitter, 1))
-      geometry.computeVertexNormals()
+      if (normal) geometry.setAttribute('normal', new BufferAttribute(normal, 3, true))
+      else geometry.computeVertexNormals()
       const mesh = new Mesh(geometry, this.surfaces.material(mat))
       if (!fixture && !unlit.has(mat)) mesh.layers.enable(1)
       if (this.finish.hdr && (mat === 'pane' || mat === 'poolwater')) {
@@ -178,6 +206,7 @@ export class View {
       this.groups[group].add(mesh)
       primeDepth(this.groups[group], mesh, this.coverage)
     }
+    if (data.parts) partitionCasters(this.groups[0], this.lamps.depth)
     const placements = new Map()
     for (const prop of data.props) {
       const key = prop.asset + '/' + prop.group
@@ -185,77 +214,85 @@ export class View {
       placements.get(key).push(prop)
     }
     const props = Array.from(placements.values(), (group) => this.attach(group))
-    this.enemyKind = data.level % 3 === 0 ? 'pursuer' : 'stalker'
+    this.enemies = createEnemyModelLibrary(data.family)
+    this.figures = new Map()
     const lighting = space.lighting.then((field) => {
       if (field && !this.disposed) this.lamps.bind(field)
     })
-    this.ready = Promise.all([...props, this.actor(), lighting]).then(() => {
-      if (!this.disposed) indexLights(this.lamps.lights, this.groups, data.motions)
+    this.ready = Promise.all([...props, this.loadActors(), lighting]).then(() => {
+      if (!this.disposed) {
+        indexLights(this.lamps.lights, this.groups, data.motions)
+        this.lamps.casters = new PointCasters(this.groups, this.lamps.depth)
+        if (this.mirrors || this.water) this.reflectionPass = this.surfaces.reflectionPass(this.scene)
+      }
       return Promise.all(this.surfaces.queue)
     })
     this.resize()
   }
-  async actor() {
-    const kind = this.enemyKind
-    let asset
-    try {
-      asset = await loader.loadAsync('/models/enemies/' + kind + '.glb')
-    } catch {
-      this.surfaces.missing.push(kind)
-      return
+  async loadActors() {
+    const pending = loadEnemyModels(this.enemies)
+    // Bound the wait before switching to silhouettes. Late models can
+    // replace them in place without recreating an encounter.
+    let timer
+    const deadline = new Promise((resolve) => { timer = setTimeout(resolve, 3000) })
+    await Promise.race([pending, deadline])
+    clearTimeout(timer)
+    if (this.disposed) return
+    // All three use the same shader. Surface colour and response are baked
+    // per vertex, keeping even the most articulated creature to one draw.
+    const skin = this.surfaces.material('actor/skin', [null, 0xffffff, 0.57, 0, 0, 0.022])
+    skin.vertexColors = true
+    skin.defines.CREATURE = 1
+    const install = () => {
+      if (this.disposed) return
+      for (const kind of Object.keys(ENEMY_MODEL_FILES)) {
+        const old = this.figures.get(kind)
+        const rig = this.enemies.rigs.get(kind)
+        if (old && (!old.fallback || !rig)) continue
+        const figure = rig
+          ? { ...createEnemyRig(kind, rig, skin), height: rig.geometry.boundingBox.max.y }
+          : fallbackFigure(kind, skin)
+        const { object } = figure
+        object.name = bestiary[this.enemies.family][kind]
+        object.visible = false
+        object.traverse((node) => {
+          if (node.isMesh) node.layers.enable(2)
+        })
+        if (old) {
+          old.object.removeFromParent()
+          old.object.geometry.dispose()
+          this.surfaces.missing = this.surfaces.missing.filter((name) => name !== kind)
+        }
+        if (figure.fallback) this.surfaces.missing.push(kind)
+        this.figures.set(kind, figure)
+        this.scene.add(object)
+      }
     }
-    const { scene, animations } = asset
-    if (this.disposed) {
-      dropModel(scene)
-      return
-    }
-    const bounds = new Box3().setFromObject(scene)
-    const height = bounds.max.y - bounds.min.y
-    scene.position.y -= bounds.min.y
-    scene.traverse((node) => {
-      if (!node.isMesh) return
-      const mat = node.material
-      const pale = /pale/i.test(mat.name)
-      node.material = this.surfaces.material('actor/' + mat.uuid, [
-        null,
-        mat.color,
-        0.57,
-        0,
-        0,
-        pale ? 0.15 : 0.018,
-      ])
-      mat.dispose()
-      node.layers.enable(2)
-      node.frustumCulled = false
-    })
-    this.figure = new Group()
-    this.actorModel = scene
-    this.figure.add(scene)
-    this.figure.visible = false
-    this.figure.scale.setScalar((kind === 'pursuer' ? 0.98 : 1.86) / height)
-    this.animator = new EnemyAnimator(kind, scene, animations)
-    this.scene.add(this.figure)
+    install()
+    if (this.enemies._pending) pending.then(install)
   }
-  animate(hunter, dt, feet) {
+  animate(encounter, dt, feet) {
     for (const pool of this.pits) pool.update(feet, dt)
-    const occluder = this.common.actorOccluder.value
-    occluder.w = 0
-    this.common.actorCount.value = 0
-    if (!this.figure) return
-    this.figure.visible = !!hunter?.pos && !hunter.delayed
-    if (!this.figure.visible) return
-    this.figure.position.copy(hunter.pos)
-    occluder.set(hunter.pos.x, hunter.pos.y, hunter.pos.z, hunter.height)
-    this.figure.rotation.y = hunter.yaw
-    this.animator.drive(
-      dt,
-      { pos: hunter.pos, mesh: this.figure, stateLabel: hunter.stateLabel },
-      hunter.player.pos,
-    )
     const u = this.common
-    this.actorModel.updateWorldMatrix(true, false)
-    const capsules = capsuleSet(this.enemyKind, 'glb', u.shadowQuality.value >= 2 ? 3 : 1)
-    u.actorCount.value = transformCapsules(capsules, this.actorModel.matrixWorld, u.actorCapsules.value)
+    u.actorCount.value = 0
+    for (const [kind, { object, animator, height, fallback }] of this.figures) {
+      const actor = encounter?.actors[kind]
+      object.visible = !!actor?.pos
+      if (!object.visible) continue
+      object.position.copy(actor.pos)
+      object.rotation.y = actor.yaw
+      const scale = Math.min(1, actor.height / height)
+      object.scale.setScalar(scale)
+      if (fallback) object.position.y += height * scale * 0.5
+      animator?.drive(dt, { pos: actor.pos, mesh: object, stateLabel: actor.stateLabel }, feet)
+      object.updateWorldMatrix(true, false)
+      const index = u.actorCount.value++
+      const center = u.actorOccluder.value
+      actor.pos.toArray(center, index * 4)
+      center[index * 4 + 3] = height * scale
+      const caps = capsuleSet(kind, fallback ? 'fallback' : 'glb', u.shadowQuality.value >= 2 ? 3 : 1, this.enemies.family)
+      transformCapsules(caps, object.matrixWorld, u.actorCapsules.value, index * 24)
+    }
   }
   async attach(placements) {
     const { asset, group } = placements[0]
@@ -277,7 +314,17 @@ export class View {
     let first
     source.traverse((node) => {
       if (!node.isMesh) return
-      const copies = new InstancedMesh(node.geometry, node.material, placements.length)
+      // Repeated props can share a lens finish but draw power from
+      // different lamps. Only a group with wired lenses needs a wrapper.
+      let geometry = node.geometry
+      if (placements.some(p => p.emitters?.[node.name])) {
+        geometry = new BufferGeometry()
+        for (const [key, attribute] of Object.entries(node.geometry.attributes))
+          geometry.setAttribute(key, attribute)
+        const ids = Uint16Array.from(placements, p => p.emitters?.[node.name] ?? 0)
+        geometry.setAttribute('emitterIndex', new InstancedBufferAttribute(ids, 1))
+      }
+      const copies = new InstancedMesh(geometry, node.material, placements.length)
       const enamel = asset === 'props/sedan' && node.name === 'Studio / Celadon'
       for (const [i, { p, yaw, scale, tilt }] of placements.entries()) {
         const size = Array.isArray(scale)
@@ -325,6 +372,7 @@ export class View {
     if (!this.lamps.ready) return
     const { renderer, camera, space, scene, common } = this
     renderer.info.reset()
+    this.updateParts?.(camera, renderer.domElement.height)
     common.time.value = time
     common.motionTime.value = this.freezeDecor ? 0 : time
     common.weatherTime.value = common.motionTime.value
@@ -333,10 +381,8 @@ export class View {
     this.finish.uniforms.danger.value = danger
     if (this.lastSurvey.distanceToSquared(camera.position) > 0.097) {
       this.lastSurvey.copy(camera.position)
-      if (space.data.climate.rain) {
-        this.finish.uniforms.rain.value =
-          space.reach(camera.position, overhead, 24) < 24 ? 0 : space.data.climate.rain
-      }
+      if (space.data.climate.rain)
+        this.underCover = underCanopy(common, camera.position) || space.reach(camera.position, overhead, 24) < 24
       if (this.shafts.length > 6) {
         for (const shaft of this.shafts) {
           shaftOrigin.fromArray(shaft.p)
@@ -345,6 +391,13 @@ export class View {
         }
         this.shafts.sort((a, b) => a.range - b.range)
       }
+    }
+    // World-space rain already sees the roof silhouettes. Use the screen
+    // version only as a low-tier fallback outdoors.
+    if (space.data.climate.rain) {
+      this.finish.uniforms.rain.value =
+        this.freezeDecor || this.finish.motes?.enabled || this.underCover
+          ? 0 : space.data.climate.rain
     }
     for (let i = 1; i < this.groups.length; i++) {
       const group = this.groups[i]
@@ -356,8 +409,15 @@ export class View {
     this.sun?.update(renderer, scene, camera, this.lamps.depth, space.amount)
     this.finish.temporal.begin(common.diskRotation.value)
     try {
-      this.mirrors?.draw(renderer, scene, camera)
-      this.water?.draw(renderer, scene, camera, this.mirrorScale)
+      if (this.reflectionPass) {
+        this.reflectionPass(true)
+        try {
+          this.mirrors?.draw(renderer, scene, camera)
+          this.water?.draw(renderer, scene, camera, this.mirrorScale)
+        } finally {
+          this.reflectionPass(false)
+        }
+      }
       this.finish.render(renderer, scene, camera, this.lamps, this.shafts, time)
     } finally {
       this.finish.temporal.end()
@@ -366,7 +426,13 @@ export class View {
   dispose() {
     if (this.disposed) return
     this.disposed = true
-    this.animator?.dispose()
+    for (const { object, animator, fallback } of this.figures.values()) {
+      animator?.dispose()
+      if (fallback) object.geometry.dispose()
+      object.removeFromParent()
+    }
+    this.figures.clear()
+    disposeEnemyModels(this.enemies)
     const geometries = new Set()
     this.scene.traverse((node) => {
       if (node.geometry) geometries.add(node.geometry)

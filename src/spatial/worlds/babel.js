@@ -18,6 +18,7 @@ import {
   tube,
 } from '../shape.js'
 import { model, switchbox, threshold } from '../kit.js'
+import { beam, collar, globe, pin, plate, rod } from '../stock.js'
 
 const turn = TAU / 6
 const R = 7.12,
@@ -25,32 +26,183 @@ const R = 7.12,
   eye = 3.9
 const hex = (p, r) => sample(6, (t) => polar(p, t * TAU - turn * 0.5, r))
 
+// The book cloth behind the projecting folios is continuous at all
+// distances. Vary the offset of each row so an entire well never repeats
+// the exact same run of red spines, missing titles and gilded bands.
+const cloth = [0x334136, 0x6a2421, 0x1c292f, 0x623f29, 0x413c58, 0x846033, 0x26201c]
+function folios(b, at, angle, w, bottom, r, ornate) {
+  const offset = r.int(0, 512) / 14
+  const z = w / 2
+  b.quad(
+    'bindings',
+    at(0.259, bottom, -z),
+    at(0.259, bottom, z),
+    at(0.259, bottom + 0.296, z),
+    at(0.259, bottom + 0.296, -z),
+    'detail',
+    [
+      [offset, 0],
+      [offset + w, 0],
+      [offset + w, 0.296],
+      [offset, 0.296],
+    ],
+  )
+  const paint = r.pick(cloth)
+  // Volumes are seated on their shelf, with a little room at the hinges
+  // of a compact stack. Vary both thickness and how far each was pulled.
+  b.relief(15, () => {
+    for (let x = -z + 0.11; x < z - 0.17; ) {
+      const n = r.int(1, ornate ? 7 : 4)
+      const size = r.range(0.046, 0.099)
+      const h = r.range(0.218, 0.317)
+      for (let j = 0; j < n && x < z - 0.08; j++, x += size) {
+        const front = r.range(0.273, 0.317)
+        const height = h - r.range(0, 0.045)
+        b.tint(j || ornate ? paint : r.pick(cloth), () =>
+          plate(b, 'fabric', at(front - 0.072, bottom + height / 2, x), 0.144, height, size - 0.003, angle),
+        )
+        if ((ornate || j === 0) && r.chance(0.78))
+          b.tint(r.chance(0.5) ? 0xba905b : 0xe8d8bf, () =>
+            plate(
+              b,
+              'fabric',
+              at(front + 0.002, bottom + height * 0.73, x),
+              0.005,
+              0.021,
+              size * 0.89,
+              angle,
+            ),
+          )
+      }
+      x += r.range(0.19, 0.69)
+    }
+  })
+}
+
 function shelves(b, p, angle, w, ornate) {
   const at = local(p, angle)
+  const r = b.random('folio ' + p)
   box(b, 'veneer', p, 0.36, 3.29, w, angle, 'solid')
   for (let i = 0; i <= 8; i++) {
     const y = 0.22 + i * 0.374
     box(b, 'wood', at(0.13, y, 0), 0.37, 0.048, w + 0.06, angle, 'detail')
     if (i === 8) break
-    const z = w * 0.5
-    b.quad(
-      'bindings',
-      at(0.259, y + 0.044, -z),
-      at(0.259, y + 0.044, z),
-      at(0.259, y + 0.34, z),
-      at(0.259, y + 0.34, -z),
-      'detail',
-    )
-    if (ornate)
-      for (let j = 0; j < w; j += 0.54) {
-        const u = j - z + 0.03
-        b.tint((j + i) % 3 > 1 ? 0x9d4926 : 0x615239, () =>
-          box(b, 'fabric', at(0.279, y + 0.048, u), 0.074, 0.246, 0.077, angle, 'detail'),
-        )
-      }
+    folios(b, at, angle, w, y + 0.048, r, ornate)
+    if (i % 2 === 0) plate(b, 'brass', at(0.319, y + 0.02, 0), 0.014, 0.019, w, angle, false)
   }
-  for (let i = 0; i <= Math.round(w / 1.38); i++)
-    box(b, 'veneer', at(0.21, 0.08, w * (i / Math.round(w / 1.38) - 0.5)), 0.24, 3.19, 0.068, angle, 'detail')
+  const count = Math.round(w / 1.38)
+  for (let i = 0; i <= count; i++) {
+    const z = w * (i / count - 0.5)
+    box(b, 'veneer', at(0.21, 0.08, z), 0.24, 3.19, 0.068, angle, 'detail')
+    pin(b, 'veneer', at(0.331, 0.106, z), at(0.331, 3.231, z), 0.043)
+    for (const y of [0.17, 3.16])
+      plate(b, 'brass', at(0.324, y, z), 0.117, 0.082, 0.129, angle, false)
+    if (i === count || b.group) continue
+    // The index-card drawers are grouped below the tomes.
+    for (let j = 0; j < 3; j++) {
+      const u = z + w * (j + 0.5) / count / 3
+      plate(b, 'veneer', at(0.239, 0.118, u), 0.146, 0.171, w / count / 3 - 0.028, angle, false)
+      plate(b, 'brass', at(0.321, 0.147, u), 0.027, 0.077, 0.139, angle, false)
+      plate(b, 'cream', at(0.336, 0.155, u), 0.006, 0.037, 0.11, angle, false)
+    }
+  }
+}
+
+function arcade(b, p, k, index) {
+  const line = hex(p, eye - 0.27)
+  for (let i = 0; i < 6; i++) {
+    const v = line[i],
+      q = line[i + 1]
+    const anchor = lift(v, -0.31)
+    const arch = sample(16, (t) => lift(lerp(v, q, t), 2.51 + 1.47 * Math.sqrt(4 * t * (1 - t))))
+    tube(b, 'veneer', arch, 0.141, 9)
+    tube(
+      b,
+      'brass',
+      arch.map((pt) => lift(pt, -0.139)),
+      0.031,
+      7,
+    )
+    beam(b, 'brass', lift(v, -0.241), lift(q, -0.241), 0.092, 0.071, false)
+    pin(b, 'veneer', anchor, lift(v, 4.21), 0.087, true)
+    beam(b, 'veneer', anchor, polar(p, i * turn - turn / 2, eye + 0.09, -0.16), 0.24, 0.22)
+    for (const y of [0.27, 0.93, 2.44, 2.56, 3.91]) collar(b, 'brass', lift(v, y), [0, 1, 0], 0.124, 0.086)
+    const angle = i * turn - turn / 2
+    beam(b, 'veneer', lift(v, 3.88), polar(p, angle, R, 3.88), 0.29, 0.36)
+    const near = lift(v, 3.19)
+    beam(b, 'veneer', near, polar(p, angle, eye + 0.8, 3.86), 0.138, 0.14)
+    for (let j = 1; j < 16; j += 2) pin(b, 'brass', arch[j], lift(lerp(v, q, j / 16), 4.15), 0.027)
+    if ((i + index + k) % 3) continue
+    globe(b, 'brass', lift(v, 2.91), 0.41, 0.46, 0.41)
+    plate(b, 'signal', polar(v, angle, 0.211, 2.91), 0.041, 0.129, 0.141, angle, false)
+  }
+}
+
+// The windows of the lanterns look into a much larger archive. Derive
+// the axis of each narrow book tower from the triangle between three
+// wells. Even the bulge of a reading bay clears it on a Small plan.
+function repositories(b, wells, pitch, depth, spacing) {
+  const r = b.random('unissued volumes')
+  function shaft(c, radius, remote) {
+    const sides = hex(c, radius)
+    const lo = -6 * pitch,
+      hi = (depth + 4) * pitch
+    for (let j = 0; j < 6; j++) {
+      const p = sides[j],
+        q = sides[j + 1]
+      b.quad('bindings', lift(p, lo), lift(q, lo), lift(q, hi), lift(p, hi), 'detail')
+      beam(b, 'veneer', lift(p, lo), lift(p, hi), 0.38, 0.42, false)
+      for (let k = -5; k < depth + 4; k++) {
+        const y = k * pitch + 1.62
+        beam(b, 'veneer', lift(p, y), lift(q, y), 0.66, 0.52, false)
+        if (r.chance(remote ? 0.19 : 0.53)) {
+          const base = lift(lerp(p, q, 0.5), y)
+          const a = j * turn
+          plate(b, 'brass', polar(base, a, 0.33), 0.22, 0.38, 0.67, a, false)
+          plate(b, 'bulb', polar(base, a, 0.454), 0.07, 0.19, 0.43, a, false)
+          if (!remote && k % 3 === j % 3 && k >= -1 && k < depth)
+            b.lamp(polar(base, a, 0.65), 0xf9ae66, 12, 6.8, { cue: 'index' })
+        }
+      }
+    }
+  }
+  for (let i = 0; i < 6; i++) {
+    const p = wells[i],
+      q = wells[(i + 1) % 6]
+    const bisector = add(p, q)
+    for (const t of [1 / 3, 2 / 3]) shaft(lerp([0, 0, 0], bisector, t), 1.94, false)
+    for (let j = 0; j < 4; j++) shaft(polar([0, 0, 0], (i + j * 0.25) * turn, spacing * 2.48), 6.91, true)
+  }
+}
+
+// Below the accessible stack the same six-sided galleries recede into a
+// dark shaft, beyond the rails. Link the reading lights to the spindle.
+function deepStack(b, c, pitch) {
+  const chain = (y) => lift(c, y)
+  for (let k = -1; k >= -6; k--) {
+    const p = chain(pitch * k)
+    const inside = hex(p, eye),
+      outside = hex(p, R)
+    for (let i = 0; i < 6; i++) {
+      const a = inside[i],
+        q = inside[i + 1]
+      const v = outside[i],
+        u = outside[i + 1]
+      b.quad('wood', a, q, u, v, 'detail')
+      b.quad('bindings', v, u, lift(u, pitch), lift(v, pitch), 'detail')
+      beam(b, 'veneer', a, q, 0.27, 0.39, false)
+      rod(b, 'brass', lift(a, 1), lift(q, 1), 0.039, false)
+      pin(b, 'veneer', a, lift(a, pitch), 0.139)
+      for (let j = 1; j < 6; j++) {
+        const foot = lerp(a, q, j / 6)
+        pin(b, 'brass', foot, lift(foot, 1), 0.024)
+      }
+    }
+    collar(b, 'brass', chain(pitch * k + 2.14), [0, 1, 0], 0.35, 0.113)
+    globe(b, 'bulb', chain(pitch * k + 1.83), 0.389, 0.62, 0.389)
+    if (k >= -3) b.lamp(chain(pitch * k + 1.81), 0xffb677, 21 + 4 * k, 7.8, { cue: 'index' })
+  }
+  column(b, 'black', chain(-6 * pitch - 0.11), R, 0.11, 6, 'detail')
 }
 
 function stacks(b, v, r) {
@@ -70,6 +222,7 @@ function stacks(b, v, r) {
     'detail',
   )
   railing(b, 'brass', inner, 1.02, 0.036, 0.49)
+  arcade(b, p, v.k, v.index)
   for (let i = 0; i < 6; i++) {
     const a = i * turn,
       at = local(polar(p, a, wallR - 0.16), a + Math.PI)
@@ -168,6 +321,17 @@ function bridge(b, p, q, design) {
   const pairs = line.map((_, i) => [at(i, 0, width(i, -1)), at(i, 0, width(i, 1))])
   strip(b, type === 'cage' ? 'iron' : 'wood', pairs, 'floor')
   const closed = type === 'cage' || type === 'stacks'
+  for (let i = 0; i <= 20; i += 4) {
+    const [u, v] = pairs[i]
+    beam(b, 'veneer', lift(u, -0.16), lift(v, -0.16), 0.214, 0.249)
+    if (!closed) continue
+    for (const p of [u, v]) {
+      plate(b, 'veneer', lift(p, 1.53), 0.162, 3.08, 0.167, h)
+      beam(b, 'veneer', lift(p, 2.47), lift(lerp(u, v, 0.5), 3.054), 0.118, 0.127)
+      plate(b, 'brass', lift(p, 2.45), 0.207, 0.086, 0.21, h, false)
+    }
+    beam(b, 'veneer', lift(u, 2.99), lift(v, 2.99), 0.199, 0.19)
+  }
   if (closed || type === 'reading')
     strip(
       b,
@@ -271,8 +435,9 @@ function bridge(b, p, q, design) {
 export function babel(b) {
   const r = b.random('shelf marks')
   const pitch = 4.37,
-    spacing = r.range(24.39, 26.21)
-  const depth = 5 + Number(r.chance(0.43) || b.data.level > 3)
+    spacing = r.range(24.39, 26.21) + (b.sizeStep < 0 ? -2.68 : b.sizeStep * 5.8)
+  const usual = 5 + Number(r.chance(0.43) || b.data.level > 3)
+  const depth = b.plan?.levels ?? usual
   const wells = Array.from({ length: 6 }, (_, i) => polar([0, 0, 0], turn * i, spacing))
   const map = [[0, 0, 0], ...wells, ...wells.map((p, i) => add(p, wells[(i + 1) % 6]))]
   const slots = Array.from({ length: depth }, (_, k) =>
@@ -286,6 +451,7 @@ export function babel(b) {
     climate: {
       sky: 0x1c1511,
       fog: 0x38251c,
+      mist: [-7.4, 0.043, 0.173],
       density: 0.049,
       ambient: 0xf7c996,
       bounce: 0xb8835d,
@@ -293,6 +459,7 @@ export function babel(b) {
     },
     cycle: { initial: 0, period: 57, travel: 5.1, warning: 6, names: ['Red index', 'Black index'] },
   })
+  repositories(b, wells, pitch, depth, spacing)
   const design = b.random('folio crossings')
   function link(a, c, gated = false, reverse = false) {
     const k = (Math.round(angle(a.p, c.p) / turn) + 6) % 6
@@ -312,7 +479,7 @@ export function babel(b) {
     for (const j of spine) link(slots[k][j + 1], slots[k + 1][7 + j])
   }
   for (const [k, level] of slots.entries()) {
-    b.storey(colors[k], k * pitch)
+    b.storey(colors[k] ?? 'Index ' + (k + 1), k * pitch)
     const closed = r.int(0, 5)
     const keys = r.shuffle([0, 1, 2, 3, 4, 5])
     for (let i = 0; i < 6; i++) {
@@ -363,10 +530,18 @@ export function babel(b) {
   for (const [j, c] of map.entries()) {
     const p = lift(c, -4.11)
     if (j % 3 === 0 || j === startIndex) b.effect('loosePaper', p, { height: pitch * depth + 4 })
-    column(b, 'black', p, R, 0.11, 6, 'detail')
-    tube(b, 'iron', [p, lift(c, pitch * depth)], 0.027, 7)
+    deepStack(b, c, pitch)
+    pin(b, 'iron', lift(c, -6 * pitch), lift(c, pitch * depth), 0.053)
     for (let m = 0; m < depth; m++) {
       const light = lift(c, m * pitch + 1.76)
+      for (const y of [-0.072, 0.51])
+        collar(b, 'brass', lift(light, y), [0, 1, 0], 0.359, 0.162)
+      for (let j = 0; j < 6; j++) {
+        const a = turn * j
+        const root = polar(light, a, 0.31, -0.06)
+        pin(b, 'brass', root, lift(root, 0.58), 0.026)
+        pin(b, 'brass', lift(root, 0.57), lift(light, 1.15), 0.027)
+      }
       b.lamp(lift(light, 0.19), m % 2 ? 0xeec597 : 0xffdb9c, 28, 10, { cue: 'index', size: 0.18 }, () =>
         column(b, 'bulb', light, 0.17, 0.43, 9, 'detail'),
       )

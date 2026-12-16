@@ -1,8 +1,8 @@
-import { MINIMAP_SIZE } from './Minimap.js'
+import { MINIMAP_SIZE } from './hud.js'
 
 // ANIME + LIMINAL design language: the eerie warmth of empty backrooms drawn
 // like a 90s anime background. Every component reads from the design tokens on
-// #ui; the Minimap canvas mirrors them in ./Minimap.js (canvas can't read CSS
+// #ui; the Minimap canvas mirrors them in ./hud.js (canvas can't read CSS
 // custom properties per-frame).
 export const UI_CSS = `
 #ui, #ui * { box-sizing:border-box; }
@@ -308,14 +308,30 @@ export const UI_CSS = `
   letter-spacing:.045em; color:var(--gold); }
 #p-title .spatial-tools { grid-column:1/-1; display:flex; align-items:center;
   flex-wrap:wrap; gap:4px 14px; margin-top:4px; }
-#p-title .spatial-tools label { display:flex; align-items:center; color:var(--paper-dim);
-  gap:6px; font-size:10px; letter-spacing:.18em; }
-#p-title .spatial-tools select { width:auto; max-width:9em; padding:5px 3px; font-size:12px;
+#p-title .plan-fields { width:100%; display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,.5fr) minmax(0,.4fr); gap:16px; }
+#p-title .plan-area { width:100%; color:#e2d8ba; font-size:11px;
+  letter-spacing:.03em; line-height:1.45; font-variant-numeric:tabular-nums; }
+#p-title .plan-area.infinite { color:var(--gold); }
+#p-title .spatial-tools label { display:grid; min-width:0; color:var(--gold-dim);
+  gap:2px; font-size:10px; letter-spacing:.25em; }
+#p-title .spatial-tools select { width:100%; padding:5px 2px; font-size:13px; text-align:left; letter-spacing:.12em;
   font-variant-numeric:tabular-nums; cursor:pointer; color:var(--paper); }
 #p-title .spatial-tools button { margin:0; padding:5px 0; background:none; border:none;
   color:var(--gold); font:inherit; font-size:11px; letter-spacing:.16em; cursor:pointer; }
 #p-title .spatial-tools button:hover { color:var(--paper); }
 #p-title .spatial-tools button:disabled { opacity:.42; cursor:wait; }
+@media (max-height:770px) {
+  #p-title .title-main:has(.spatial-tools) .tagline { display:none; }
+  #p-title .title-main:has(.spatial-tools) .mi:not(.primary) { padding-block:7px; }
+  #p-title .title-main:has(.spatial-tools) .world { padding-block:3px; margin-block:1px 3px; }
+}
+@media (max-height:465px) {
+  #p-title .title-main:has(.spatial-tools) .menu { gap:1px; }
+  #p-title .title-main:has(.spatial-tools) .mi { padding-block:6px; }
+  #p-title .title-main:has(.spatial-tools) .world-note { font-size:11px; line-height:1.3; }
+  #p-title .spatial-tools { gap:3px 11px; }
+  #p-title .plan-fields { gap:9px; }
+}
 
 /* vertical kanji running down the right edge, anime title-card style */
 #p-title .jp-vert { position:absolute; top:50%; right:clamp(16px,4.5vw,72px);
@@ -415,6 +431,21 @@ export const UI_CSS = `
   #p-title .menu { width:min(380px,48vw); }
   #p-title .mi { padding:10px 14px; }
   #p-title .mi.primary { padding:12px 16px; }
+}
+@media (min-width:560px) and (max-width:790px) and (max-height:520px) {
+  /* Reserve the width needed by Extra Large, both counts and their arrows. */
+  #p-title .title-main:has(.spatial-tools) { gap:4vw; }
+  #p-title .title-main:has(.spatial-tools) .kicker { font-size:1.55vw; letter-spacing:.16em; }
+  #p-title .title-main:has(.spatial-tools) .kicker::after { display:none; }
+  #p-title .title-main:has(.spatial-tools) .logo { font-size:min(7vw,13vh); }
+  #p-title .menu:has(.spatial-tools) { flex:1 0 286px; max-width:380px; }
+  #p-title .world:has(.spatial-tools) { padding-inline:10px; gap:2px 10px; }
+  #p-title .plan-fields { gap:9px; }
+}
+@media (max-width:380px) {
+  #p-title .world:has(.spatial-tools) { padding-inline:5px; }
+  #p-title .plan-fields { gap:6px; grid-template-columns:minmax(0,1fr) 54px 42px; }
+  #p-title .spatial-tools select { letter-spacing:.04em; }
 }
 
 /* ── HUD ───────────────────────────────────────────────────────── */
@@ -525,10 +556,10 @@ export const UI_CSS = `
 #p-rotate .glyph { font-size:44px; animation:tc-rot 2.4s ease-in-out infinite; }
 @keyframes tc-rot { 0%,20% { transform:rotate(0); } 60%,100% { transform:rotate(90deg); } }
 
-#graphics-recovery { max-width:min(400px,90vw); border:1px solid #e8cf7a;
+:is(#graphics-recovery,#save-recovery) { max-width:min(400px,90vw); border:1px solid #e8cf7a;
   padding:24px; color:#f4e9c8; background:#17120a; font:16px/1.5 monospace; }
-#graphics-recovery::backdrop { background:#0a0805eb; }
-#graphics-recovery button { padding:12px; color:#17120a; background:#e8cf7a; }
+:is(#graphics-recovery,#save-recovery)::backdrop { background:#0a0805eb; }
+:is(#graphics-recovery,#save-recovery) button { padding:12px; color:#17120a; background:#e8cf7a; }
 #ui #p-pause { padding:max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
   max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
 #ui #p-pause .card { width:min(540px,100%); gap:14px; padding:22px; }
@@ -541,22 +572,7 @@ export const UI_CSS = `
 #ui .settings input[type=range] { min-width:0; }
 #ui .settings .reason { font-size:12px; line-height:1.5; color:#ddcfac;
   letter-spacing:.025em; margin:4px 0 8px; }
-#ui .settings .trace-help { margin:6px 0 4px; color:#ddcfac; text-align:left;
-  font-size:12px; line-height:1.55; letter-spacing:.02em; }
-#ui .settings [hidden], #ui [data-path-tracer-label] [hidden] { display:none; }
-#ui [data-path-tracer-label] { position:absolute; left:50%; bottom:max(24px,env(safe-area-inset-bottom));
-  transform:translateX(-50%); display:flex; flex-wrap:wrap; align-items:center; justify-content:center;
-  width:max-content; max-width:calc(100% - 32px); gap:5px 15px; padding:10px 16px;
-  background:var(--ink-90); border:1px solid var(--line); font-size:12px; line-height:1.45;
-  text-align:center; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
-#ui [data-path-tracer-label]:has(kbd[hidden]) { max-width:clamp(210px,42vw,440px); }
-#ui [data-path-tracer-label] strong { color:var(--gold); text-transform:uppercase; letter-spacing:.15em; }
-#ui [data-path-tracer-label] kbd { color:var(--mint); font:inherit; }
-#ui [data-path-tracer-label] progress { position:absolute; bottom:0; left:0; width:100%; height:2px;
-  accent-color:var(--gold); border:0; background:var(--line-weak); }
-#ui [data-path-tracer-label] progress::-webkit-progress-bar { background:var(--line-weak); }
-#ui [data-path-tracer-label] progress::-webkit-progress-value { background:var(--gold); }
-#ui:has([data-path-tracer-label] kbd:not([hidden])) #hud { visibility:hidden; }
+#save-recovery button { display:block; width:100%; margin-top:10px; cursor:pointer; }
 #ui .settings .effective { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; }
 #p-pause .pause-settings .settings { max-height:min(48dvh,460px); overflow:auto; overscroll-behavior:contain;
   padding:0 10px 10px; scrollbar-color:var(--gold) var(--ink); }

@@ -84,6 +84,58 @@ function sampleLight() {
   }
 }
 
+// Compare the GPU depth tile, including all seams, against a full scene
+// traversal at the same point in the stroke. This runs outside timed loops.
+function checkFaces() {
+  const { renderer, view, space } = window.__game
+  const { lamps, scene } = view
+  const { casters, size } = lamps
+  const gl = renderer.getContext()
+  const initial = space.amount
+  const previous = renderer.getRenderTarget()
+  const old = scene.overrideMaterial
+  const type = view.finish.hdr ? gl.FLOAT : gl.UNSIGNED_BYTE
+  const Channel = view.finish.hdr ? Float32Array : Uint8Array
+  const pixels = size * size * 6
+  const a = new Channel(pixels * 4), b = new Channel(pixels * 4)
+  let different = 0, occupied = 0
+  try {
+    for (const phase of [0, 0.5, 1]) {
+      space.set(phase)
+      view.draw(3.4)
+      casters.update(scene)
+      const active = lamps.ranked.slice(0, lamps.liveCount)
+      const lamp = (phase === 0.5 && active.find(l => l.dynamic)) ||
+        (phase === 1 && active.find(l => l.area)) || active[0]
+      renderer.setClearColor(0xffffff, 1)
+      scene.overrideMaterial = lamps.depth
+      for (const target of [a, b]) {
+        lamps.casters = target === a ? null : casters
+        lamps.draw(renderer, scene, lamp, 0, phase === 1 && lamp.area ? 0.61 : 0)
+        gl.readPixels(0, 0, size * 6, size, gl.RGBA, type, target)
+        if (gl.getError() !== gl.NO_ERROR) throw Error('Could not read the cube shadow')
+      }
+      for (let i = 0; i < a.length; i += 4) {
+        if (a[i] < (view.finish.hdr ? 1 : 255)) occupied++
+        if (a[i] !== b[i] || a[i + 1] !== b[i + 1]) different++
+      }
+      scene.overrideMaterial = old
+      renderer.setRenderTarget(previous)
+      renderer.setClearColor(0, 0)
+      view.resetHistory()
+    }
+  } finally {
+    scene.overrideMaterial = old
+    renderer.setRenderTarget(previous)
+    renderer.setClearColor(0, 0)
+    lamps.casters = casters
+    space.set(initial)
+    view.resetHistory()
+    view.draw(2.2)
+  }
+  return { pixels: 3 * pixels, different, occupied }
+}
+
 export async function checkLightWorld(page, stats, check) {
   const s = (stats.lighting = await page.evaluate(sampleLight))
   const id = stats.id
@@ -101,6 +153,8 @@ export async function checkLightWorld(page, stats, check) {
   check(s.settled.redrawn === 0, id + ' stationary frame reuses the local depths')
   if (id === 'poolrooms') check(s.first.planar > 0, id + ' reflected water view')
   if (id === 'funhouse') check(s.mirror, id + ' opposed mirrors')
+  const comparison = (s.shadows = await page.evaluate(checkFaces))
+  check(comparison.occupied > 0 && !comparison.different, id + ' matches full-scene shadow depth')
 }
 
 async function controls(looks) {
@@ -161,6 +215,10 @@ async function controls(looks) {
     }
   }
   await e.preview('poolrooms', '0', 1)
+  // The preceding map can carry its floor count into this preview. The
+  // central spawn on a three-storey plan may be over a completely dry
+  // aqueduct. Meter the same poolside view across all quality tiers.
+  if (e.space.data.entrance) e.player.place(e.space.data.entrance)
   const tiers = []
   for (const name of ['low', 'medium', 'high', 'ultra', 'cinematic']) {
     settings('preset', name)

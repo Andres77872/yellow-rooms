@@ -4,6 +4,7 @@ import {
   column,
   deck,
   lift,
+  lerp,
   local,
   mix,
   polar,
@@ -15,11 +16,122 @@ import {
 } from '../shape.js'
 import { stairs } from '../stairs.js'
 import { model, switchbox, threshold } from '../kit.js'
+import { beam, collar, globe, pin, plate } from '../stock.js'
+import { loom } from './latticeSteel.js'
 
 const o = [0, 0, 0],
   stage = 1.44
 const house = (a, r, y) => polar(o, a - Math.PI / 2, r, y)
 const turn = Math.PI * 0.5
+
+// Three tiers of empty boxes. The front half of each loge projects into
+// the house. The curtains, chair backs and lamp all face the auditorium.
+function loge(b, p, a, side) {
+  const yaw = a + (side > 0 ? Math.PI : 0)
+  const at = local(p, yaw)
+  const curve = sample(24, (t) => {
+    const x = 2.14 * Math.sin(t * Math.PI)
+    const z = 2.14 * Math.cos(t * Math.PI)
+    return at(x, 0.84, z)
+  })
+  for (const dy of [0.048, 2.56]) {
+    const row = curve.map((q) => lift(q, dy))
+    tube(b, 'brass', row, 0.091, 8)
+    if (dy < 1) continue
+    const crown = at(0, 2.56 + 0.81, 0)
+    for (let j = 1; j < row.length; j++) b.tri('veneer', crown, row[j - 1], row[j], 'detail')
+  }
+  strip(
+    b,
+    'curtain',
+    curve.map((v, j) => {
+      const pleat = 0.047 * Math.cos(j * Math.PI)
+      const end = lerp(v, at(0, 0.84, 0), pleat)
+      return [lift(v, 2.57), lift(end, 1.97 + 0.37 * Math.abs(Math.cos((j * Math.PI) / 8)))]
+    }),
+    'detail',
+  )
+  for (let j = 1; j < 24; j++) {
+    const q = curve[j]
+    if (j % 8 === 0) {
+      pin(b, 'brass', q, lift(q, 2.61), 0.061)
+      for (const y of [0.61, 1.98]) collar(b, 'brass', lift(q, y), [0, 1, 0], 0.131, 0.118)
+    } else {
+      const t = (j * Math.PI) / 24
+      globe(b, 'brass', at(2.237 * Math.sin(t), 0.421, 2.237 * Math.cos(t)), 0.086, 0.28, 0.082)
+    }
+  }
+  for (const s of [-1, 1]) {
+    const seat = at(0.73, 0.832, 0.544 * s)
+    b.prop('props/auditorium-seat-up', seat, yaw - turn, [0.82, 1.154, 0.66])
+    const base = at(0.24, 0.91, s * 2.034)
+    pin(b, 'brass', base, lift(base, 2.47), 0.088)
+    for (let j = 0; j < 6; j++)
+      pin(
+        b,
+        'curtain',
+        at(0.114 + j * 0.047, 0.89, s * (2.02 - j * 0.062)),
+        at(0.177 + j * 0.091, 3.29, s * (2.02 - j * 0.083)),
+        0.084,
+      )
+  }
+}
+
+function proscenium(b) {
+  for (const s of [-1, 1]) {
+    const x = 8.71 * s
+    for (let j = -2; j <= 2; j++) {
+      const foot = [x + 0.134 * j, stage, -6.54]
+      pin(b, j % 2 ? 'brass' : 'veneer', foot, lift(foot, 10.49), 0.093)
+    }
+    for (const dy of [0.31, 0.62, 8.79, 9.31, 9.52, 10.42])
+      collar(b, 'brass', [x, stage + dy, -6.31], [0, 1, 0], 0.427, 0.179)
+  }
+  const joint = (t, y) => [mix(-8.71, 8.71, t), stage + y, -6.49]
+  const swag = sample(144, (t) => {
+    const h = 8.41 + 1.12 * Math.cos(t * Math.PI * 5) ** 2
+    const fold = 0.139 + 0.111 * Math.cos(t * TAU * 56)
+    return [add(joint(t, h), [0, 0, -fold]), joint(t, 10.39)]
+  })
+  strip(b, 'curtain', swag, 'detail')
+  tube(
+    b,
+    'brass',
+    swag.map((pair) => pair[0]),
+    0.054,
+    8,
+  )
+  for (let j = 0; j < 6; j++) {
+    const p = swag[Math.round((j / 5) * 144)][0]
+    pin(b, 'brass', lift(p, -0.55), p, 0.041)
+    globe(b, 'brass', lift(p, -0.61), 0.28, 0.49, 0.27)
+  }
+  for (const y of [10.39, 10.98]) beam(b, 'brass', joint(0, y), joint(1, y), 0.48, 0.135)
+  beam(b, 'veneer', joint(0, 10.67), joint(1, 10.67), 0.36, 0.59)
+  for (let j = 0; j < 45; j++)
+    globe(b, 'brass', add(joint((j + 0.5) / 45, 10.69), [0, 0, -0.193]), 0.22, 0.298, 0.15)
+}
+
+// A row of Fresnel housings. A second cord loops down to every yoke.
+function lightingBar(b, x, y, z, width, n) {
+  const edge = (t, dy = 0) => [x + width * (t - 0.5), y + dy, z]
+  for (const dy of [0, 0.38]) pin(b, 'steel', edge(0, dy), edge(1, dy), 0.069)
+  for (let i = 0; i <= n; i++) {
+    const socket = edge(i / n)
+    if (i % 4 === 0 || i === n) pin(b, 'steel', socket, [socket[0], 18, z], 0.042)
+    if (i === n) break
+    beam(b, 'steel', socket, edge((i + 1) / n, 0.38), 0.074, 0.071, false)
+    const q = edge((i + 0.5) / n)
+    const at = local(q, 0)
+    const c = at(0, -0.441, 0)
+    for (const s of [-1, 1]) pin(b, 'trim', at(s * 0.209, 0, 0), at(s * 0.209, -0.504, 0), 0.031)
+    pin(b, 'trim', at(-0.247, -0.443, 0), at(0.247, -0.443, 0), 0.067)
+    const lens = at(0, -0.719, 0.185)
+    pin(b, 'black', at(0, -0.213, -0.16), lens, 0.204, true)
+    pin(b, i % 4 ? 'glass' : 'bulb', lens, at(0, -0.74, 0.199), 0.163)
+    loom(b, at(-0.31, 0.011, -0.031), c, 0.27, 0.023, false)
+  }
+}
 
 function curtain(b, p, w, h, heading) {
   const at = local(p, heading)
@@ -37,7 +149,65 @@ function curtain(b, p, w, h, heading) {
   )
 }
 
+// The audience sees one sitting room on the revolve. Backstage, six more
+// copies of its wall are waiting on fly lines, all with the same painting.
+function backcloth(b) {
+  for (const y of [0.15, 6.73, 11.39, 15.78]) plate(b, 'iron', [0, stage + y, 14.61], 25.11, 0.21, 0.49)
+  for (let i = 0; i < 6; i++) {
+    const x = (i - 2.5) * 4.08
+    const height = stage + [1.14, 0.39, 0.62, 0.39, 1.14, 0.39][i]
+    const at = (u, y, z = 0) => [x + u, height + y, 14.29 - z]
+    const peak = 4.69
+    plate(b, 'veneer', at(0, peak / 2), 3.94, peak, 0.14)
+    plate(b, 'plaster', at(0, 2.79, 0.093), 3.66, 3.31, 0.071)
+    for (const h of [0.12, 1.07, 3.59, 4.48]) plate(b, 'wood', at(0, h, 0.127), 4.01, 0.103, 0.133)
+    for (const s of [-1, 1]) {
+      const top = at(s * 1.53, peak)
+      pin(b, 'iron', top, [top[0], 18, top[2]], 0.033)
+      pin(b, 'brass', lift(top, -0.15), lift(top, 0.14), 0.074)
+      plate(b, 'wood', at(s * 1.85, peak / 2, 0.139), 0.11, peak, 0.16)
+      for (let k = 0; k < 3; k++) plate(b, 'wood', at(s * (k + 0.5) * 0.599, 0.55, 0.086), 0.082, 0.85, 0.099)
+    }
+    plate(b, 'brass', at(0, 2.41, 0.171), 2.17, 1.48, 0.109)
+    b.quad(
+      'landscape',
+      at(-1, 1.74, 0.23),
+      at(1, 1.74, 0.23),
+      at(1, 3.08, 0.23),
+      at(-1, 3.08, 0.23),
+      'detail',
+      [
+        [0, 0],
+        [1, 0],
+        [1, 1],
+        [0, 1],
+      ],
+    )
+    const socket = at(0, 3.63, 0.49)
+    pin(b, 'brass', at(0, 3.63), socket, 0.046)
+    plate(b, 'brass', socket, 1.32, 0.15, 0.22)
+    b.lamp(
+      lift(socket, -0.23),
+      i === 2 ? 0xa7bbf7 : 0xffc88a,
+      8.2,
+      6.14,
+      { down: 0.77, span: 1.07, cue: 'aisle', size: 0.097 },
+      () => box(b, 'bulb', lift(socket, -0.103), 1.19, 0.04, 0.11, 0, 'detail'),
+    )
+  }
+  for (const s of [-1, 1]) {
+    const anchor = [s * 5.54, 7.77, 7.77]
+    pin(b, 'iron', anchor, [anchor[0], 13.16, anchor[2]], 0.025)
+    collar(b, 'black', anchor, [0, 1, 0], 0.27, 0.18)
+    b.lamp(lift(anchor, -0.29), s > 0 ? 0xffb875 : 0xa4b8e0, 64, 12.3, { down: 0.79, size: 0.26 }, () =>
+      column(b, 'bulb', lift(anchor, -0.21), 0.16, 0.13, 12, 'detail'),
+    )
+  }
+}
+
 function stagecraft(b) {
+  proscenium(b)
+  for (const z of [-3.48, 2.97, 7.77]) lightingBar(b, 0, 13.16, z, 18.63, 17)
   const rim = sample(72, (t) => [polar(o, t * TAU, 5.04, stage), polar(o, t * TAU, 8.74, stage)])
   strip(b, 'wood', rim, 'floor')
   strip(
@@ -51,6 +221,15 @@ function stagecraft(b) {
     for (const s of [-1, 1]) {
       box(b, 'veneer', [s * 2.61, stage + 0.01, 2.15], 3.62, 3.89, 0.18)
       box(b, 'plaster', [s * 2.61, stage + 0.01, 2.02], 3.42, 3.77, 0.09, 0, 'detail')
+      const x = s * 2.61
+      for (const h of [0.129, 0.921, 3.639])
+        plate(b, 'veneer', [x, stage + h, 1.947], 3.42, 0.082, 0.081)
+      for (let j = -2; j <= 2; j++)
+        plate(b, 'veneer', [x + j * 0.79, stage + 0.515, 1.955], 0.076, 0.78, 0.065)
+      plate(b, 'brass', [x, stage + 2.212, 1.943], 1.784, 1.301, 0.089)
+      const pic = (u, h) => [x + u, stage + h, 1.892]
+      b.quad('landscape', pic(-0.821, 1.635), pic(0.821, 1.635), pic(0.821, 2.789), pic(-0.821, 2.789), 'detail',
+        [[0, 0], [1, 0], [1, 1], [0, 1]])
       for (let i = 0; i < 4; i++)
         box(b, 'wood', [s * (1.16 + 0.96 * i), stage + 0.01, 2.29], 0.063, 3.83, 0.078, 0, 'detail')
     }
@@ -82,6 +261,7 @@ function stagecraft(b) {
   }
   box(b, 'wood', [0, stage - 0.18, 10.59], 25.3, 0.18, 8.81, 0, 'floor')
   box(b, 'black', [0, stage, 14.92], 25, 17, 0.22)
+  backcloth(b)
   for (const side of [-1, 1]) {
     const p = [side * 10.74, stage + 0.18, 10.82]
     box(b, 'iron', p, 0.23, 0.45, 0.14, 0, 'detail')
@@ -130,6 +310,10 @@ function auditorium(b, r, n, arc) {
       for (let k = 0; k < count; k++) {
         const a = (s * (3.21 + k * 3.48)) / d
         model(b, 'theater/seat_row', house(a, d, y - 0.05), a, 3.48, 1.19, 0.81)
+        for (let j = -2; j <= 2; j++) {
+          const seat = local(house(a, d, y), a)
+          plate(b, 'brass', seat(0.683 * j, 0.932, -0.279), 0.106, 0.053, 0.012, a, false)
+        }
       }
       if (i % 3 === 0) {
         const p = house((s * 1.4) / d, d, y)
@@ -150,6 +334,7 @@ function auditorium(b, r, n, arc) {
       for (let d = 15; d < run; d += 6.2) {
         const p = house(s * arc, d, Math.max(y, floorY(d + 2.32) + 2.53))
         column(b, 'veneer', p, 2.23, 0.83, 16, 'detail')
+        loge(b, p, s * arc, s)
         for (const h of [0.12, 0.78, 1.46])
           tube(
             b,
@@ -174,6 +359,8 @@ function auditorium(b, r, n, arc) {
     }
   }
   const end = run + 3.39
+  lightingBar(b, 0, 15.61, -15, 17.9, 14)
+  lightingBar(b, 0, 16.04, -run + 1.13, 19.12, 15)
   // Leave the rear open to the ticket lobby. Its doors are offset from the central aisle.
   box(b, 'black', [0, 18, -16], 88, 0.29, 76)
   for (const a of [0, arc * 0.76, -arc * 0.76]) {
@@ -202,6 +389,7 @@ function auditorium(b, r, n, arc) {
     column(b, 'fluoro', lift(follow, 0.082), 0.342, 0.041, 12, 'detail'),
   )
   b.effect('shaft', follow, { height: 12.73, radius: 0.31, follow: true })
+  b.effect('vapour', [0, stage + 2.11, -6.04], { radius: 8.97, height: 2.56, density: 0.057 })
   company(b, b.random('call sheet'), end, n * incline, arc)
 }
 
@@ -213,12 +401,38 @@ function auditorium(b, r, n, arc) {
 function flyTower(b, width, pro, cross) {
   const z0 = 9.07
   const rigs = b.random('hanging stage')
+  const back = cross - 6.19
+  const span = 43.29 - back
+  const bottom = Math.min(b.data.drop - 4, -15 - 4.76 * Math.max(0, (b.plan?.levels ?? 5) - 5))
+  plate(b, 'black', [0, bottom, back + span / 2], width * 2 + 16, 0.54, span)
+  plate(b, 'black', [0, 18.67, 32.51], width * 2 + 16, 0.33, 21.2)
   for (const s of [-1, 1]) {
     const x = s * width
     const outside = s * (width + 6.92)
     const layer = (z, y = 0) => [outside, y, z]
+    plate(b, 'concrete', [outside + s * 0.63, (20 + bottom) / 2, back + span / 2],
+      0.42, 20 - bottom, span)
     for (let z = cross - 5.86; z <= 42; z += 6.17) {
-      box(b, 'veneer', layer(z, -4.9), 0.76, 24.9, 0.32, 0, 'detail')
+      box(b, 'veneer', layer(z, bottom), 0.76, 20 - bottom, 0.32, 0, 'detail')
+      const x0 = outside - s * 0.91
+      for (const y of [-4.01, 2.37, 13.94]) {
+        plate(b, 'iron', [x0, y, z + 3.08], 1.91, 0.26, 6.19)
+        beam(b, 'trim', layer(z, y - 2.14), [x0 - s * 0.74, y, z], 0.163, 0.16)
+        for (let k = 0; k < 4; k++) {
+          const p = [x0 - s * 0.841, y, z + k * 1.543]
+          pin(b, 'steel', p, lift(p, 1.19), 0.061)
+          for (const dy of [0.51, 1.17])
+            pin(b, 'steel', lift(p, dy), add(p, [0, dy, 1.543]), 0.039)
+        }
+      }
+      for (let i = 0; i < 8; i++) {
+        const u = [outside - s * 0.46, bottom, z + i * 0.157]
+        pin(b, 'root', u, [u[0], 18.63, u[2]], 0.054)
+      }
+      const socket = [x0 - s * 0.55, 2.17, z + 2.94]
+      b.lamp(lift(socket, -0.19), z < 17 ? 0xc29063 : 0x7295cc, 29, 12,
+        { down: 0.55, span: 1.51, heading: turn, size: 0.12 },
+        () => box(b, 'bulb', socket, 0.23, 0.081, 1.51, 0, 'detail'))
       for (let j = 0; j < 3; j++) {
         const y = j * 5.32
         tube(b, 'iron', [layer(z, y), layer(z + 5.96, y + 5.3)], 0.091, 6)
@@ -332,9 +546,10 @@ function company(b, r, end, foyer, arc) {
   const truss = Math.max(r.range(23.2, 25.63), Math.sin(arc) * (end + 0.52) + 4.31),
     hall = end + 15.86
   b.storey('Scene dock', cellar)
-  b.storey('Orchestra', 0)
+  const levels = b.plan?.levels ?? 5
+  if (levels > 4) b.storey('Orchestra', 0)
   b.storey('Stage', stage)
-  b.storey('Foyer', foyer)
+  if (levels > 3) b.storey('Foyer', foyer)
   b.storey('Fly loft', pro)
   const slab = (p, x, d, mat = 'brocade') => box(b, mat, lift(p, -0.195), x, 0.195, d, 0, 'floor')
   const pipe = (p, q) => railing(b, 'brass', [p, q], 1.04, 0.034, 1.61)
@@ -414,6 +629,12 @@ function company(b, r, end, foyer, arc) {
     lip.map((q) => [q, lift(q, -1.23)]),
   )
   railing(b, 'brass', lip, 1.03, 0.037, 1.17)
+  for (const h of [-1.171, -0.714, -0.151])
+    tube(b, 'brass', lip.map(v => lift(v, h)), 0.071, 8)
+  for (let j = 1; j < lip.length; j++) {
+    const v = lerp(lip[j - 1], lip[j], 0.5)
+    globe(b, j % 3 === 0 ? 'bulb' : 'brass', lift(v, -0.453), 0.138, 0.259, 0.138)
+  }
   slab([0, pro, z - 2.29], 2 * truss + 5.92, 4.23)
   for (let i = -7; i <= 7; i++) {
     if (i === 0 || Math.abs(i) === 5) continue
@@ -440,6 +661,14 @@ function company(b, r, end, foyer, arc) {
     slab([s * truss, pro, z + len * 0.5], 3.36, len + 1, 'mesh')
     for (const i of [-1, 1]) {
       const x = s * truss + 1.59 * i
+      plate(b, 'steel', [x, pro - 0.231, z + len / 2], 0.219, 0.384, len)
+      for (let j = 0; j < 12; j++) {
+        const c = z + (j + 0.5) * len / 12
+        if (Math.abs(c - cross) < 1.65) continue
+        pin(b, 'steel', [x, pro - 0.33, c], [x, 17.92, c], 0.072)
+        for (const y of [pro + 0.13, pro + 1.074, 17.69])
+          collar(b, 'brass', [x, y, c], [0, 1, 0], 0.116, 0.163)
+      }
       if (i === s) pipe([x, pro, z], [x, pro, 19.4])
       else {
         pipe([x, pro, z], [x, pro, cross - 1.12])
@@ -493,7 +722,40 @@ function company(b, r, end, foyer, arc) {
     stairs(b, top, bottom, 2.71, 'concrete', 'red')
     b.lamp([x, stage + 1.37, 13], 0xffbf6d, 14, 9)
   }
-  const depth = hall + r.range(12.16, 28.07)
+  const depth = hall + r.range(12.16, 28.07) - 5 * Math.max(0, 5 - levels)
+  const extra = Math.max(0, levels - 5)
+  b.data.drop = Math.min(b.data.drop, cellar - extra * 4.76 - 6)
+  for (let k = 0; k <= extra; k++) {
+    const y = cellar - k * 4.76
+    if (k) b.storey('Scenery store ' + k, y)
+    scenery(b, r, slab, truss, depth, y)
+    if (k % 2 === 0 && k === extra) {
+      box(b, 'iron', [0, y, 3.1 - depth], truss * 2 - 6, 4.04, 0.18)
+      threshold(b, [r.range(-9, 9), y, 3.73 - depth], turn, 'curtain')
+    } else {
+      for (const side of [-1, 1])
+        box(b, 'iron', [side * (truss - 2.89) * 0.5, y, 3.1 - depth], truss - 9.63, 4.04, 0.18)
+      if (k === extra) threshold(b, [r.range(-7, 7), y, 2.41], -turn, 'curtain')
+    }
+    if (k < extra) {
+      // Stairs at opposite ends of successive prop stores preserve the
+      // return walk through the dressing flats and the original dock.
+      const side = k % 2 ? 1 : -1
+      const z = k % 2 ? 2.84 : 3.02 - depth
+      const at = (x, v, d) => [x, y + v, z + side * d]
+      stairs(b, at(-1.57, 0, 0), at(-1.57, -2.38, 6.18), 2.62, 'concrete', 'red')
+      slab(at(0, -2.38, 7.94), 6.48, 3.56, 'concrete')
+      stairs(b, at(1.57, -2.38, 6.18), at(1.57, -4.76, 0), 2.62, 'concrete', 'red')
+      box(b, 'black', at(0, -4.95, 9.63), 6.51, 8.31, 0.24)
+      for (const j of [-1, 1]) box(b, 'black', at(j * 3.21, -4.95, 4.8), 0.16, 8.31, 9.68)
+      box(b, 'black', at(0, 3.32, 4.78), 6.53, 0.19, 9.68)
+      b.lamp(at(0, 0.77, 7.83), 0xffb56c, 25, 10)
+      b.sign(at(0, -0.68, 9.49), -turn * side, 2.61, 'SCENERY   ' + (k + 1), 'STAGE CREW', 'theatre')
+    }
+  }
+}
+
+function scenery(b, r, slab, truss, depth, cellar) {
   slab([0, cellar, 2.93 - depth * 0.5], truss * 2 - 5.89, depth, 'concrete')
   box(b, 'black', [0, cellar + 3.83, 2.86 - depth * 0.5], truss * 2 - 5.54, 0.16, depth)
   for (const s of [-1, 1])
@@ -501,6 +763,12 @@ function company(b, r, end, foyer, arc) {
   for (let i = 0; i < 9; i++) {
     const zz = -1.38 - ((depth - 11) * i) / 9
     const x = r.range(-9, 9)
+    for (const s of [-1, 1]) {
+      const u = s * (truss - 4.68)
+      plate(b, 'trim', [u, cellar + 3.711, zz - 1.136], 0.319, 0.221, 2.49)
+      pin(b, 'red', [u, cellar + 3.437, zz], [u, cellar + 3.97, zz], 0.071)
+      beam(b, 'steel', [u, cellar + 3.48, zz], [x, cellar + 3.48, zz], 0.26, 0.137)
+    }
     const span = truss - 3.13
     const gap = r.range(1.67, 3.01)
     for (const s of [-1, 1]) {
@@ -545,13 +813,11 @@ function company(b, r, end, foyer, arc) {
     }
     if (i % 2 === 0) b.mark('Scene ' + (i + 1), [x, cellar, zz])
   }
-  box(b, 'iron', [0, cellar, 3.1 - depth], truss * 2 - 6, 4.04, 0.18)
-  threshold(b, [r.range(-9, 9), cellar, 3.73 - depth], turn, 'curtain')
 }
 
 export function theater(b) {
   const r = b.random('proscenium'),
-    rows = r.int(12, 20)
+    rows = r.int(12, 20) + 3 * b.sizeStep
   Object.assign(b.data, {
     variant: rows + ' rows',
     surface: 'deck',

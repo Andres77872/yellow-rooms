@@ -1,9 +1,116 @@
-import { angle, box, column, dist, lerp, lift, local, tube, wall } from '../shape.js'
+import { angle, box, column, dist, lerp, lift, local, polar, tube, wall } from '../shape.js'
 import { model, switchbox, threshold } from '../kit.js'
+import { beam, collar, pin, plate } from '../stock.js'
+import { interiorWindow } from './glazing.js'
 
 import { fabric } from '../fabric.js'
 import { stairs } from '../stairs.js'
 import { slab } from '../slab.js'
+
+// A suspended queue display. Both sides of every bay call the same
+// ticket when the records wall retracts. The take-a-number machines
+// have long since been removed from the carpet.
+function waitingRoom(b, at, a, h) {
+  for (const s of [-1, 1]) {
+    const x = 1.88 * s
+    for (const y of [h - 0.196, h - 0.362]) plate(b, 'cream', at(x, y, 0), 0.527, 0.179, 3.14, a)
+    plate(b, 'veneer', at(x, h - 0.46, 0), 0.57, 0.041, 3.09, a)
+    for (const t of [-1, 1]) {
+      const z = t * 1.51
+      plate(b, 'skirt', at(x, 0.919, z), 0.853, 0.068, 0.817, a, false)
+      for (const u of [-1, 1])
+        plate(b, 'cream', at(x - s * 0.416, h * 0.5, z + u * 0.343), 0.038, h, 0.047, a, false)
+      beam(b, 'trim', at(x, h - 0.063, z), at(x * 0.29, h - 0.063, z), 0.103, 0.126)
+      pin(b, 'trim', at(x * 0.29, h - 0.063, z), at(x * 0.29, 2.411, z), 0.021)
+    }
+    for (const t of [-1, 1]) {
+      const atZ = s * 1.51
+      const z = atZ + t * 0.091
+      b.effect('sign', at(0, 2.276, z), {
+        heading: a + (t * Math.PI) / 2,
+        width: 1.41,
+        messages: [
+          { name: 'PLEASE WAIT', sub: 'CLAIMS   /   WINDOW 03', style: 'service' },
+          { name: 'NOW SERVING', sub: 'TICKET   03', style: 'theatre' },
+          { name: '03', sub: '', style: 'theatre' },
+        ],
+      })
+    }
+    const q = at(0, 2.276, s * 1.51)
+    plate(b, 'veneer', q, 1.58, 0.487, 0.156, a)
+    for (const i of [-1, 1]) collar(b, 'trim', at(i * 0.55, 2.517, s * 1.51), [0, 1, 0], 0.059, 0.061)
+  }
+}
+
+// One floor has been sublet. The same light is still burning several
+// offices back, even when the records wall closes over the passage.
+function clerks(b, a, c, h, thickness, heading) {
+  const mid = polar(lerp(a, c, 0.5), heading, thickness / 2)
+  const at = local(mid, heading)
+  const r = b.random('unclaimed ' + mid)
+  const w = Math.min(6.82, dist(a, c) - 1.57)
+  interiorWindow(b, mid, heading, w, false, r.pick([0, 0, 1, 2]))
+  plate(b, 'veneer', at(0.108, 0.921, 0), 0.254, 0.07, w + 0.24, heading)
+  for (let j = -1; j <= 1; j++) {
+    const z = j * w * 0.41
+    plate(b, 'skirt', at(0.044, 0.53, z), 0.097, 0.84, 0.081, heading)
+    plate(b, 'skirt', at(0.093, 0.85, z), 0.196, 0.09, 0.081, heading, false)
+  }
+  const forms = r.int(3, 8)
+  for (let i = 0; i < forms; i++) {
+    const z = r.range(-0.34, 0.34) * w
+    plate(
+      b,
+      'cream',
+      at(0.107, 0.958 + i * 0.0006, z),
+      0.205,
+      0.004,
+      0.293,
+      heading + r.range(-0.21, 0.21),
+      false,
+    )
+  }
+  const sign = w * 0.5 - 0.91
+  plate(b, 'skirt', at(0.061, 2.17, sign), 0.131, 0.292, 1.01, heading, false)
+  b.sign(at(0.131, 2.17, sign), heading, 0.96, 'CLAIMS', 'WINDOW 03', 'blue')
+  plate(b, 'trim', at(0.052, (h + 2.33) * 0.5, sign), 0.094, h - 2.31, 0.038, heading, false)
+}
+
+// The shadow left by a stripped work station. Blank pads, torn corners
+// and twin tracks run under the remaining carpet tiles and into the bay.
+function traces(b, p, a) {
+  const at = local(p, a)
+  const r = b.random('lease removed ' + p)
+  const x = r.pick([-1, 1]) * 2.84
+  for (let i = -1; i <= 1; i++) {
+    const z = i * 2.09
+    for (const u of [-0.38, 0.38]) {
+      plate(b, 'skirt', at(x + u, 0.002, z), 0.024, 0.003, 1.83, a, false)
+      for (const s of [-1, 1]) plate(b, 'skirt', at(x + u, 0.004, z + s * 0.91), 0.12, 0.005, 0.083, a, false)
+    }
+    if (r.chance(0.76)) {
+      const c = at(x, 0.007, z - 0.42)
+      plate(b, 'trim', c, 0.263, 0.014, 0.186, a, false)
+      plate(b, 'black', lift(c, 0.008), 0.19, 0.009, 0.117, a, false)
+      for (let j = 0; j < 2; j++) {
+        const v = z - 0.42 + j * 0.053
+        tube(
+          b,
+          'black',
+          [
+            at(x, 0.009, v),
+            at(x + 0.11, 0.046, v),
+            at(x + 0.26, 0.012, v + 0.19),
+            at(x + 0.23, 0.011, v + 0.31),
+            at(x + 0.05, 0.011, v + 0.34 + j * 0.15),
+          ],
+          0.008,
+          6,
+        )
+      }
+    }
+  }
+}
 
 function partition(b, a, c, h, thickness = 0.22) {
   wall(b, 'paper', a, c, h, thickness)
@@ -14,6 +121,16 @@ function partition(b, a, c, h, thickness = 0.22) {
     length = dist(a, c)
   box(b, 'skirt', lift(middle, 0.002), length + 0.056, 0.124, thickness + 0.055, bearing, 'detail')
   box(b, 'paint', lift(middle, h - 0.044), length + 0.034, 0.042, thickness + 0.037, bearing, 'detail')
+  const at = local(middle, bearing)
+  if (!b.group && length > 1.4) {
+    const n = Math.ceil(length / 2.51)
+    for (const s of [-1, 1]) {
+      const z = s * (thickness / 2 + 0.008)
+      for (let j = 0; j <= n; j++)
+        plate(b, 'cream', at((j / n - 0.5) * (length - 0.054), h * 0.5, z), 0.029, h - 0.072, 0.024, bearing, false)
+      plate(b, 'skirt', at(0, h - 0.084, z), length, 0.026, 0.048, bearing, false)
+    }
+  }
   if (Math.abs(c[0] - a[0]) + Math.abs(c[2] - a[2]) > 4) {
     const along = a[2] === c[2]
     const x = (a[0] + c[0]) * 0.5,
@@ -28,12 +145,22 @@ function partition(b, a, c, h, thickness = 0.22) {
       0,
       'detail',
     )
+    b.relief(12, () => {
+      const at = local(middle, along ? Math.PI / 2 : 0)
+      for (const y of [0.275, 0.33])
+        for (const z of [-0.018, 0.018])
+          plate(b, 'black', at(thickness / 2 + 0.024, y, z), 0.004, 0.022, 0.007, along ? Math.PI / 2 : 0)
+    })
   }
 }
 
 function panel(b, x, z, h, circuit = 0) {
   const mat = circuit === 2 ? 'reserve' : circuit === 1 ? 'tube' : 'fluoro'
   box(b, 'skirt', [x, h - 0.055, z], 1.24, 0.05, 0.63, 0, 'detail')
+  for (const s of [-1, 1]) {
+    plate(b, 'paint', [x, h - 0.064, z + s * 0.3], 1.23, 0.061, 0.042, 0, false)
+    plate(b, 'paint', [x + s * 0.6, h - 0.065, z], 0.031, 0.064, 0.59, 0, false)
+  }
   // The old tubes and the reserve bank sit behind the same louvres.
   const tint = circuit === 2 ? 0xd8eee2 : Math.round(x + z) % 5 ? 0xfff2bf : 0xf4ffe2
   b.lamp(
@@ -73,7 +200,23 @@ function archive(b, cx, y0, z, h, reverse, spanX, spanZ) {
     box(b, 'veneer', p, 1.94, 2.43, 0.096)
     box(b, 'glass', lift(p, 1.1), 1.71, 0.96, 0.115, 0, 'detail')
     box(b, 'trim', at(0.61, 0.94, depth + 0.11), 0.35, 0.041, 0.15, 0, 'detail')
+    for (const s of [-1, 1]) {
+      plate(b, 'trim', at(0, 1.58 + s * 0.5, depth + 0.069), 1.81, 0.052, 0.031, 0, false)
+      plate(b, 'trim', at(s * 0.872, 1.58, depth + 0.069), 0.048, 1.03, 0.031, 0, false)
+      plate(b, 'skirt', at(s * 0.91, 0.69, depth + 0.054), 0.042, 1.29, 0.029, 0, false)
+    }
+    for (let j = 0; j < 13; j++)
+      plate(b, 'skirt', at(0, 1.16 + j * 0.071, depth + 0.067), 1.71, 0.028, 0.009, 0, false)
   })
+  plate(b, 'skirt', at(0, h - 0.11, depth + 0.11), 2 * width, 0.169, 0.17)
+  for (const s of [-1, 1]) {
+    const u = (width - 0.48) * s
+    plate(b, 'trim', at(u, 1.23, depth + 0.132), 0.043, 2.43, 0.054, 0, false)
+    plate(b, 'black', at(u, 2.32, depth + 0.153), 0.48, 0.186, 0.115, 0, false)
+    b.lamp(at(u, 2.19, depth + 0.28), 0xffcf83, 4.81, 4.36,
+      { circuit: 1, cue: 'ballast', span: 0.38, down: 0.55 }, () =>
+        box(b, 'tube', at(u, 2.25, depth + 0.217), 0.38, 0.107, 0.038, 0, 'detail'))
+  }
   switchbox(b, at(1.35, 1.16, depth + 0.18), Math.PI / 2, 'Transfer power to records')
   b.prop('props/emergency-light', at(0, 2.46, depth + 0.09), 0, 0.79)
   b.prop('props/public-address-horn', at(-3.55, h - 0.6, depth + 0.27), 0.36, 0.91)
@@ -88,6 +231,7 @@ function archive(b, cx, y0, z, h, reverse, spanX, spanZ) {
 function suite(b, r, p, style, h) {
   const a = r.int(0, 3) * Math.PI * 0.5
   const at = local(p, a)
+  if (style === 0 || style >= 6) traces(b, p, a)
   const file = (asset, x, z, w, d, yaw = a) => model(b, 'furniture/' + asset, at(x, 0, z), yaw, w, d[0], d[1])
   if (style === 0) {
     for (const u of [-1, 1]) {
@@ -130,6 +274,7 @@ function suite(b, r, p, style, h) {
         file('cabinet', x, z, 0.83, [r.pick([1.42, 1.98]), 0.64], a + Math.PI / 2)
     b.mark('Personnel files', p)
   } else if (style === 3) {
+    if (b.random('waiting area ' + p).chance(0.58)) waitingRoom(b, at, a, h)
     for (const x of [-1, 1])
       for (const z of [-1, 1]) {
         const v = at(x * 1.88, 0, z * 1.51)
@@ -234,6 +379,8 @@ function recordsCuts(b, candidates, doors, y, h) {
   for (const { a, c, thickness, steps } of candidates) {
     if (!steps) {
       partition(b, a, c, h, thickness)
+      if (b.random('lease bay ' + a + c).chance(0.49))
+        clerks(b, a, c, h, thickness, angle(a, c) + Math.PI / 2)
       continue
     }
     const u = angle(a, c)
@@ -256,6 +403,10 @@ function recordsCuts(b, candidates, doors, y, h) {
       const z = side * (thickness * 0.5 + 0.013)
       const heading = u + side * Math.PI * 0.5
       box(b, 'reserve', at(0, h - 0.072, z), 2.03, 0.034, 0.017, u, 'detail')
+      for (const j of [-1, 1]) {
+        plate(b, 'skirt', at(1.268 * j, h / 2, z), 0.096, h, 0.067, u, false)
+        plate(b, 'trim', at(1.271 * j, 0.74, z + side * 0.032), 0.043, 1.42, 0.018, u, false)
+      }
       switchbox(b, at(-sign * 1.54, 1.21, z), heading, 'Shift the records walls')
       b.sign(at(-sign * 1.72, 1.73, z), heading, 0.88, 'RECORDS', 'AFTER HOURS', 'theatre')
     }
@@ -282,13 +433,20 @@ function lease(b, r, xs, zs, y, h) {
     paths.add(key(a, c))
   }
   const doors = Array.from({ length: width }, () => [])
-  const candidates = []
+  const candidates = [], windows = []
   let openings = 0
   function seam(start, end, i, j) {
     const outside = j === -1
     if (outside || (!paths.has(key(i, j)) && r.chance(0.71))) {
       const thickness = r.range(0.2, 0.46)
-      if (outside) partition(b, start, end, h, thickness)
+      if (outside) {
+        partition(b, start, end, h, thickness)
+        const heading = start[0] === end[0]
+          ? start[0] === xs[0] ? 0 : Math.PI
+          : start[2] === zs[0] ? Math.PI / 2 : -Math.PI / 2
+        if (b.random('claims ' + start + end).chance(0.6))
+          windows.push({ cell: i, start, end, thickness, heading })
+      }
       else candidates.push({ i, j, a: start, c: end, thickness })
       return
     }
@@ -340,7 +498,7 @@ function lease(b, r, xs, zs, y, h) {
       seam(v, w, m, j < nz - 1 ? m + nx : -1)
     }
   recordsCuts(b, candidates, doors, y, h)
-  return openings - width + 1
+  return { loops: openings - width + 1, windows }
 }
 
 function core(b, s, y, h, ascending) {
@@ -371,9 +529,10 @@ function core(b, s, y, h, ascending) {
 
 export function office(b) {
   const r = b.random('lease')
-  const nx = r.pick([7, 9]),
-    nz = r.pick([5, 6, 7]),
-    storeys = 3 + Number(b.data.level > 2 || r.chance(0.47))
+  const nx = r.pick([7, 9]) + b.sizeStep * 2,
+    nz = r.pick([5, 6, 7]) + b.sizeStep,
+    usual = 3 + Number(b.data.level > 2 || r.chance(0.47)),
+    storeys = b.plan?.levels ?? usual
   const span = (n, min, max) => {
     const a = [0]
     for (let j = 0; j < n; j++) a.push(a[j] + r.range(min, max))
@@ -393,6 +552,8 @@ export function office(b) {
     ...r.shuffle(['Claims', 'Underwriting', 'Accounts', 'Data entry']).slice(0, storeys - 2),
     'Personnel',
   ]
+  while (wings.length < storeys)
+    wings.splice(-1, 0, wings[1 + ((wings.length - 2) % 4)] + ' / ' + wings.length)
   const stairsAt = []
   for (let k = 0; k < storeys - 1; k++) {
     const i = edge(k + 1)
@@ -432,9 +593,16 @@ export function office(b) {
     slab(b, 'ochre', y, x0, x1, z0, z1, down.map(cut))
     slab(b, 'ceiling', y + h, x0, x1, z0, z1, up.map(cut), 'solid')
     b.storey(wings[k], y)
-    b.data.leaseLoops.push(lease(b, r, xs, zs, y, h))
+    const { loops, windows } = lease(b, r, xs, zs, y, h)
+    b.data.leaseLoops.push(loops)
     const lobbySide = edge(k === storeys - 1 ? k + 1 : k)
     const lobby = cell(lobbySide, r.int(1, nz - 2))
+    // Choose the lobby on the original random stream before mounting
+    // the outer windows. A counter must never run across the exit door.
+    for (const bay of windows) {
+      if (k === destination && bay.cell === lobby.j * nx + lobby.i) continue
+      clerks(b, bay.start, bay.end, h, bay.thickness, bay.heading)
+    }
     for (const [ascending, list] of [
       [false, down],
       [true, up],
@@ -462,6 +630,35 @@ export function office(b) {
           if (k === entrance) {
             b.start(at(-3.46, 0, 0.67), at(2.42, 0, -0.09))
             partition(b, at(1.84, 0, 0.07), at(1.84, 0, 2.97), h, 0.52)
+            const a = s === 1 ? 0 : Math.PI
+            // A low bulkhead makes the light above the old desk visible
+            // from the lobby. Only short suspension wires enter the void.
+            plate(b, 'cream', at(0, h - 0.147, -0.89), 0.56, 0.292, 7.65, a)
+            plate(b, 'skirt', at(0, h - 0.304, -0.89), 0.58, 0.031, 7.65, a, false)
+            for (const z of [-2.17, -0.74]) pin(b, 'black', at(0, h - 0.32, z), at(0, 2.32, z), 0.012)
+            plate(b, 'skirt', at(0, 2.211, -1.46), 0.097, 0.346, 1.71, a)
+            b.sign(at(-0.054, 2.211, -1.46), a + Math.PI, 1.61, 'AFTER HOURS', 'NIGHT SHIFT   ·   03', 'service')
+            // The clock is fixed to the centre mullion. The narrow
+            // observation windows face the same desks as the signs.
+            for (const dz of [0.61, 2.364]) {
+              const pane = (z, y) => at(1.565, y, dz + z)
+              b.quad('clerestory', pane(0.459, 1.21), pane(-0.459, 1.21), pane(-0.459, 2.33), pane(0.459, 2.33),
+                'detail', [[-0.459,1.21],[0.459,1.21],[0.459,2.33],[-0.459,2.33]])
+              for (const t of [-1, 1]) {
+                plate(b, 'veneer', at(1.536, 1.77, dz + t * 0.47), 0.099, 1.24, 0.072, a)
+                plate(b, 'veneer', at(1.534, 1.77 + t * 0.572, dz), 0.104, 0.073, 0.936, a)
+              }
+              for (let j = 0; j < 5; j++)
+                plate(b, 'cream', at(1.521, 2.263 - 0.048 * j, dz), 0.051, 0.019, 0.887, a, false)
+            }
+            for (const dy of [0.84, 1.13]) {
+              plate(b, 'veneer', at(1.556, dy, 1.51), 0.068, 0.069, 2.96, a, false)
+              plate(b, 'brass', at(1.515, dy, 1.51), 0.024, 0.024, 2.94, a, false)
+            }
+            for (let j = 0; j < 7; j++)
+              plate(b, 'veneer', at(1.556, 0.48, 0.103 + j * 0.47), 0.062, 0.713, 0.065, a, false)
+            plate(b, 'brass', at(1.541, 1.36, 0.55), 0.079, 0.217, 0.148, a)
+            pin(b, 'signal', at(1.51, 1.36, 0.55), at(1.48, 1.36, 0.55), 0.044)
             column(b, 'paper', at(2.89, 0, -1.97), 0.46, h, 18)
             model(b, 'furniture/cooler', at(1.02, 0, 2.36), (s * Math.PI) / 2, 0.56, 1.27, 0.51)
             for (let m = 0; m < 3; m++)

@@ -1,0 +1,434 @@
+{
+  "stairwell": {
+    "space": {
+      "decay": 2.6,
+      "wet": 0.27,
+      "tone": 2800,
+      "damp": 0.35,
+      "hum": 0.45,
+      "oneShot": "creak",
+      "interval": [
+        16,
+        40
+      ],
+      "bed": {
+        "rumble": 0.045,
+        "rumbleLP": 180,
+        "air": 0.022,
+        "airF": 1100,
+        "wind": 0.04,
+        "water": 0
+      },
+      "pad": {
+        "freqs": [
+          98,
+          146.83,
+          220
+        ],
+        "gain": 0.011,
+        "lp": 620
+      }
+    },
+    "pa": {
+      "level": 0.6,
+      "lp": 1900,
+      "send": 0.85
+    }
+  },
+  "nightlot": {
+    "space": {
+      "decay": 0.6,
+      "wet": 0.04,
+      "tone": 1600,
+      "damp": 0.7,
+      "hum": 0.25,
+      "oneShot": "wind",
+      "interval": [
+        9,
+        26
+      ],
+      "bed": {
+        "rumble": 0.07,
+        "rumbleLP": 120,
+        "air": 0.026,
+        "airF": 700,
+        "wind": 0.07,
+        "water": 0
+      },
+      "pad": {
+        "freqs": [
+          73.42,
+          110,
+          164.81
+        ],
+        "gain": 0.01,
+        "lp": 420
+      }
+    },
+    "pa": {
+      "level": 0.4,
+      "lp": 1400,
+      "send": 0.25
+    }
+  },
+  "showroom": {
+    "space": {
+      "decay": 0.9,
+      "wet": 0.1,
+      "tone": 4600,
+      "damp": 0.62,
+      "hum": 0.95,
+      "oneShot": "creak",
+      "interval": [
+        22,
+        48
+      ],
+      "bed": {
+        "rumble": 0.045,
+        "rumbleLP": 180,
+        "air": 0.028,
+        "airF": 1700,
+        "wind": 0,
+        "water": 0
+      },
+      "pad": {
+        "freqs": [
+          261.63,
+          329.63,
+          392
+        ],
+        "gain": 0.016,
+        "lp": 1500
+      }
+    },
+    "pa": {
+      "level": 0.95,
+      "lp": 3600,
+      "send": 0.4
+    }
+  },
+  "poolrooms": {
+    "space": {
+      "decay": 3.2,
+      "wet": 0.3,
+      "tone": 4200,
+      "damp": 0.35,
+      "hum": 0.45,
+      "oneShot": "drip",
+      "interval": [
+        5,
+        14
+      ],
+      "bed": {
+        "rumble": 0.05,
+        "rumbleLP": 160,
+        "air": 0.02,
+        "airF": 1400,
+        "wind": 0,
+        "water": 0.035
+      },
+      "pad": {
+        "freqs": [
+          146.83,
+          220,
+          329.63
+        ],
+        "gain": 0.012,
+        "lp": 900
+      }
+    },
+    "pa": {
+      "level": 0.85,
+      "lp": 3000,
+      "send": 0.85
+    }
+  },
+  "babel": {
+    "space": {
+      "decay": 1.9,
+      "wet": 0.2,
+      "tone": 1700,
+      "damp": 0.9,
+      "hum": 0.35,
+      "oneShot": "creak",
+      "interval": [
+        22,
+        48
+      ],
+      "bed": {
+        "rumble": 0.04,
+        "rumbleLP": 140,
+        "air": 0.03,
+        "airF": 620,
+        "wind": 0,
+        "water": 0
+      },
+      "pad": {
+        "freqs": [
+          87.31,
+          130.81,
+          196
+        ],
+        "gain": 0.014,
+        "lp": 380
+      }
+    },
+    "pa": {
+      "level": 0.7,
+      "lp": 2200,
+      "send": 0.7
+    }
+  },
+  "suburb": {
+    "space": {
+      "decay": 0.35,
+      "wet": 0.04,
+      "tone": 2600,
+      "damp": 0.6,
+      "hum": 0.12,
+      "oneShot": "creak",
+      "interval": [
+        9,
+        24
+      ],
+      "bed": {
+        "rumble": 0.04,
+        "rumbleLP": 110,
+        "air": 0.03,
+        "airF": 950,
+        "wind": 0.025,
+        "water": 0
+      },
+      "pad": {
+        "freqs": [
+          87.31,
+          130.81,
+          196
+        ],
+        "gain": 0.01,
+        "lp": 380
+      }
+    },
+    "pa": {
+      "level": 0.55,
+      "lp": 2200,
+      "send": 0.18
+    }
+  },
+  "terminal": {
+    "space": {
+      "decay": 3.5,
+      "wet": 0.32,
+      "tone": 2400,
+      "damp": 0.45,
+      "hum": 0.85,
+      "oneShot": "creak",
+      "interval": [
+        12,
+        30
+      ],
+      "bed": {
+        "rumble": 0.06,
+        "rumbleLP": 140,
+        "air": 0.03,
+        "airF": 700,
+        "wind": 0.015,
+        "water": 0
+      },
+      "pad": {
+        "freqs": [
+          110,
+          164.81,
+          246.94
+        ],
+        "gain": 0.012,
+        "lp": 640
+      }
+    },
+    "pa": {
+      "level": 0.9,
+      "lp": 1800,
+      "send": 0.9
+    }
+  },
+  "theater": {
+    "space": {
+      "decay": 1.7,
+      "wet": 0.24,
+      "tone": 1700,
+      "damp": 0.6,
+      "hum": 0.3,
+      "oneShot": "creak",
+      "interval": [
+        11,
+        28
+      ],
+      "bed": {
+        "rumble": 0.06,
+        "rumbleLP": 150,
+        "air": 0.016,
+        "airF": 620,
+        "wind": 0,
+        "water": 0
+      },
+      "pad": {
+        "freqs": [
+          110,
+          130.81,
+          164.81
+        ],
+        "gain": 0.011,
+        "lp": 380
+      }
+    },
+    "pa": {
+      "level": 0.8,
+      "lp": 2600,
+      "send": 0.75
+    }
+  },
+  "playplace": {
+    "space": {
+      "decay": 0.25,
+      "wet": 0.02,
+      "tone": 1800,
+      "damp": 0.92,
+      "hum": 0.7,
+      "oneShot": "creak",
+      "interval": [
+        9,
+        24
+      ],
+      "bed": {
+        "rumble": 0.08,
+        "rumbleLP": 180,
+        "air": 0.05,
+        "airF": 900,
+        "wind": 0,
+        "water": 0
+      },
+      "pad": {
+        "freqs": [
+          130.81,
+          164.81,
+          196
+        ],
+        "gain": 0.014,
+        "lp": 700
+      }
+    },
+    "pa": {
+      "level": 0.9,
+      "lp": 2800,
+      "send": 0.15
+    }
+  },
+  "train": {
+    "space": {
+      "decay": 1.7,
+      "wet": 0.22,
+      "tone": 2600,
+      "damp": 0.42,
+      "hum": 0.9,
+      "oneShot": "creak",
+      "interval": [
+        12,
+        28
+      ],
+      "bed": {
+        "rumble": 0.13,
+        "rumbleLP": 150,
+        "air": 0.022,
+        "airF": 700,
+        "wind": 0.09,
+        "water": 0
+      },
+      "pad": {
+        "freqs": [
+          110,
+          164.81,
+          246.94
+        ],
+        "gain": 0.012,
+        "lp": 640
+      }
+    },
+    "pa": {
+      "level": 0.88,
+      "lp": 2100,
+      "send": 0.55
+    }
+  },
+  "house": {
+    "space": {
+      "decay": 0.45,
+      "wet": 0.05,
+      "tone": 1600,
+      "damp": 0.92,
+      "hum": 0.35,
+      "oneShot": "creak",
+      "interval": [
+        20,
+        48
+      ],
+      "bed": {
+        "rumble": 0.06,
+        "rumbleLP": 120,
+        "air": 0.012,
+        "airF": 380,
+        "wind": 0,
+        "water": 0
+      },
+      "pad": {
+        "freqs": [
+          87.31,
+          130.81,
+          207.65
+        ],
+        "gain": 0.014,
+        "lp": 380
+      }
+    },
+    "pa": {
+      "level": 0.7,
+      "lp": 2400,
+      "send": 0.2
+    }
+  },
+  "funhouse": {
+    "space": {
+      "decay": 1.8,
+      "wet": 0.24,
+      "tone": 5200,
+      "damp": 0.25,
+      "hum": 0.55,
+      "oneShot": "creak",
+      "interval": [
+        9,
+        24
+      ],
+      "bed": {
+        "rumble": 0.06,
+        "rumbleLP": 140,
+        "air": 0.014,
+        "airF": 1800,
+        "wind": 0.02,
+        "water": 0
+      },
+      "pad": {
+        "freqs": [
+          174.61,
+          220,
+          261.63
+        ],
+        "gain": 0.016,
+        "lp": 1200
+      }
+    },
+    "pa": {
+      "level": 0.9,
+      "lp": 3400,
+      "send": 0.8
+    }
+  }
+}

@@ -1,4 +1,4 @@
-import { RNG } from '../world/core/rng.js'
+import { RNG } from '../core/rng.js'
 
 const CUE_SALT = 0x435545
 

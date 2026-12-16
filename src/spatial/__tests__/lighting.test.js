@@ -393,6 +393,20 @@ describe('Photographic profiles', () => {
     expect(bad).toBe(0)
     expect(w.lights.every((l) => l.radius > 0 && l.power > 0 && Number.isFinite(l.power))).toBe(true)
     for (const cue of new Set(w.lights.map((l) => l.cue).filter(Boolean))) {
+      // Parked cars run off the garage changeover. At a fixed switch
+      // position they must hold their brightness, even in a long shot.
+      if (cue === 'headlights') {
+        for (const lamp of w.lights.filter((light) => light.cue === cue)) {
+          const levels = [0, 0.24, 0.5, 0.76, 1].map((q) => modulation(lamp, 0, q, false))
+          if (lamp.reverse) levels.reverse()
+          expect(levels[0]).toBe(0)
+          expect(levels.at(-1)).toBe(1)
+          expect(levels.every((v, i) => i === 0 || v >= levels[i - 1])).toBe(true)
+          expect(modulation(lamp, 12, 0.24, false)).toBe(modulation(lamp, 17, 0.24, false))
+          expect(modulation(lamp, 12, 0.24, true)).toBeCloseTo(lamp.reverse ? 0.76 : 0.24)
+        }
+        continue
+      }
       const l = w.lights.find((l) => l.cue === cue)
       const curves = Array.from({ length: 120 }, (_, i) => modulation(l, i * 0.23, 0.24, false))
       expect(curves.every((x) => x >= 0 && x <= 1.5)).toBe(true)

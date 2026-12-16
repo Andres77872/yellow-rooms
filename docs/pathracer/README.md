@@ -1,8 +1,8 @@
 # Path tracing in Yellow Rooms
 
-The [December 2026 integration](11-shared-lighting.md) covers the current
-worker, renderer, settings, quality budgets and test procedure. Both modes
-are experimental. Tracing is **off by default**.
+Historical research on the removed WebGPU experiment. The game now uses
+the [spatial WebGL 2 lighting pipeline](../spatial/lighting.md). The following
+experiments describe earlier versions and their original dependencies.
 
 ## Earlier experiments
 

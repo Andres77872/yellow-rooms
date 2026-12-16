@@ -1,30 +1,33 @@
 import { Vector3 } from 'three'
-import { Space } from './space.js'
+import { Space, HUNTER } from './space.js'
 import { Navigation } from './navigation.js'
-import { firstEncounter } from './encounter.js'
+import { firstEncounter, nearbyEncounter } from './encounter.js'
 
-let space, nav, approach
+// A single geometry copy and search graph for the entire trio. Only the
+// persistent follower may take low routes. Both movers sweep their actual
+// collision bodies again on the main thread.
+let space, nav
 self.onmessage = ({ data }) => {
-  if (data.level) {
-    space = new Space(data.level)
-    space.set(data.amount)
-    nav = new Navigation(space, data.agent)
-    approach = data.approach
+  const { level, amount, kind, start, approach, look, id } = data
+  if (level) {
+    space = new Space(level)
+    space.set(amount)
+    nav = new Navigation(space, { ...HUNTER, low: 0.98 })
+    return
   }
-  space.set(data.amount)
+  space.set(amount)
+  if (nav.amount !== amount) nav.build()
   const dest = new Vector3(...data.dest)
   let chosen
-  if (data.start) {
-    const from = new Vector3(...data.start)
-    chosen = { from, path: nav.path(from, dest) }
+  if (start) {
+    const from = new Vector3(...start)
+    chosen = { from, path: nav.path(from, dest, kind === 'stalker') }
   } else {
-    if (nav.amount !== space.amount) nav.build()
-    chosen = firstEncounter(space, nav, dest, approach)
+    if (approach) chosen = firstEncounter(space, nav, dest, approach)
+    if (!chosen || chosen.delayed) chosen = nearbyEncounter(space, nav, dest, kind, new Vector3(...look), data.avoid)
   }
   self.postMessage({
-    from: chosen.from?.toArray(),
-    route: chosen.path.map((n) => n.p.toArray()),
-    amount: data.amount,
-    delayed: chosen.delayed,
+    id, amount, kind, spawning: !start, dest: data.dest,
+    from: chosen.from?.toArray(), route: chosen.path.map((n) => n.p.toArray()),
   })
 }

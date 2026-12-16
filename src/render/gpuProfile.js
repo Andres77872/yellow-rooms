@@ -55,7 +55,7 @@ export const INTEGRATED_HEADROOM = 0.7
 // Samples above this are stalls (shader compile, tab switch), not frame cost.
 export const BENCH_MAX_SAMPLE_MS = 250
 
-export const GPU_PROFILE_KEY = 'yellowrooms.gpuProfile'
+export const GPU_PROFILE_KEY = 'yellowrooms.spatial.v2.gpuProfile'
 
 // ---------------------------------------------------------------------------
 // Renderer string

@@ -53,8 +53,12 @@ const css = `
 #world-section .controls {display:flex;flex-wrap:wrap;gap:14px;align-items:flex-end;max-width:100%}
 #world-section [data-layer] {max-width:202px}
 #world-section label {min-width:0}
-#world-section .bar {display:flex;align-items:center;gap:8px}
+#world-section .bar {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#world-section .diagnostics {position:absolute;right:18px;top:25%;background:#100f0cee;
+  max-width:85vw;max-height:48%;overflow:auto;padding:15px;border:1px solid #cfb678;z-index:2}
+#world-section .diagnostics pre {white-space:pre-wrap;font:12px/1.5 monospace}
 @media(max-width:820px),(max-height:530px){
+  #world-section header {flex-wrap:wrap}
   #world-section header,#world-section footer {padding:9px 12px;gap:7px}
   #world-section .meta,#world-section .legend{display:none}
   #world-section .controls {gap:6px}
@@ -114,6 +118,7 @@ export class Inspector {
     this.bottom = { value: -1000 }
     this.here = engine.player.pos.clone()
     this.inRun = engine.state.phase === Phase.PAUSED
+    if (!this.inRun) this.here.fromArray(this.data.spawn.p)
     if (this.inRun && engine.player.grounded) {
       // Project a passenger to the selected stop in the inspection copy.
       // Never apply the prospective transform to the live player or train.
@@ -154,10 +159,10 @@ export class Inspector {
     this.radius = Math.max(8, this.extent.length() * 0.54)
     this.route = new Group()
     this.scene.add(this.route)
-    this.mount(bounds, engine.space.amount)
+    this.mount(bounds, engine.space.amount, engine)
     this.refresh()
   }
-  mount(bounds, amount) {
+  mount(bounds, amount, engine) {
     const dialog = (this.dialog = document.createElement('dialog'))
     dialog.id = 'world-section'
     dialog.setAttribute('aria-label', 'World geometry inspector')
@@ -167,9 +172,14 @@ export class Inspector {
           <h2></h2><div class="meta dimensions"></div></div>
         <div class="bar">
           <button data-top>Plan view</button><button data-reset>Reset view</button>
+          <button data-stats aria-expanded="false" aria-controls="inspector-stats">Stats</button>
           <button data-close autofocus>Close · Esc</button>
         </div>
       </header>
+      <aside hidden id="inspector-stats" class="diagnostics">
+        <pre></pre>
+        <button data-export>Export frame + metrics</button><span role="status"></span>
+      </aside>
       <footer>
         <div><output aria-live="polite"></output>
           <div class="legend">White A · Cyan B · Orange crawl · Green entry · Red exit · Blue you</div>
@@ -189,14 +199,17 @@ export class Inspector {
     const $ = (q) => dialog.querySelector(q)
     $('h2').textContent =
       worlds[this.data.family][0] + '  /  ' + this.data.seed.slice(0, 22) + '  /  L' + this.data.level
+    const region = this.data.region
+    if (region) $('.legend').textContent += ' · Gold passage'
     $('.dimensions').textContent =
+      (region ? 'Sector ' + region.x + ', ' + region.z + '  ·  ' : '') +
       this.extent
         .toArray()
         .map((n) => n.toFixed(1))
         .join(' × ') +
       ' m   ·   ' +
       this.data.storeys.length +
-      ' sections   ·   ' +
+      (this.data.dimensions ? ' floors   ·   ' : ' sections   ·   ') +
       (this.data.variant ?? '')
     this.status = $('output')
     this.phase = $('[data-phase]')
@@ -263,6 +276,38 @@ export class Inspector {
       this.azimuth = 0
       this.tilt = 1.5707
       this.dirty = true
+    }
+    const panel = $('#inspector-stats')
+    $('[data-stats]').onclick = () => {
+      panel.hidden = !panel.hidden
+      $('[data-stats]').setAttribute('aria-expanded', String(!panel.hidden))
+      if (panel.hidden) return
+      const d = engine.diagnostics()
+      const lines = [
+        'Live lights  ' + d.lights.active + ' / ' + d.lights.total,
+        'Scale  ' + Math.round(100 * d.scale) + '%',
+        'Frame p95  ' + (d.intervalMs.p95 ?? '—') + ' ms',
+        'GPU p95  ' + (d.gpuMs.p95 ?? '—') + ' ms',
+        'Scene buffers  ≈ ' + (d.memory.bytes / 1048576).toFixed(1) + ' MiB',
+        'Entry to control  ' + (d.entryMs.firstControl ?? '—') + ' ms',
+      ]
+      for (const [kind, actor] of Object.entries(d.actors))
+        lines.push(kind + '  ' + (actor.failed ? 'planner unavailable' : actor.state) + ' · ' + actor.path + ' nodes')
+      panel.querySelector('pre').textContent = lines.join('\n')
+    }
+    $('[data-export]').onclick = () => {
+      const message = panel.querySelector('[role="status"]')
+      try {
+        const report = { frame: engine.capture(), metrics: engine.diagnostics() }
+        const a = document.createElement('a')
+        a.download = 'yellow-rooms-' + this.data.family + '-frame.json'
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(report)], { type: 'application/json' }))
+        a.click()
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000)
+        message.textContent = ' Frame exported'
+      } catch (error) {
+        message.textContent = ' ' + error.message
+      }
     }
     $('[data-close]').onclick = () => this.close()
     dialog.oncancel = (e) => {
@@ -414,6 +459,7 @@ export class Inspector {
     const { length, low } = this.ribbon(path)
     const other = second ? this.ribbon(second, true) : null
     for (const [point, color] of [
+      ...(this.data.passages ?? []).map(gate => [gate, 0xffd16a]),
       [this.data.spawn, 0x53ebb3],
       [this.data.exit, 0xff693d],
       [{ p: this.here.toArray() }, 0x68b8fc],

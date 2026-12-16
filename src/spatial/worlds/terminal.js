@@ -19,6 +19,137 @@ import {
   tube,
 } from '../shape.js'
 import { floodlight, model, switchbox, threshold } from '../kit.js'
+import { beam, collar, pin, plate, rod } from '../stock.js'
+
+// The low apron and a ring of empty hangars continue the airport outside
+// the glass. Each mast has a service ladder and a slightly different bank
+// of working luminaires. No light is placed on a player's walking plane.
+function apron(b, base) {
+  const r = b.random('airfield')
+  const origin = lift(base, -5.91)
+  for (let i = 0; i < 31; i++) {
+    const a = (TAU * i) / 31
+    const w = r.range(20.13, 29.1)
+    const h = r.range(7.46, 17.9)
+    const p = polar(origin, a, r.range(139, 163))
+    const at = local(p, a + Math.PI)
+    plate(b, 'concrete', at(-9.9, h / 2 - 1.5, 0), 20, h + 3, w, a, false)
+    plate(b, 'trim', at(0.22, h * 0.46, 0), 0.28, h * 0.86, w * 0.86, a, false)
+    plate(b, 'blue', at(-9.82, h, 0), 22.77, 0.571, w + 0.23, a, false)
+    for (let j = -5; j <= 5; j++) {
+      const z = (w * j) / 13
+      plate(b, 'steel', at(0.42, h * 0.42, z), 0.19, h * 0.84, 0.17, a, false)
+      plate(b, r.chance(0.57) ? 'frost' : 'black', at(0.438, h - 1.61, z), 0.18, 1.22, w / 14, a, false)
+    }
+    if (i % 3 === 0) continue
+    const lamp = local(polar(origin, a, r.range(115, 130)), a + Math.PI)
+    const y = r.range(12, 22)
+    pin(b, 'trim', lamp(0, -0.27, 0), lamp(0, y, 0), 0.163)
+    plate(b, 'steel', lamp(0, y, 0), 1.14, 0.313, 4.88, a, false)
+    for (let j = -2; j <= 2; j++) {
+      const z = 0.93 * j
+      plate(b, 'trim', lamp(0, y + 0.43, z), 0.32, 0.84, 0.85, a, false)
+      if (r.chance(0.76)) plate(b, 'fluoro', lamp(0.193, y + 0.45, z), 0.079, 0.57, 0.62, a, false)
+    }
+    for (let j = 0; j < y; j += 0.37) pin(b, 'trim', lamp(-0.147, j, -0.27), lamp(-0.147, j, 0.27), 0.031)
+    if (i % 2 === 0)
+      b.lamp(lamp(0.52, y - 0.39, 0), 0xfac181, 211, 25, { down: 0.91, span: 3.78, heading: a + Math.PI / 2 })
+  }
+  for (let k = -4; k <= 4; k++) {
+    const x = k * 27
+    for (const s of [-1, 1]) {
+      plate(b, 'stripe', add(origin, [x + s * 7.44, 0.019, 0]), 0.154, 0.025, 234, 0, false)
+      for (let j = -12; j <= 12; j++) {
+        const q = add(origin, [x + s * 7.81, 0.086, 9.24 * j])
+        plate(b, 'trim', q, 0.29, 0.17, 0.29, 0, false)
+        plate(b, j % 4 ? 'cold' : 'signal', lift(q, 0.124), 0.177, 0.169, 0.177, 0, false)
+      }
+    }
+  }
+}
+
+function jetBridge(b, path, edges, a, service) {
+  const n = path.length - 1
+  const skin = service ? 'blue' : 'paint'
+  strip(
+    b,
+    'trim',
+    path.map((_, i) => edges.map((edge) => lift(edge[i], -0.277))),
+    'detail',
+  )
+  for (const [s, rail] of edges.entries()) {
+    const dir = (s ? 1 : -1) * 0.133
+    const station = (i, h, offset = 1) => polar(rail[i], a + Math.PI / 2, dir * offset, h)
+    for (let i = 0; i < n; i += 2) {
+      const j = Math.min(i + 2, n)
+      for (const h of [-0.21, 0.81, 3.19, 3.653])
+        beam(b, h < 0 ? 'steel' : skin, station(i, h), station(j, h), 0.178, h < 0 ? 0.371 : 0.131)
+      // A riveted diagonal every other pane leaves a clear view of the
+      // service road between successive dark frames, even in a turn.
+      if (i % 4 === 0) {
+        beam(b, skin, station(i, 0.81), station(j, 3.19), 0.143, 0.166)
+        for (const [k, h] of [
+          [i, 0.81],
+          [j, 3.19],
+        ]) {
+          plate(b, 'trim', station(k, h), 0.279, 0.296, 0.215, a, false)
+          pin(b, 'steel', station(k, h, -0.02), station(k, h, 1.94), 0.068)
+        }
+      }
+      rod(b, 'trim', station(i, 3.456, -1.7), station(j, 3.456, -1.7), 0.036, false)
+      beam(b, 'trim', station(i, 0.68, 0), station(i, 0.976, -2.05), 0.047, 0.061, false)
+      if (i > 1 && i < n - 1) {
+        plate(b, 'trim', station(i, 3.51, -1.7), 0.071, 0.32, 0.109, a, false)
+        if (s === 0) beam(b, skin, lift(edges[0][i], 3.574), lift(edges[1][i], 3.574), 0.151, 0.173)
+      }
+    }
+    for (const k of [0, n]) plate(b, 'trim', station(k, 3.511, -1.7), 0.22, 0.314, 0.11, a, false)
+  }
+}
+
+// Deep radial beams meet a central drum. It also carries the blue
+// departures frieze, so it remains legible from any transfer arm.
+function rotunda(b, p, radius, h, row) {
+  for (const y of [0.13, 2.88, 4.16]) collar(b, 'trim', lift(p, y), [0, 1, 0], 2.37, 0.178)
+  column(b, 'blue', lift(p, 2.89), 2.323, 1.24, 30, 'detail')
+  for (let j = 0; j < 10; j++) {
+    const a = (TAU * j) / 10
+    const v = polar(p, a, 2.346, 3.57)
+    b.sign(v, a, 1.39, row === 0 ? 'SHUTTLE' : 'TRANSFERS', 'INTERNATIONAL', 'blue')
+    plate(b, 'fluoro', polar(p, a, 2.39, 3.047), 0.062, 0.05, 1.28, a, false)
+  }
+  const hoop = (r, y, size) =>
+    tube(
+      b,
+      'trim',
+      sample(60, (t) => polar(p, TAU * t, r, y)),
+      size,
+      8,
+    )
+  hoop(radius, h - 0.19, 0.16)
+  hoop(radius - 0.14, h - 1.017, 0.087)
+  hoop(radius * 0.55, h - 0.61, 0.192)
+  for (let i = 0; i < 28; i++) {
+    const a = (i * TAU) / 28
+    const at = (r, y) => polar(p, a, r, y)
+    const reach = radius - 2.17
+    const inner = at(2.16, h - 0.76),
+      outer = at(radius - 0.14, h - 1.017)
+    beam(b, 'paint', inner, outer, 0.226, 0.18)
+    for (let j = 0; j < 6; j++) {
+      const u = j / 6,
+        v = (j + 1) / 6
+      const left = lift(lerp(inner, outer, u), j % 2 ? 0.86 : 0)
+      const right = lift(lerp(inner, outer, v), j % 2 ? 0 : 0.86)
+      pin(b, 'trim', left, right, 0.047)
+    }
+    beam(b, 'trim', lift(inner, 0.86), lift(outer, 0.86), 0.134, 0.118, false)
+    if (i % 2) continue
+    const lamp = at(reach * 0.66, h - 1.11)
+    collar(b, 'trim', lamp, [0, 1, 0], 0.35, 0.49)
+    collar(b, 'fluoro', lift(lamp, -0.272), [0, 1, 0], 0.292, 0.056)
+  }
+}
 
 function carousel(b, p, r, i, reverse) {
   const ring = (d, y) => sample(54, (t) => polar(p, t * TAU, r + d, y))
@@ -38,17 +169,54 @@ function carousel(b, p, r, i, reverse) {
   tube(b, 'trim', outside, 0.074, 7)
   for (let j = 0; j < outside.length - 1; j++) tube(b, 'trim', [inside[j], outside[j]], 0.017, 4)
   column(b, 'marble', p, r - 1.06, 0.55, 36)
+  tube(b, 'rubber', ring(-1.079, 0.553), 0.066, 8)
+  for (const y of [0.16, 0.54]) tube(b, 'trim', ring(0.191, y), 0.039, 8)
+  for (let j = 0; j < 36; j++) {
+    const a = TAU * j / 36
+    const joint = (h, d) => polar(p, a, r + d, h)
+    plate(b, 'trim', joint(0.36, 0.189), 0.054, 0.553, 0.029, a, false)
+    for (const h of [0.139, 0.538])
+      pin(b, 'iron', joint(h, 0.176), joint(h, 0.224), 0.021)
+    const start = joint(0.011, 0.674)
+    const end = polar(p, a + 0.107, r + 0.674, 0.011)
+    beam(b, 'hazard', start, end, 0.106, 0.009, false)
+  }
+  // A ring of inclined slats and the luggage share the rotation.
+  // The same unclaimed red bag, with the same torn tag, passes every bay.
   // Keep the moving cases just inside the physical lip of the conveyor.
   b.motion({ spin: Math.PI * 1.52, reverse, pivot: p }, () => {
+    for (let k = 0; k < 108; k++) {
+      const angle = TAU * k / 108
+      beam(b, 'rubber', polar(p, angle, r - 0.99, 0.494), polar(p, angle, r + 0.1, 0.751), 0.093, 0.034, false)
+    }
     for (let j = 0; j < 7; j++) {
       const a = (TAU * j) / 7 + i
       const q = polar(p, a, r - 0.39, 0.71)
+      const at = local(q, a)
       box(b, j === 0 ? 'red' : j % 3 ? 'leather' : 'lapis', q, 0.58, 0.28, 0.81, a, 'detail')
-      box(b, 'trim', lift(q, 0.283), 0.12, 0.036, 0.26, a, 'detail')
+      plate(b, 'trim', at(0, 0.13, 0), 0.587, 0.018, 0.823, a, false)
+      for (const side of [-1, 1]) {
+        pin(b, 'trim', at(0, 0.277, side * 0.108), at(0, 0.345, side * 0.108), 0.016)
+        plate(b, 'skirt', at(0, 0.284, side * 0.283), 0.591, 0.012, 0.033, a, false)
+        for (const u of [-0.246, 0.246]) {
+          plate(b, 'rubber', at(u, 0.134, 0.376 * side), 0.105, 0.277, 0.069, a, false)
+          pin(b, 'rubber', at(u, 0.04, side * 0.321), at(u, -0.083 + u * 0.246, side * 0.321), 0.037)
+        }
+      }
+      pin(b, 'rubber', at(0, 0.345, -0.124), at(0, 0.345, 0.124), 0.027)
+      plate(b, 'paint', at(0.101, 0.299, 0.097), 0.24, 0.011, 0.081, a, false)
+      for (let k = 0; k <= 9; k++)
+        plate(b, 'black', at(0.076 + k * 0.013, 0.306, 0.097), k % 2 ? 0.004 : 0.008, 0.004, 0.062, a, false)
       if (j === 0) b.data.probes.push({ type: 'suitcase', group: b.group, p: q })
     }
   })
   column(b, 'trim', lift(p, 0.54), 0.083, 4.45)
+  for (const y of [0.59, 3.51, 4.48])
+    collar(b, 'steel', lift(p, y), [0, 1, 0], 0.19, 0.161)
+  const hood = lift(p, 3.33)
+  collar(b, 'trim', hood, [0, 1, 0], 1.11, 0.097)
+  b.lamp(lift(hood, -0.29), 0xffc775, 33, 7, { down: 0.81, size: 0.61, circuit: reverse ? 2 : 1 },
+    () => tube(b, 'bulb', sample(36, t => polar(hood, TAU * t, 0.926, -0.084)), 0.049, 8))
   box(b, 'lapis', lift(p, 3.53), 0.13, 0.89, 3.21)
   b.sign(add(p, [0.069, 3.98, 0]), 0, 2.93, 'BAGGAGE  0' + (i + 1), 'ARRIVALS   /   NO CLAIMS', 'blue')
   for (let j = 0; j < 3; j++)
@@ -209,6 +377,7 @@ function arm(b, p, q, w, r, service = false, gate = null) {
   if (gate) boardingGate(b, path, a, w, gate)
   const outside = (s) => path.map((v) => add(v, side, s * w * 0.5))
   const edges = [outside(-1), outside(1)]
+  jetBridge(b, path, edges, a, service)
   strip(
     b,
     service ? 'iron' : 'marble',
@@ -266,6 +435,19 @@ function terminalHub(b, p, radius, row, gates) {
   const n = 90,
     tall = row === 0 ? 8.57 : 6.47
   column(b, 'marble', lift(p, -0.235), radius, 0.235, n, 'floor')
+  // The lower satellite lounges land on piers. Do not run a pier down
+  // from an upper transfer across an occupied bridge.
+  if (row !== 2) {
+    column(b, 'concrete', lift(p, -19), radius * 0.25, 16.72, 24, 'detail')
+    column(b, 'concrete', lift(p, -2.29), radius * 0.25, 2.09, 24, 'detail', radius * 0.84)
+  }
+  for (let j = 0; j < 28; j++) {
+    const a = (j * TAU) / 28
+    const p0 = polar(p, a, radius, -0.27), q = polar(p, a + TAU / 28, radius, -0.27)
+    beam(b, 'trim', p0, q, 0.26, 0.51, false)
+    beam(b, 'steel', p0, polar(p, a, 1.94, -0.67), 0.19, 0.41, false)
+  }
+  rotunda(b, p, radius, tall, row)
   const rim = sample(n, (t) => polar(p, t * TAU, radius))
   for (let i = 1; i <= n; i++) {
     const a = ((i - 0.5) * TAU) / n
@@ -303,8 +485,10 @@ function terminalHub(b, p, radius, row, gates) {
 }
 
 function airside(b, r, point, cuts, y) {
-  const base = [r.range(79.4, 92.11), -6.73, (cuts[0] + cuts[1]) / 2]
-  const high = lift(base, 18.31)
+  const levels = b.plan?.levels ?? 5
+  const base = [r.range(79.4, 92.11), levels === 3 ? 0 : -6.73, (cuts[0] + cuts[1]) / 2]
+  const high = lift(base, levels === 3 ? 11.58 : 18.31)
+  apron(b, base)
   const lower = [],
     upper = [],
     entries = []
@@ -336,8 +520,9 @@ function airside(b, r, point, cuts, y) {
   const pads = []
   for (const [i, axis] of bearings.entries()) {
     const a = axis + r.range(-0.12, 0.12)
-    const length = r.range(68, 84)
-    const terminal = polar(base, a, length, r.range(8.11, 10.86))
+    const length = r.range(68, 84) + b.sizeStep * 13 - 4 * Math.max(0, 5 - levels)
+    const rise = r.range(8.11, 10.86)
+    const terminal = polar(base, a, length, levels < 5 ? y - base[1] : rise)
     const approach = local(terminal, a)
     const q = approach(-9.76, 0, -3.67)
     const first = polar(base, a - 0.24, 16.54)
@@ -373,26 +558,54 @@ function airside(b, r, point, cuts, y) {
     pads.push(terminal[1])
   }
   terminalHub(b, base, 18.83, 0, lower)
+  // Higher transfers wind around the apron. Each new glass lounge
+  // opens only towards its own two jet bridges.
   const bearing = r.pick([-1, 1])
-  const last = Math.PI + bearing * r.range(0.67, 0.92)
-  const elbow = polar(high, last, 37.16)
+  let hub = high, doors = upper, exitAngle = Math.PI
+  const reach = 75 + 12 * b.sizeStep
+  for (let i = 5; i < levels; i++) {
+    const axis = Math.PI + (i - 5) * bearing * TAU / 6
+    const next = polar(hub, axis, reach, 8.35)
+    const out = polar(hub, axis, 16.93)
+    const into = polar(next, axis + Math.PI, 16.93)
+    doors.push([out, out])
+    terminalHub(b, hub, 18.84, 2, doors)
+    arm(b, out, into, 4.17, r)
+    b.storey('Sky lounge ' + (i - 4), next[1])
+    hub = next
+    doors = [[into, into]]
+    exitAngle = axis
+  }
+  const last = exitAngle + bearing * r.range(0.67, 0.92)
+  const elbow = polar(hub, last, 37.16)
   const flight = last + bearing * r.range(0.77, 0.98)
   const arrival = polar(elbow, flight, 34.82)
-  const boarding = polar(high, last, 16.93)
-  upper.push([boarding, boarding])
-  terminalHub(b, high, 18.84, 2, upper)
+  const boarding = polar(hub, last, 16.93)
+  doors.push([boarding, boarding])
+  terminalHub(b, hub, 18.84, 2, doors)
   arm(b, boarding, elbow, 3.72, r, true)
   arm(b, elbow, arrival, 3.27, r, true)
   column(b, 'iron', lift(elbow, -0.145), 3.22, 0.145, 14, 'floor')
+  column(b, 'paint', lift(elbow, 3.65), 3.323, 0.33, 28, 'detail')
+  // The two sleeves do not meet at a right angle. Close the exposed
+  // sectors of the hinge without putting struts across either boarding end.
+  for (let i = 0; i < 28; i++) {
+    const a = i * TAU / 28, mid = a + TAU / 56
+    if ([last + Math.PI, flight].some(h => Math.cos(mid - h) > 0.584)) continue
+    const x = polar(elbow, a, 3.09), z = polar(elbow, a + TAU / 28, 3.09)
+    b.quad('pane', x, z, lift(z, 3.67), lift(x, 3.67), 'detail')
+    beam(b, 'blue', x, lift(x, 3.71), 0.091, 0.108)
+    beam(b, 'trim', lift(x, 1), lift(z, 1), 0.093, 0.089)
+  }
   b.sign(lift(boarding, 2.62), last + Math.PI, 1.52, 'FINAL CALL', 'DEPART NOW', 'blue')
   box(b, 'paint', arrival, 0.21, 3.72, 3.53, flight)
   const podium = polar(arrival, flight, 18.12)
   column(b, 'concrete', lift(podium, -26), 16.82, 19.94, 40, 'detail')
   b.prop('props/regional-jet', lift(podium, -6.021), flight + Math.PI * 0.5, 1.38)
   threshold(b, polar(arrival, flight + Math.PI, 0.34), flight + Math.PI, 'lapis')
-  b.storey('Transfer tunnel', base[1])
+  if (levels > 3) b.storey('Transfer tunnel', base[1])
   b.storey('Reclaim', 0)
-  b.storey('Gate lounges', pads.reduce((x, y) => x + y, 0) / pads.length)
+  if (levels > 4) b.storey('Gate lounges', pads.reduce((x, y) => x + y, 0) / pads.length)
   b.storey('Departures', y)
   b.storey('Skywalk', high[1])
   box(b, 'asphalt', lift(base, -6.06), 370, 0.15, 375, 0, 'detail')
@@ -403,7 +616,7 @@ function airside(b, r, point, cuts, y) {
 
 export function terminal(b) {
   const r = b.random('airside')
-  const d = r.pick([45, 52, 59]),
+  const d = r.pick([45, 52, 59]) + b.sizeStep * 7,
     y = r.range(4.02, 4.85),
     f = r.range(0, TAU),
     bays = r.int(3, 5)
@@ -438,6 +651,8 @@ export function terminal(b) {
       return point(x, roof(x, z), z)
     })
   const rows = stations.map(girder)
+  for (const j of [3, 7, 10, 11, 13, 14, 17, 21])
+    tube(b, 'trim', rows.map(row => lift(row[j], -0.13)), j === 11 || j === 13 ? 0.14 : 0.061, 8)
   skin(b, (_, j) => (j === 11 || j === 12 ? 'skyhole' : 'plaster'), rows)
   strip(
     b,
@@ -485,6 +700,18 @@ export function terminal(b) {
   }
   for (let z = -d + 2; z < d; z += 7.35) {
     const arch = girder(z)
+    // The roof folds in both directions. Cross-brace only the high bays,
+    // well above the heads on the elevated departures promenade.
+    const lower = arch.slice(4, 21).map(q => lift(q, -1.43))
+    tube(b, 'trim', lower, 0.121, 9)
+    for (let j = 1; j < lower.length; j++) {
+      const post = lift(arch[j + 3], -0.22)
+      beam(b, 'trim', lower[j], post, 0.116, 0.132, false)
+      pin(b, 'trim', lower[j - 1], post, 0.061)
+    }
+    for (const s of [-1, 1])
+      pin(b, 'trim', point(s * 1.36, 8.38, z), lift(arch[12 + s], -1.42), 0.027)
+    plate(b, 'trim', point(0, 8.44, z), 3.65, 0.153, 0.48)
     tube(
       b,
       'paint',
@@ -507,7 +734,8 @@ export function terminal(b) {
         )
     }
     floodlight(b, point(-11.55, y + 2.6, z), Math.PI / 2, { w: 3.35, power: 13 })
-    b.lamp(point(0.4, 8.13, z), 0xffebcf, 89, 17, { down: 0.8, span: 3.19, size: 0.36 })
+    b.lamp(point(0, 8.13, z), 0xffebcf, 89, 17, { down: 0.8, span: 3.19, size: 0.36 }, () =>
+      box(b, 'fluoro', point(0, 8.297, z), 3.19, 0.084, 0.404, 0, 'detail'))
   }
   for (const s of [-1, 1]) ramp(b, point, y, s * (d - 12), -s)
   for (const [z0, z1] of [
@@ -563,7 +791,8 @@ export function terminal(b) {
   b.data.spawn.pitch = -0.115
   b.effect('pa', point(-8.41, y + 1.1, 0))
   b.sign(point(-8.64, y + 2.79, d - 11.46), Math.PI / 2, 2.61, 'ARRIVALS', 'BAGGAGE CLAIM     ↘', 'blue')
-  b.prop('props/regional-jet', point(-44, -4.8, 12), -1.17)
-  b.prop('props/control-tower', point(57, -1.61, -22), 0.36)
+  const ground = (b.plan?.levels === 3 ? 0 : -6.73) - 5.91
+  b.prop('props/regional-jet', point(-44, ground, 12), -1.17)
+  b.prop('props/control-tower', point(57, ground, 37), 0.36)
   b.prop('props/fids-bank', point(-10.25, y + 2.6, d - 16.8), 0, 0.74)
 }

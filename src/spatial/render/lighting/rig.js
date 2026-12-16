@@ -1,5 +1,6 @@
 import { callLevel } from '../../signals.js'
 import { pianoNote } from '../../piano.js'
+import { smooth } from '../../shape.js'
 
 export function carouselPower(angle, time, amount) {
   const t = 0.5 + 0.5 * Math.cos(angle * 7 - 3.1 * time + amount * Math.PI * 8)
@@ -42,6 +43,12 @@ export function modulation(l, time, amount, reduced, steady = false) {
     }
     case 'sodium':
       return 0.75 + 0.23 * wave(0.61, phase) + 0.08 * wave(2.1, z)
+    case 'headlights': {
+      // A slow wave moves along the empty rows during the circuit change.
+      // With camera effects disabled the entire bank fades together.
+      const q = l.reverse ? 1 - amount : amount
+      return reduced || steady ? q : smooth((q - l.order) / 0.23)
+    }
     case 'phone':
       return 0.04 + 0.96 * callLevel(time)
     case 'model':
