@@ -1,4 +1,15 @@
-import { Color, HalfFloatType, Matrix4, PerspectiveCamera, Vector3, Vector4, WebGLRenderTarget } from 'three'
+import {
+  Color,
+  HalfFloatType,
+  Matrix4,
+  PerspectiveCamera,
+  RedFormat,
+  UnsignedByteType,
+  Vector3,
+  Vector4,
+  WebGLRenderTarget,
+} from 'three'
+import { coverageLayer } from './depth.js'
 import { cloudGLSL, skyGLSL } from './sky.js'
 import { Stage, imageTarget } from './pass.js'
 
@@ -7,11 +18,13 @@ export const transmissionLayer = 4
 // Copy opaque radiance and view depth, so the front interface can write
 // its own depth and normals without sampling the active framebuffer.
 // Encoding in world units in FP16 keeps a metre of shallow water legible.
+// The temporal camera also asks which moving piece stood behind the glass.
 const copy = /* glsl */ `
 precision highp float;
 in vec2 vUv;
-out vec4 snapshot;
-uniform highp sampler2D picture,depthMap;
+layout(location=0) out vec4 snapshot;
+layout(location=1) out float piece;
+uniform highp sampler2D picture,depthMap,movers;
 uniform mat4 invProjection,eyeToWorld;
 uniform vec3 horizon,sky,haze,sun,sunDir;
 ${cloudGLSL}
@@ -22,6 +35,7 @@ void main(){
   vec3 radiance=textureLod(picture,vUv,0.).rgb;
   if(z>=.999999)radiance=outside(eyeToWorld[3].xyz,mat3(eyeToWorld)*normalize(v.xyz));
   snapshot=vec4(radiance,max(.0,-v.z/v.w));
+  piece=texelFetch(movers,ivec2(gl_FragCoord.xy),0).a;
 }`
 
 export function transmissionUniforms(climate, profile) {
@@ -42,10 +56,13 @@ export class Transmission {
   constructor(camera, buffer, common) {
     this.buffer = buffer
     this.common = common
-    this.frame = imageTarget(true)
+    this.frame = imageTarget(true, 2)
+    this.frame.textures[1].format = RedFormat
+    this.frame.textures[1].type = UnsignedByteType
     this.copy = new Stage(copy, {
       picture: buffer.texture,
       depthMap: buffer.depthTexture,
+      movers: buffer.textures[3],
       invProjection: camera.projectionMatrixInverse,
       eyeToWorld: camera.matrixWorld,
       sky: common.backgroundTop.value,
@@ -134,6 +151,7 @@ export class WaterView {
     this.transforms = space.transforms
     this.common = common
     this.camera = new PerspectiveCamera()
+    this.camera.layers.enable(coverageLayer)
     this.look = new Vector3()
     this.target = new WebGLRenderTarget(1, 1, hdr ? { type: HalfFloatType } : {})
   }

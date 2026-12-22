@@ -44,6 +44,17 @@ function hasWebGL2() {
 
 function showBootFailure(err) {
   console.error('[yellow-rooms] engine failed to boot:', err)
+  // Look for WebGL2 only now. A context made just to ask takes the driver a
+  // fifth of a second, and as long again in the middle of the load, when the
+  // collector takes it apart.
+  if (!hasWebGL2()) {
+    showFatal(
+      '「非対応」',
+      'REALITY UNAVAILABLE',
+      'THE YELLOW ROOMS needs WebGL2 and this browser or device does not provide it.<br/>Update your browser or enable hardware acceleration.'
+    )
+    return
+  }
   showFatal(
     '「描画不能」',
     'RENDER FAILURE',
@@ -53,15 +64,6 @@ function showBootFailure(err) {
 
 async function boot() {
   const loader = new BootLoader(document.getElementById('boot'))
-  if (!hasWebGL2()) {
-    loader.remove()
-    showFatal(
-      '「非対応」',
-      'REALITY UNAVAILABLE',
-      'THE YELLOW ROOMS needs WebGL2 and this browser or device does not provide it.<br/>Update your browser or enable hardware acceleration.'
-    )
-    return
-  }
 
   // Each stage paints its label before the work it names blocks the thread.
   loader.stage('renderer')

@@ -1,14 +1,17 @@
 import {
+  BufferGeometry,
   Color,
   DoubleSide,
   GLSL3,
+  Mesh,
+  RawShaderMaterial,
   RepeatWrapping,
-  ShaderMaterial,
   SRGBColorSpace,
   TextureLoader,
   Vector3,
   Vector4,
 } from 'three'
+import { TILES } from '../shape.js'
 import { opticsGLSL } from './lighting/optics.js'
 import { shelterGLSL } from './lighting/rain.js'
 import { homesteadGLSL, interiorGLSL } from './lighting/interior.js'
@@ -20,6 +23,10 @@ import { visibilityGLSL, localLightingGLSL, directGLSL } from './lighting/illumi
 // the nearest *vertical* tide inside the footprint of each local basin.
 const MAX_BATHS = 28
 const MAX_RINGS = 6
+// No lamp has this number. It marks the unit box, whose texture follows the
+// size of each copy. A stream of its own would be one more read for every
+// vertex of the world.
+export const STOCK_BOX = 65535
 
 // Keep the level of each impact. A lower bath may be directly under a
 // higher one. A moving waterline may rise a little during the same ring.
@@ -43,6 +50,7 @@ export function tideUniforms(tide) {
   })
   return {
     baths: { value: baths },
+    bathCount: { value: Math.min(list.length, MAX_BATHS) },
     tideBase: { value: list.length ? tide.low : -1000 },
     tideRise: { value: list.length ? tide.rise : 0 },
   }
@@ -127,8 +135,8 @@ const surfaces = {
   wiredGlass: [null, 0x475955, 0.25, 0.38, 0.62, 1.24],
   nightGlass: [null, 0x17243a, 0.19, 0.61, 0.83, 0.65],
   landscape: [null, 0xf7ead1, 0.53, 0, 0.12],
-  porcelain: [null, 0xe6e9de, 0.33, 0, 0.09],
-  mosaic: [null, 0xceebed, 0.29, 0, 0.22],
+  porcelain: [null, 0xe6e9de, 0.19, 0, 0.2],
+  mosaic: [null, 0xceebed, 0.18, 0, 0.22],
   lapis: [null, 0x214e79, 0.31, 0.08, 0.18],
   poolwater: [null, 0x378e9c, 0.12, 0.12, 0.76],
   bindings: [null, 0xcc9c68, 0.78, 0.02],
@@ -207,21 +215,45 @@ const surfaceKind = {
   silvered: 43,
 }
 
-const vertexShader = `
-#include <skinning_pars_vertex>
-out vec3 vWorld, vNormal, vTint, vLocal;
+// The skin of a creature has no finish of its own. A constant here halves its
+// program.
+const finishGLSL = `
 #ifdef CREATURE
-in vec2 surface;
+const int kind=0;
+#else
+uniform int kind;
+#endif
+`
+// One vertex layout for every mesh. A stream that a mesh lacks reads the
+// constant given with its material, so plain, instanced, painted and wired
+// geometry share one program. Each program of this size takes the OpenGL
+// driver about a second to build.
+const vertexShader = `
+precision highp float;
+precision highp int;
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 normal;
+layout(location=2) in vec2 uv;
+layout(location=3) in vec3 color;
+layout(location=4) in float emitterIndex;
+layout(location=5) in float mover;
+layout(location=6) in vec3 instanceColor;
+layout(location=7) in mat4 instanceMatrix;
+#ifdef CREATURE
+layout(location=11) in vec4 skinIndex;
+layout(location=12) in vec4 skinWeight;
+layout(location=13) in vec2 surface;
 out vec2 vSurface;
 #endif
+uniform mat4 modelMatrix, viewMatrix, projectionMatrix;
+uniform mat3 normalMatrix;
+#include <skinning_pars_vertex>
+out vec3 vWorld, vNormal, vTint, vLocal;
 out vec2 vUv;
-#ifdef USE_INSTANCING
-in float stockBox;
-#endif
 flat out vec2 vFaceSize;
-in float emitterIndex;
 flat out int vEmitter;
-uniform int kind;
+flat out float vMover;
+${finishGLSL}
 uniform float motionTime;
 void main(){
   vec3 transformed=position, objectNormal=normal;
@@ -233,19 +265,22 @@ void main(){
   #include <skinbase_vertex>
   #include <skinning_vertex>
   #include <skinnormal_vertex>
-  #ifdef USE_INSTANCING
+  // The first column of a real placement ends in zero, the constant in one.
+  bool placed=instanceMatrix[0].w<.5;
+  bool stock=int(emitterIndex)==${STOCK_BOX};
+  if(placed){
     transformed=(instanceMatrix*vec4(transformed,1.)).xyz;
     mat3 m=mat3(instanceMatrix);
     objectNormal=m*(objectNormal/max(vec3(1e-9),vec3(dot(m[0],m[0]),dot(m[1],m[1]),dot(m[2],m[2]))));
-    if(stockBox>.5){
+    if(stock){
       vec3 extent=vec3(length(m[0]),length(m[1]),length(m[2]));
       vFaceSize=abs(normal.x)>.5?extent.zy:abs(normal.y)>.5?extent.xz:extent.xy;
       vUv*=vFaceSize;
     }
-  #endif
+  }
   vLocal=transformed;
   vWorld=(modelMatrix*vec4(transformed,1.)).xyz;
-  #ifdef USE_INSTANCING
+  if(placed){
     if(kind==29){
       vec3 root=instanceMatrix[3].xyz;
       float gust=sin(motionTime*1.73+dot(root.xz,vec2(.57,.89)));
@@ -253,9 +288,8 @@ void main(){
       float h=length(instanceMatrix[1].xyz);
       vWorld.xz+=uv.x*uv.x*h*vec2(.14*gust+.057*wave,.073*gust);
     }
-  #else
-  // Airflow bends the unsecured fabric. The pinned edge is always at u=0.
-  if(kind==28 || kind==29){
+  }else if(kind==28 || kind==29){
+    // Airflow bends the unsecured fabric. The pinned edge is always at u=0.
     float t=motionTime;
     float gust=sin(t*2.08+position.x*.21+position.z*.317);
     float f=sin(t*5.13-uv.x*7.+position.z*1.2)+.43*cos(t*9.7-uv.x*13.+position.x*.79);
@@ -268,22 +302,21 @@ void main(){
       vWorld.y+=reach*(.018*f+.021);
     }
   }
-  #endif
   vNormal=normalize(transpose(mat3(viewMatrix))*normalMatrix*objectNormal);
-  vEmitter=int(emitterIndex)-1;
-  #ifdef USE_COLOR
-    vTint=color.rgb;
-  #else
-    vTint=vec3(1.);
-  #endif
-  #ifdef USE_INSTANCING_COLOR
-    vTint*=instanceColor;
-  #endif
+  vEmitter=stock?-1:int(emitterIndex)-1;
+  vMover=1.-mover/255.;
+  vTint=color*instanceColor;
   gl_Position=projectionMatrix*viewMatrix*vec4(vWorld,1.);
 }`
 
 const fragmentShader = `
 precision highp float;
+precision highp int;
+precision highp sampler2D;
+precision highp usampler2D;
+precision highp sampler3D;
+uniform mat4 viewMatrix;
+uniform vec3 cameraPosition;
 in vec3 vWorld, vNormal, vTint, vLocal;
 #ifdef CREATURE
 in vec2 vSurface;
@@ -291,16 +324,17 @@ in vec2 vSurface;
 in vec2 vUv;
 flat in vec2 vFaceSize;
 flat in int vEmitter;
+flat in float vMover;
 layout(location=0) out vec4 colorBuffer;
 layout(location=1) out vec4 normalBuffer;
 layout(location=2) out vec4 sourceBuffer;
 layout(location=3) out vec4 diffuseBuffer;
-precision highp sampler2D;
 ${visibilityGLSL}
 ${localLightingGLSL}
 uniform sampler2D albedo, packedArm, normalMap;
 uniform float time, materialScale, emission, neutral;
 uniform vec4 baths[${MAX_BATHS}];
+uniform int bathCount;
 uniform float tideBase,tideRise,motionTime;
 uniform vec4 wake[${MAX_RINGS}];
 ${shelterGLSL}
@@ -310,7 +344,7 @@ uniform float sunDisk;
 uniform sampler2D mirrorA,mirrorB;
 uniform mat4 clipA,clipB;
 uniform vec3 diffuse, response, upper, lower, sun, sunDir;
-uniform int kind;
+${finishGLSL}
 uniform bool scan;
 
 float hash(vec2 p) {
@@ -322,6 +356,39 @@ float noise(vec2 p){
   vec2 i=floor(p),f=fract(p);
   f=f*f*(3.-2.*f);
   return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+}
+// The same noise with its exact gradient, for relief at the price of one read.
+vec3 noised(vec2 p){
+  vec2 i=floor(p),f=fract(p);
+  vec2 u=f*f*(3.-2.*f),d=6.*f*(1.-f);
+  float a=hash(i),b=hash(i+vec2(1,0)),c=hash(i+vec2(0,1)),e=hash(i+1.);
+  return vec3(mix(mix(a,b,u.x),mix(c,e,u.x),u.y),d*vec2(mix(b-a,e-c,u.y),mix(c-a,e-b,u.x)));
+}
+// How far a height field climbs across the surface, given its slope along a
+// layout in metres. Subtract the result from the normal.
+vec3 incline(vec2 st,vec2 slope){
+  vec3 dx=dFdx(vWorld),dy=dFdy(vWorld);
+  vec2 a=dFdx(st),c=dFdy(st);
+  float det=a.x*c.y-a.y*c.x;
+  return (dx*(c.y*slope.x-c.x*slope.y)+dy*(a.x*slope.y-a.y*slope.x))*sign(det)/max(1e-12,abs(det));
+}
+// Drop a detail before its cells become smaller than a pixel.
+float resolved(float cells){ return 1.-smoothstep(.35,.9,cells); }
+// Exact share of the pixel covered by the joints of a unit grid. It settles
+// on a flat tone at a distance, where a sampled line would break into moire.
+float joints(vec2 p,vec2 px,float width){
+  vec2 w=max(px,vec2(.0005)),a=p+.5*(w+width),b=p-.5*(w-width);
+  vec2 line=(floor(a)*width+min(fract(a),width)-floor(b)*width-min(fract(b),width))/w;
+  return 1.-(1.-line.x)*(1.-line.y);
+}
+// Pulp, long fibres and the slight cockle of paper pasted on a wall.
+vec2 paperSlope(vec2 st){
+  float px=max(length(dFdx(st)),length(dFdy(st)));
+  vec2 slope=vec2(0.);
+  if(px*310.<.9)slope+=noised(st*310.).yz*.084*resolved(px*310.);
+  if(px*190.<.9)slope+=noised(st*vec2(190.,42.)).yz*vec2(.075,.017)*resolved(px*190.);
+  if(px*47.<.9)slope+=noised(st*47.).yz*.047*resolved(px*47.);
+  return slope;
 }
 // A short dispersing wave packet per footfall. Its slope perturbs the
 // reflected ray. Use world metres, so the ring survives a camera turn.
@@ -370,17 +437,39 @@ vec3 shade(vec3 l,vec3 v,vec3 n,vec3 base,float rough,float metal) {
 
 ${directGLSL}
 void main(){
-  #ifdef SECONDARY_VIEW
+  #ifdef CUTOUT
+  // Reflected cameras drop what lies behind their plane.
+  bool reflectedView=waterPlane.z>.5||clipWall.y!=0.;
   if(waterPlane.z>.5 && (vWorld.y<waterPlane.x+.003||kind==1||kind==12))discard;
   if((vWorld.x-clipWall.x)*clipWall.y<-.012) discard;
   #endif
   vec3 n=normalize(vNormal);
   vec3 v=normalize(cameraPosition-vWorld);
-  if(dot(n,v)<0.) n=-n;
+  // The flat facet decides which side is seen. An averaged normal can lean
+  // past the silhouette of a coarse curve, and flipping it there would light
+  // the rim from behind.
+  vec3 facet=cross(dFdx(vWorld),dFdy(vWorld));
+  if(dot(facet,n)*dot(facet,v)<0.) n=-n;
+  float lean=dot(n,v);
+  if(lean<0.) n=normalize(n-lean*v);
   vec3 face=n;
   vec2 uv=vUv*materialScale;
   vec3 base=diffuse*vTint;
   float rough=response.x, metal=response.y, reflectivity=response.z, occ=1.;
+  // Slope of the finish along its own layout. Reflected views are too coarse
+  // to show it, and no finish with holes has one. Unseen is the variance of
+  // slopes finer than a pixel.
+  #ifdef CUTOUT
+  const bool carved=false;
+  #else
+  bool carved=opticalQuality>0;
+  #endif
+  bool pulp=false;
+  vec2 relief=vec2(0.);
+  float unseen=0.;
+  // Waves bunch the light that comes off or through the water. Sunk tells how
+  // far under it this point lies.
+  float bunched=1., sunk=0.;
   #ifdef CREATURE
     rough=vSurface.x;
     metal=vSurface.y;
@@ -435,13 +524,30 @@ void main(){
     base*=.45+ripple*.42;
     rough=.135+.037*ripple;
   } else if(kind==13 || kind==14) {
-    vec2 tiles=uv*(kind==13?6.5:9.3);
-    vec2 unitTile=fract(tiles);
-    float grout=max(abs(unitTile.x-.5),abs(unitTile.y-.5));
-    float gap=max(fwidth(grout),.009);
-    float seam=smoothstep(.466-gap,.499+gap,grout);
-    base*=(.91+.09*hash(floor(tiles)))*(1.-.39*seam);
-    rough+=.34*seam;
+    vec2 tiles=uv*(kind==13?${TILES.porcelain.toFixed(2)}:${TILES.mosaic.toFixed(2)});
+    vec2 px=fwidth(tiles),id=floor(tiles),q=fract(tiles)-.5;
+    float pixel=max(px.x,px.y),seam=joints(tiles,px,.047);
+    // Glaze shade, set angle and polish of each tile. One tone at a distance.
+    vec3 fired=mix(vec3(hash(id),hash(id+17.3),hash(id+41.7)),vec3(.5),smoothstep(.35,1.,pixel));
+    base*=(.88+.12*fired.x)*mix(vec3(1.),vec3(.44,.41,.36),seam);
+    rough+=.08*(fired.z-.5);
+    float close=carved?resolved(pixel*1.8):0.,rim=carved?resolved(pixel*4.2):0.,turned=0.;
+    if(close>0.){
+      // Pillowed edges, a hair of tilt and a slow ripple inside the glaze.
+      vec3 glaze=noised(tiles*1.37+fired.x*31.);
+      vec2 lip=smoothstep(.35,.485,abs(q))*rim;
+      relief=((fired.yz-.5)*.026+glaze.yz*.016)*close-.42*sign(q)*lip;
+      rough+=.05*(glaze.x-.5)*close;
+      turned=min(1.,2.*max(lip.x,lip.y));
+    }
+    // The rounded rims fade first. A quarter of their spread of slopes stays
+    // in the highlight, because the flat centre of the tile still rules it.
+    unseen=.004*(1.-close)+.012*(1.-rim);
+    // A pixel that only grazes a joint still shines like its glazed part.
+    rough=mix(rough,.86,smoothstep(.3,1.,seam));
+    // No traced reflections on the rounded rims. Their rays scatter over the
+    // whole screen for a line of light thinner than the joint.
+    reflectivity*=1.-.9*max(seam,turned);
     vec2 water=vWorld.xz+vWorld.y*vec2(.53,.88);
     float phase=motionTime*.83;
     water+=.084*sin(water.yx*3.31+phase)*vec2(.81,1.);
@@ -453,19 +559,22 @@ void main(){
     vec2 curv=vec2(1.)+vec2(.64,.21)*wave.x+vec2(.20,1.08)*wave.y+vec2(.61,.39)*wave.z;
     float tilt=.31*wave.x-.3*wave.y-.42*wave.z;
     float jac=abs(curv.x*curv.y-tilt*tilt);
-    float caustic=(1./(1.+24.*jac*jac))*(.68+.32*cos(c-b));
+    // The pattern averages .183 over the surface. Dividing by it bunches the
+    // light into lines without adding any, and leaves darkness dark.
+    float caustic=(1./(1.+24.*jac*jac))*(.68+.32*cos(c-b))/.183-1.;
     caustic*=1.-smoothstep(.022,.21,length(fwidth(water)));
     float rise=tideRise*smoothstep(0.,1.,amount);
     float level=tideBase+rise;
-    for(int i=0;i<${MAX_BATHS};i++){
+    for(int i=0;i<bathCount;i++){
       vec4 bath=baths[i];
-      if(bath.w==0.)break;
       float d=distance(vWorld.xz,bath.xy);
       float candidate=bath.z+rise;
       if(d<bath.w&&abs(vWorld.y-candidate)<abs(vWorld.y-level))level=candidate;
     }
     float shore=vWorld.y-level;
-    base*=.92+vec3(.49,1.02,1.14)*caustic*(.54+.46*amount)*exp(-abs(shore)*.68);
+    sunk=1.-smoothstep(-.06,.04,shore);
+    // A drained basin has no surface left to throw light on its dry tiles.
+    bunched=1.+.55*caustic*mix(amount,1.,sunk)*exp(-abs(shore)*.5);
     base*=mix(vec3(.33,.69,.77),vec3(1.),smoothstep(-1.6,.43,shore));
     rough=mix(.17,rough,smoothstep(-.08,.29,shore));
   } else if(kind==16) {
@@ -545,6 +654,7 @@ void main(){
     float pattern=sin(tile.y*12.566)*.115;
     float chevron=abs(abs(tile.x)-(.21+pattern));
     base*=(.8+.2*noise(uv*23.))*(.86+.14*smoothstep(.009,.017,chevron));
+    pulp=carved;
   } else if(kind==3) {
     vec2 sheet=uv/.61;
     vec2 fw=max(fwidth(sheet),vec2(.0001));
@@ -552,11 +662,21 @@ void main(){
     // Analytic coverage of the metal seams. The distant grid must not
     // break into rows of isolated dots as the camera moves under it.
     vec2 seam=(1.-smoothstep(vec2(.001),vec2(.018)+fw*.55,edge))*min(vec2(1.),vec2(.033)/fw);
-    float fissure=mix(noise(uv*168.),.5,smoothstep(.006,.027,max(fw.x,fw.y)));
+    float close=1.-smoothstep(.006,.027,max(fw.x,fw.y));
+    vec3 pore=noised(uv*168.);
+    float fissure=mix(.5,pore.x,close);
     float shadeTile=hash(floor(sheet));
     float damage=smoothstep(.59,.84,noise(grain*.36)*.7+noise(grain*1.37)*.3+.04*fissure);
     base*=(.79+.21*fissure)*(.94+.08*shadeTile)*(1.-.48*max(seam.x,seam.y));
     base*=mix(vec3(1.),vec3(.65,.54,.39),damage*.64);
+    if(carved && close>0.){
+      // Pinholes just under a millimetre deep, and a bevel down to the bar.
+      float t=clamp((pore.x-.34)/.26,0.,1.);
+      relief=pore.yz*168.*.0009*6.*t*(1.-t)/.26;
+      relief-=sign(fract(sheet)-.5)*(1.-smoothstep(vec2(0.),vec2(.022),edge))*.5;
+      relief*=close;
+      base*=mix(1.,.74+.26*t*t*(3.-2.*t),close);
+    }
   } else if(kind==10) {
     vec2 rep=uv*vec2(9.6,6.8);
     float pixel=max(fwidth(rep.x),fwidth(rep.y));
@@ -569,6 +689,9 @@ void main(){
     float seam=1.-smoothstep(.003,.012+pixel*.04,abs(fract(uv.x/.548)-.5));
     base*=(1.-.158*printInk)*(.8+.2*fibre)*(1.-stain*.26)*(1.-.084*seam);
     base*=1.-(1.-smoothstep(.09,.54,uv.y))*.14;
+    pulp=carved;
+    // The printed zigzag keeps a trace of its varnish.
+    rough=mix(rough,.58,printInk*.7);
   } else if(kind>=33 && kind<=38) {
     // Weathering in metres, independent of the length of each instanced
     // section. Streaks run down the steel. Pits break up the reflected rim.
@@ -603,7 +726,9 @@ void main(){
       float grazing=1.-abs(dot(face,v));
       vec2 width=kind==37?vec2(.075,.117)+vec2(.104,.27)*grazing*grazing:vec2(.055);
       if(kind==37)width=mix(width,vec2(.51),smoothstep(.53,1.36,px));
-      #ifdef MASKED
+      // Do not open the holes any earlier. A discard leaves the wire next to
+      // it without slopes across the screen, and the grit above needs them.
+      #ifdef CUTOUT
         if(all(greaterThan(line,width)))discard;
       #endif
       float ridge=min(line.x/width.x,line.y/width.y);
@@ -632,7 +757,7 @@ void main(){
     base*=homestead(paint,0.,1.)*(.75+.38*noise(uv*221.));
   } else if(kind==4 || kind==18) {
     vec2 hole=abs(fract(uv*9.)-.5);
-    #ifdef MASKED
+    #ifdef CUTOUT
       if(max(hole.x,hole.y)<.415) discard;
     #endif
   } else if(kind==5) {
@@ -666,24 +791,29 @@ void main(){
     float radius=min(.014,.17*min(vFaceSize.x,vFaceSize.y));
     vec2 lip=(1.-smoothstep(vec2(0.),vec2(radius)+px*.36,inset))
              *(1.-smoothstep(vec2(.5),vec2(2.4),px/max(.0001,radius)));
-    vec3 dx=dFdx(vWorld),dy=dFdy(vWorld);
-    vec2 a=dFdx(vUv),c=dFdy(vUv);
-    float det=a.x*c.y-a.y*c.x;
-    vec2 slope=lip*sign(vUv-.5*vFaceSize)*sign(det);
-    vec3 roll=dx*(c.y*slope.x-c.x*slope.y)+dy*(a.x*slope.y-a.y*slope.x);
-    n=normalize(n+.87*roll/max(1e-12,abs(det)));
+    relief-=.87*lip*sign(vUv-.5*vFaceSize)/materialScale;
     rough=mix(rough,.34,.31*max(lip.x,lip.y));
   }
+  if(pulp)relief+=paperSlope(uv);
+  if(dot(relief,relief)>0.)n=normalize(n-incline(uv,relief));
   if(neutral>0.) {
     base=vec3(.46);
     metal=0.; rough=.78; n=face; reflectivity=0.;
   }
-  vec4 gi=probeLight(vWorld,face);
-  vec3 ambient=mix(lower,upper,.5+.5*n.y);
+  // Widen the highlight by the spread of normals inside the pixel. A distant
+  // joint then dims instead of flickering. Tokuyoshi and Kaplanyan, 2021.
+  vec3 du=dFdx(n),dv=dFdy(n);
+  float spread=min(.18,.318*(dot(du,du)+dot(dv,dv)))+unseen;
+  rough=sqrt(sqrt(min(1.,pow(rough,4.)+spread)));
+  vec3 shine;
+  vec4 gi=probeLight(vWorld,face,n,v,shine);
+  gi.rgb*=bunched;
   float sky=sunTexel>0.?gi.w:0.;
-  vec3 room=ambient*(radiometry.x+sky*radiometry.z)+gi.rgb*radiometry.y;
+  vec3 transport=mix(radiometry.xyz,vec3(0.,1.,0.),traced);
+  vec3 room=mix(lower,upper,.5+.5*n.y)*(transport.x+sky*transport.z)+gi.rgb*transport.y;
   vec3 light=base*room*occ*(1.-metal*.85)*bodyContact(vWorld,n);
-  if(kind!=1&&kind!=12)light+=surroundings(vWorld,n,v,base,rough,metal,reflectivity,room,sky);
+  if(kind!=1&&kind!=12)light+=surroundings(vWorld,n,v,base,rough,metal,reflectivity,room,shine,sky);
+  vec3 indirect=light;
   if(kind>=33 && kind<=38 && neutral<.5 && opticalQuality>0) {
     // Narrow reflections of the cold overhead runs on the oiled stock.
     // Wider, duller reflections where the oxide has broken the finish.
@@ -693,16 +823,16 @@ void main(){
     vec2 strip=1.-smoothstep(vec2(.0),vec2(width),slope);
     float sheen=pow(1.-clamp(dot(n,v),0.,1.),4.);
     float polish=1.-smoothstep(.24,.57,rough);
-    light+=upper*(.14+.86*sky)*(.04+.26*metal+.42*sheen)*polish*
+    light+=mix(upper*(.14+.86*sky),shine,traced)*(.04+.26*metal+.42*sheen)*polish*
            ((strip.x+.71*strip.y)*smoothstep(-.24,.47,r.y)+.39*sheen);
   }
   vec4 key=vec4(0.);
   if(sunTexel>0.){
     vec3 daylightFlux=shade(sunDir,v,n,base,rough,metal)*sun*daylight(vWorld,face)*cloudShade(vWorld,sunDir)*(actorSkin?1.:actorShade(vWorld,sunDir,45.));
-    light+=daylightFlux;
+    light+=daylightFlux*mix(1.,bunched,sunk);
     rememberKey(daylightFlux,sunDir,key);
   }
-  light+=directLights(vWorld,face,n,v,base,rough,metal,key)*radiometry.w;
+  light+=directLights(vWorld,face,n,v,base,rough,metal,key)*radiometry.w*mix(1.,bunched,sunk);
   if(torchPower>0.){
     vec3 beam= torchOrigin-vWorld;
     float d=max(.02,length(beam));
@@ -776,18 +906,26 @@ void main(){
   }
   if(neutral<.5) light+=emission*filament*circuit;
   colorBuffer=vec4(min(light,vec3(48.)),rough);
-  float directPart=key.w/max(.006,dot(light,vec3(.213,.715,.072)));
-  sourceBuffer=vec4(directPart,encodeKey(mat3(viewMatrix)*key.xyz),emission*circuit>.35?1./3.:0.);
+  #ifdef CUTOUT
+  // A reflected view keeps its depth, so that motion in the mirror is known.
+  if(reflectedView)colorBuffer.a=-(viewMatrix*vec4(vWorld,1.)).z;
+  #endif
+  // Share of the strongest source and its direction. The last value is a third
+  // for things that shine, and below a tenth the share of reflected light.
+  vec2 part=vec2(key.w,dot(indirect,vec3(.213,.715,.072)))/max(.006,dot(light,vec3(.213,.715,.072)));
+  sourceBuffer=vec4(part.x,encodeKey(mat3(viewMatrix)*key.xyz),emission*circuit>.35?1./3.:.098*min(1.,part.y));
   normalBuffer=vec4(mat3(viewMatrix)*n*.5+.5,reflectivity);
-  diffuseBuffer=vec4(sqrt(clamp(base*occ*(1.-metal),vec3(0.),vec3(1.))),1.);
+  // Alpha names the moving piece, counted down from 1 for the fixed world.
+  diffuseBuffer=vec4(sqrt(clamp(base*occ*(1.-metal),vec3(0.),vec3(1.))),vMover);
   if(kind==19 && neutral<.5){
     vec4 proj=(vWorld.x<0.?clipA:clipB)*vec4(vWorld,1.);
     vec2 st=proj.xy/proj.w*.5+.5;
     st+=vec2(n.z*(vWorld.x<0.?1.:-1.),n.y)*.144;
-    vec3 image=vWorld.x<0.?texture(mirrorA,st).rgb:texture(mirrorB,st).rgb;
+    vec4 image=vWorld.x<0.?texture(mirrorA,st):texture(mirrorB,st);
     float patina=.071+.086*noise(uv*8.);
-    colorBuffer.rgb=mix(image*vec3(.8,.91,.87),colorBuffer.rgb,patina);
+    colorBuffer=vec4(mix(image.rgb*vec3(.8,.91,.87),colorBuffer.rgb,patina),image.a);
     normalBuffer.a=.01;
+    diffuseBuffer.a=2./255.;
   }
   if(kind==1&&opticalQuality>0&&neutral<.5){
     float confidence;
@@ -798,15 +936,58 @@ void main(){
     normalBuffer.a*=1.-.80*confidence;
   }
   if((kind==12||kind==9)&&hasInterface){
+    // Glass is no piece of its own. The temporal camera looks through it.
+    if(kind==9)diffuseBuffer.a=1./255.;
     colorBuffer.rgb=transmittedLight(vWorld,n,v,light,room,kind==12);
     normalBuffer.a=kind==12&&abs(vWorld.y-waterPlane.x)<.17&&waterPlane.y>.5?.02:kind==9?.157:.67;
-  }else if(kind==12)colorBuffer.a=.39;
-  else if(kind==9) {
+  }else if(kind==12||kind==9){
+    // Without an interface these two blend over the finished scene.
+    diffuseBuffer.a=1.;
     float grime=.16+.12*noise(uv*7.)+.08*noise(uv*vec2(71.,1.1));
-    colorBuffer.a=grime;
-    normalBuffer.a=grime;
+    colorBuffer.a=kind==12?.39:grime;
+    if(kind==9)normalBuffer.a=grime;
   }
 }`
+
+// What a mesh reads where it has no stream of its own.
+const constants = {
+  color: [1, 1, 1],
+  emitterIndex: [0],
+  mover: [0],
+  instanceColor: [1, 1, 1],
+  instanceMatrix: [0, 0, 0, 1],
+}
+// Two programs cover the whole architecture. Keep the main one free of
+// discard, so hidden floors fail the early depth test before evaluating the
+// room's lights. The other has the holes of the nets and grates and the
+// clipping of a reflected camera. Creatures have a third, for both views.
+function dress(uniforms, { cutout = false, creature = false, rigged = false, ...state } = {}) {
+  // Materials share a program only if their definitions come in the same order.
+  const defines = {}
+  if (cutout || creature) defines.CUTOUT = 1
+  if (creature) defines.CREATURE = 1
+  if (rigged) defines.USE_SKINNING = 1
+  const material = new RawShaderMaterial({
+    defines,
+    uniforms,
+    vertexShader,
+    fragmentShader,
+    side: DoubleSide,
+    glslVersion: GLSL3,
+    ...state,
+  })
+  Object.assign(material.defaultAttributeValues, constants)
+  return material
+}
+
+// The same programs without a level. Whoever keeps these keeps them built.
+export const worldPrograms = () => {
+  const job = (options) => {
+    const mesh = new Mesh(new BufferGeometry(), dress({}, options))
+    return [mesh, mesh.material]
+  }
+  return { main: job(), cutout: job({ cutout: true }), creature: job({ creature: true, rigged: true }) }
+}
 
 export class Surfaces {
   constructor(common, anisotropy) {
@@ -842,7 +1023,7 @@ export class Surfaces {
       })
     return ready
   }
-  material(key, override = null) {
+  material(key, override = null, build = null) {
     if (this.materials.has(key)) return this.materials.get(key)
     if (!override && !surfaces[key]) throw Error('Unknown surface ' + key)
     const [type, color, rough, metal = 0, reflectivity = 0, emission = 0] = override || surfaces[key]
@@ -875,49 +1056,35 @@ export class Surfaces {
         }),
       )
     }
-    // Keep the main opaque program free of discard, so hidden floors
-    // fail the early depth test before evaluating the room's lights.
-    const defines = {}
-    if (this.common.canopy?.value.length) defines.ROOFS = this.common.canopy.value.length
-    if ([4, 18, 37, 38].includes(kind)) defines.MASKED = 1
-    const mat = new ShaderMaterial({
-      defines,
-      uniforms,
-      vertexShader,
-      fragmentShader,
-      side: DoubleSide,
-      glslVersion: GLSL3,
-      vertexColors: !override,
+    const mat = dress(uniforms, {
+      ...build,
+      cutout: [4, 18, 37, 38].includes(kind),
       transparent: kind === 9 || kind === 12,
       depthWrite: kind !== 9 && kind !== 12,
     })
-    mat.defaultAttributeValues.emitterIndex = [0]
-    mat.defaultAttributeValues.stockBox = [0]
     this.materials.set(key, mat)
     return mat
+  }
+  // Colour, roughness and metalness come with the vertices of a creature.
+  creature(rigged) {
+    const [key, build] = rigged ? ['actor/skin', { creature: true, rigged }] : ['actor/figure', { creature: true }]
+    return this.material(key, [null, 0xffffff, 0.57, 0, 0, 0.022], build)
   }
   // Clipping belongs exclusively to a reflected camera. Resolve its
   // materials once after loading the models. Both programs see the same
   // uniforms, texture handles, instance colours and skinning streams.
-  reflectionPass(scene) {
+  reflectionPass(scene, coverage = null) {
     const bindings = []
     scene.traverse((mesh) => {
       const m = mesh.material
+      if (m && m === coverage?.direct) bindings.push({ mesh, ...coverage })
       if (!mesh.isMesh || !mesh.layers.isEnabled(0) || m.fragmentShader !== fragmentShader) return
       if (!this.reflected.has(m)) {
-        const reflected = new ShaderMaterial({
-          uniforms: m.uniforms,
-          defines: { ...m.defines, SECONDARY_VIEW: 1 },
-          vertexShader,
-          fragmentShader,
-          side: m.side,
-          glslVersion: m.glslVersion,
-          vertexColors: m.vertexColors,
-          transparent: m.transparent,
-          depthWrite: m.depthWrite,
-        })
-        reflected.defaultAttributeValues = m.defaultAttributeValues
-        this.reflected.set(m, reflected)
+        const { side, transparent, depthWrite, defines } = m
+        this.reflected.set(m, dress(m.uniforms, {
+          cutout: true, creature: !!defines.CREATURE, rigged: !!defines.USE_SKINNING,
+          side, transparent, depthWrite,
+        }))
       }
       bindings.push({ mesh, direct: m, reflected: this.reflected.get(m) })
     })

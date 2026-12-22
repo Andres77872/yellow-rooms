@@ -40,6 +40,7 @@ import { mirrorUniforms, Mirrors } from './mirrors.js'
 import { sunUniforms, Sun } from './sun.js'
 import { signs } from './signs.js'
 import { motes } from './lighting/motes.js'
+import { stamp } from './lighting/temporal.js'
 import { droplets } from './atmosphere.js'
 
 const unlit = new Set([
@@ -150,8 +151,7 @@ export class View {
     this.rest = new Matrix4()
     this.updateSigns = signs(data, this.surfaces, this.groups)
     this.fixtures = new Fixtures(data, this.surfaces, this.groups)
-    this.drops = droplets(data, this.common)
-    if (this.drops) this.scene.add(this.drops)
+    this.finish.drops = droplets(data, this.common, this.finish.uniforms)
     this.finish.motes = motes(data, this.common, this.finish.buffer.depthTexture)
     this.finish.fog.attach(this.common, data.effects)
     this.finish.uniforms.weather = this.common.weather
@@ -181,6 +181,7 @@ export class View {
       })
     this.models = new Map()
     this.coverage = coverageMaterial()
+    this.reflectedCoverage = coverageMaterial(this.common)
     if (data.parts) this.updateParts = installParts(data.parts, this.groups, this.surfaces, this.coverage)
     camera.layers.enable(coverageLayer)
     for (const { mat, position, uv, color, group, fixture, emitter, normal, index } of data.batches) {
@@ -207,6 +208,7 @@ export class View {
       primeDepth(this.groups[group], mesh, this.coverage)
     }
     if (data.parts) partitionCasters(this.groups[0], this.lamps.depth)
+    for (let id = 1; id < this.groups.length; id++) this.finish.temporal.track(this.groups[id], id)
     const placements = new Map()
     for (const prop of data.props) {
       const key = prop.asset + '/' + prop.group
@@ -223,11 +225,36 @@ export class View {
       if (!this.disposed) {
         indexLights(this.lamps.lights, this.groups, data.motions)
         this.lamps.casters = new PointCasters(this.groups, this.lamps.depth)
-        if (this.mirrors || this.water) this.reflectionPass = this.surfaces.reflectionPass(this.scene)
+        if (this.mirrors || this.water)
+          this.reflectionPass = this.surfaces.reflectionPass(this.scene, {
+            direct: this.coverage,
+            reflected: this.reflectedCoverage,
+          })
       }
       return Promise.all(this.surfaces.queue)
     })
     this.resize()
+  }
+  // A mesh for each program of the level, with the material a pass draws it
+  // in. Creatures and reflected views use programs that the engine keeps.
+  programs() {
+    const jobs = new Map()
+    const add = (mesh, material) => {
+      const shape = [mesh.isInstancedMesh, mesh.isSkinnedMesh, !!mesh.geometry.attributes.normal]
+      const key = [material.id, ...shape].join()
+      if (!jobs.has(key)) jobs.set(key, [mesh, material])
+    }
+    this.scene.traverse((mesh) => {
+      if (!mesh.isMesh || mesh.layers.isEnabled(2)) return
+      add(mesh, mesh.material)
+      if (mesh.material === this.coverage && (this.mirrors || this.water)) add(mesh, this.reflectedCoverage)
+      if (mesh.layers.isEnabled(1)) add(mesh, this.lamps.depth)
+    })
+    const screen = new Mesh(new BufferGeometry())
+    for (const material of this.finish.materials) jobs.set(material, [screen, material])
+    for (const layer of [this.finish.drops, this.finish.motes])
+      if (layer) jobs.set(layer, [layer.object, layer.object.material])
+    return jobs.values()
   }
   async loadActors() {
     const pending = loadEnemyModels(this.enemies)
@@ -240,18 +267,15 @@ export class View {
     if (this.disposed) return
     // All three use the same shader. Surface colour and response are baked
     // per vertex, keeping even the most articulated creature to one draw.
-    const skin = this.surfaces.material('actor/skin', [null, 0xffffff, 0.57, 0, 0, 0.022])
-    skin.vertexColors = true
-    skin.defines.CREATURE = 1
     const install = () => {
       if (this.disposed) return
-      for (const kind of Object.keys(ENEMY_MODEL_FILES)) {
+      for (const [i, kind] of Object.keys(ENEMY_MODEL_FILES).entries()) {
         const old = this.figures.get(kind)
         const rig = this.enemies.rigs.get(kind)
         if (old && (!old.fallback || !rig)) continue
         const figure = rig
-          ? { ...createEnemyRig(kind, rig, skin), height: rig.geometry.boundingBox.max.y }
-          : fallbackFigure(kind, skin)
+          ? { ...createEnemyRig(kind, rig, this.surfaces.creature(true)), height: rig.geometry.boundingBox.max.y }
+          : fallbackFigure(kind, this.surfaces.creature(false))
         const { object } = figure
         object.name = bestiary[this.enemies.family][kind]
         object.visible = false
@@ -266,6 +290,7 @@ export class View {
         if (figure.fallback) this.surfaces.missing.push(kind)
         this.figures.set(kind, figure)
         this.scene.add(object)
+        this.finish.temporal.track(object, this.groups.length + i)
       }
     }
     install()
@@ -342,6 +367,7 @@ export class View {
         copies.setMatrixAt(i, world.multiplyMatrices(local, node.matrixWorld))
       }
       first ??= copies
+      if (group) stamp(copies, group)
       this.groups[group].add(copies)
     })
     if (first) addCasters(this.groups[group], source, first, placements, this.lamps.depth)
@@ -443,8 +469,8 @@ export class View {
     this.models.clear()
     this.surfaces.dispose()
     this.coverage.dispose()
+    this.reflectedCoverage.dispose()
     this.camera.layers.disable(coverageLayer)
-    this.drops?.material.dispose()
     this.finish.dispose()
     this.mirrors?.dispose()
     this.water?.dispose()

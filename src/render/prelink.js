@@ -1,21 +1,44 @@
-// Three r185's compileAsync schedules an internal material lookup. Teardown
-// can invalidate that lookup between polls, throwing outside its promise.
-// Submit through compile(), then poll only still-live programs and only when
-// the driver supports non-blocking completion. The draw is always authoritative.
-export async function prelink(renderer, scene, camera, active, timeout = 750) {
+// Hand programs to the driver without waiting for any of them. It builds them
+// in the background, until something reads a uniform or a log of an unfinished
+// one and stops the page there. So submit all that a frame needs, then wait
+// with prelink() before drawing it. Each job is a mesh and the material that a
+// pass draws it in, which may not be its own.
+export function submit(renderer, camera, target, jobs) {
+  if (renderer.getContext().isContextLost()) return
+  // A program belongs to the kind of target it draws into. Bind the buffer that
+  // receives the scene, or the first frame builds every program a second time.
+  const bound = renderer.getRenderTarget()
+  renderer.setRenderTarget(target)
+  try {
+    for (const [mesh, material] of jobs) {
+      const own = mesh.material
+      mesh.material = material
+      try {
+        renderer.compile(mesh, camera)
+      } finally {
+        mesh.material = own
+      }
+    }
+  } catch {
+    // A failed optimization can be retried on the first real draw.
+  } finally {
+    renderer.setRenderTarget(bound)
+  }
+}
+
+// Wait for the submitted programs while the page keeps running. Three's own
+// compileAsync schedules an internal material lookup. Teardown can invalidate
+// that lookup between polls, throwing outside its promise. Poll only programs
+// that are still live, and only when the driver reports completion without
+// blocking. The deadline is for a driver that never does. The draw is always
+// authoritative.
+export async function prelink(renderer, active, timeout = 20000) {
   try {
     if (!active()) return false
-    if (typeof renderer.compile !== 'function') {
-      // A renderer adapter may implement just the asynchronous interface.
-      if (typeof renderer.compileAsync !== 'function') return false
-      await renderer.compileAsync(scene, camera)
-      return active()
-    }
     const deadline = performance.now() + timeout
     const gl = renderer.getContext()
     if (gl.isContextLost()) return false
     const ext = gl.getExtension('KHR_parallel_shader_compile')
-    renderer.compile(scene, camera)
     const programs = renderer.info?.programs
     if (!ext || !Array.isArray(programs)) return false
     const pending = new Set(programs)

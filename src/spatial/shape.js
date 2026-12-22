@@ -55,7 +55,9 @@ export function strip(b, mat, rails, kind = 'solid', start = 0, swap = false) {
 
 // Surface of a swept profile. Accumulate UV lengths independently along
 // every ring. Flat joins may meet an oval without rescaling the brickwork.
-export function skin(b, mat, rings, kind = 'solid', swap = false) {
+// A regular grid shears when neighbouring rings differ in length, so tiled
+// work supplies its own layout: (point, u, v, ring, column, band) => uv.
+export function skin(b, mat, rings, kind = 'solid', swap = false, lay = null) {
   let u = 0
   for (let i = 0; i < rings.length - 1; i++) {
     const a = rings[i],
@@ -66,12 +68,19 @@ export function skin(b, mat, rings, kind = 'solid', swap = false) {
     for (let j = 1; j < a.length; j++) {
       const na = va + dist(a[j - 1], a[j]),
         np = vp + dist(p[j - 1], p[j])
-      const uv = [
-        [u, va],
-        [end, vp],
-        [end, np],
-        [u, na],
-      ]
+      const uv = lay
+        ? [
+            lay(a[j - 1], u, va, i, j - 1, i),
+            lay(p[j - 1], end, vp, i + 1, j - 1, i),
+            lay(p[j], end, np, i + 1, j, i),
+            lay(a[j], u, na, i, j, i),
+          ]
+        : [
+            [u, va],
+            [end, vp],
+            [end, np],
+            [u, na],
+          ]
       const material = typeof mat === 'function' ? mat(i, j - 1) : mat
       if (material !== false)
         b.quad(material, a[j - 1], p[j - 1], p[j], a[j], kind, swap ? uv.map(([x, y]) => [y, x]) : uv)
@@ -80,6 +89,49 @@ export function skin(b, mat, rings, kind = 'solid', swap = false) {
     }
     u = end
   }
+}
+
+// Tiles per metre of the two ceramic finishes. The surface shader draws the
+// joints from the same numbers.
+export const TILES = { porcelain: 6.5, mosaic: 9.3 }
+
+// One square grid seen from above, for floors and shallow domes.
+export const plan = ([x, , z]) => [x, z]
+
+const girth = (ring) => ring.reduce((sum, p, i) => sum + (i ? dist(ring[i - 1], p) : 0), 0)
+
+// Courses start at both springing lines of a vault and are cut at the crown.
+export function springing(rings) {
+  const spans = rings.map(girth)
+  return (_, u, v, ring) => [u, Math.min(v, spans[ring] - v)]
+}
+
+// Every course of a round column holds the same number of tiles, so the
+// joints climb straight over a flare. Tiles split in two once the flare has
+// stretched them by about half, always at the end of a whole course.
+export function courses(rings, density) {
+  const last = rings.length - 1,
+    sides = rings[0].length - 1
+  const lengths = rings.map(girth)
+  const count = Math.max(4, Math.round(Math.min(...lengths) * density))
+  const splits = sample(last - 1, (_, i) =>
+    Math.max(0, Math.round(Math.log2(((lengths[i] + lengths[i + 1]) * density) / (2 * count)))),
+  )
+  const rows = [0]
+  let from = 0,
+    climb = 0
+  for (let i = 1; i <= last; i++) {
+    climb += dist(rings[i - 1][0], rings[i][0])
+    rows[i] = rows[from] + climb
+    if (i < last && splits[i] === splits[i - 1]) continue
+    const start = Math.round(rows[from] * density)
+    const end = i === last ? rows[i] : Math.max(start + 1, Math.round(rows[i] * density)) / density
+    const scale = (end - rows[from]) / climb
+    for (let j = from + 1; j <= i; j++) rows[j] = rows[from] + (rows[j] - rows[from]) * scale
+    from = i
+    climb = 0
+  }
+  return (_, u, v, ring, column, band) => [rows[ring], (column / sides) * (count * 2 ** splits[band]) / density]
 }
 
 // A free tube through arbitrary 3D points. Transport the ring normal to

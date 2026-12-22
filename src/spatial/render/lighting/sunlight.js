@@ -49,11 +49,11 @@ float softSun(vec3 p,vec3 n,int ring,float cosine) {
     count=shadowQuality>3?16:8;
   }
   float visibility=0.;
-  for(int i=0;i<16;i++){
-    if(i==count)break;
-    vec2 delta=diskTap(i)*radius;
-    float z=sunDepth(xy+delta,tile);
-    visibility+=step(limit-bias*.59*length(delta),z);
+  for(int i=0;i<count;i+=4){
+    vec2 a=diskTap(i)*radius,b=diskTap(i+1)*radius,c=diskTap(i+2)*radius,d=diskTap(i+3)*radius;
+    vec4 z=vec4(sunDepth(xy+a,tile),sunDepth(xy+b,tile),sunDepth(xy+c,tile),sunDepth(xy+d,tile));
+    vec4 reach=vec4(length(a),length(b),length(c),length(d));
+    visibility+=dot(step(limit-bias*.59*reach,z),vec4(1.));
   }
   return visibility/float(count);
 }

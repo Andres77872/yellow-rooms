@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  BoxGeometry,
   BufferGeometry,
   Group,
+  InstancedMesh,
   Mesh,
   MeshBasicMaterial,
   Frustum,
@@ -9,8 +11,10 @@ import {
   PerspectiveCamera,
   Vector2,
   Vector3,
+  Vector4,
   WebGLRenderTarget,
 } from 'three'
+import { GRAPHICS_PRESETS } from '../../core/graphics.js'
 import { Builder, transferBuffers } from '../builder.js'
 import { Space } from '../space.js'
 import { worlds } from '../catalog.js'
@@ -24,6 +28,7 @@ import { bounceBudget } from '../render/lighting/bounce.js'
 import { TemporalCamera, samples } from '../render/lighting/temporal.js'
 import { mirrorBounds, mirrorArea } from '../render/mirrors.js'
 import { cutLinks, diffuse, probeLayout, skyRay } from '../render/lighting/irradiance.js'
+import { unpackShared } from '../render/lighting/probes.js'
 import { photography } from '../render/lighting/profiles.js'
 import { modulation } from '../render/lighting/rig.js'
 import { waterPatches, choosePlane } from '../render/lighting/transmission.js'
@@ -43,6 +48,30 @@ function cell(grid, pos) {
   const i = cellIndex(grid, ...pos)
   if (i === -1) return []
   return Array.from(grid.indices.subarray(grid.indices[i], grid.indices[i + 1]))
+}
+
+// The packed light of every probe that knows any, at one stop, and its place.
+function readProbes({ pixels, levels, texel, count }, stop) {
+  const probes = []
+  for (const { origin, step, size, first } of levels) {
+    for (let k = 0; k < size[0] * size[1] * size[2]; k++) {
+      const brick = [k % size[0], Math.floor(k / size[0]) % size[1], Math.floor(k / (size[0] * size[1]))]
+      // The fine lattice keeps the numbers of its bricks in the first section.
+      const number = first ? first + k : pixels[4 * k] & 1 ? pixels[4 * k] >>> 2 : -1
+      for (let i = 0; i < 8 && number >= 0; i++) {
+        const at = 4 * (texel[stop] + 8 * number + i)
+        const corner = [i & 1, (i >> 1) & 1, i >> 2]
+        probes.push({
+          p: brick.map((b, a) => origin[a] + step[a] * (2 * b + corner[a])),
+          rgb: unpackShared(pixels[at]),
+          sky: (pixels[at + 3] >>> 8) & 255,
+          fine: !first,
+        })
+      }
+    }
+  }
+  expect(probes).toHaveLength(count)
+  return probes
 }
 
 describe('World-space light lists', () => {
@@ -155,25 +184,23 @@ describe('Triangle occlusion and diffuse return', () => {
     const b = room()
     b.tint(0xff2200, () => box(b, 'porcelain', [0, -0.1, 0], 6, 0.1, 6, 0, 'floor'))
     b.lamp([0, 1.6, 0], 0xffffff, 36, 6, { circuit: 1 })
-    const { volume } = makeField(fieldInput(b.finish(), 'high'))
-    const rgb = [0, 0, 0, 0]
-    for (let i = 0; i < volume.n; i++) {
-      for (let j = 0; j < 3; j++) rgb[j] += volume.pixels[4 * i + j]
-      rgb[3] += volume.pixels[4 * (i + volume.n)]
-    }
+    const { light } = makeField(fieldInput(b.finish(), 'high'), true)
+    const rgb = [0, 0, 0]
+    for (const probe of readProbes(light, 0)) probe.rgb.forEach((x, i) => (rgb[i] += x))
     expect(rgb[0]).toBeGreaterThan(3 * rgb[1])
     expect(rgb[1]).toBeGreaterThan(rgb[2])
-    expect(rgb[2] + rgb[3]).toBe(0)
+    expect(rgb[2]).toBe(0)
+    expect(readProbes(light, 1).every((probe) => probe.rgb.every((x) => x === 0))).toBe(true)
   })
   it('retains a skylight above a roof while cutting it below the slab', () => {
     const b = room()
     b.data.climate.sun = 0xffffff
     box(b, 'concrete', [0, 3, 0], 28, 0.09, 28)
     b.lamp([0, 2, 0], 0xffffff, 0, 8)
-    const { volume: v } = makeField(fieldInput(b.finish(), 'high'))
+    const probes = readProbes(makeField(fieldInput(b.finish(), 'high'), true).light, 0)
     const sky = (y) => {
-      const [i, j, k] = [0, y, 0].map((value, d) => Math.round((value - v.origin[d]) / v.step[d]))
-      return v.pixels[(i + v.dims[0] * (j + v.dims[1] * k)) * 4 + 3]
+      const far = ({ p }) => Math.hypot(p[0], p[1] - y, p[2])
+      return probes.reduce((a, b) => (far(b) < far(a) ? b : a)).sky
     }
     expect(sky(5)).toBeGreaterThan(128)
     expect(sky(1)).toBe(0)
@@ -232,6 +259,99 @@ describe('Directional visibility and optical history', () => {
     t.dispose()
     rt.dispose()
   })
+  it('smooths over time from High upwards, whatever the profile is called', () => {
+    const rt = new WebGLRenderTarget(8, 8, { count: 2 })
+    const runs = (s, signal = false, hdr = true) => {
+      const t = new TemporalCamera(new PerspectiveCamera(), rt, rt, hdr)
+      t.configure(s, signal)
+      t.dispose()
+      return t.enabled
+    }
+    const tier = (name, preset = name) => ({ ...GRAPHICS_PRESETS[name], preset })
+    for (const name of ['high', 'ultra', 'cinematic']) {
+      expect(runs(tier(name))).toBe(true)
+      expect(runs(tier(name, 'auto')) && runs(tier(name, 'custom'))).toBe(true)
+      expect(runs({ ...tier(name), fxaa: false })).toBe(false)
+      expect(runs(tier(name), true) || runs(tier(name), false, false)).toBe(false)
+    }
+    for (const name of ['low', 'medium']) expect(runs(tier(name))).toBe(false)
+    rt.dispose()
+  })
+  it('reads a still pixel back from its own place at every subpixel sample', () => {
+    const eye = new PerspectiveCamera(63, 1.7, 0.043, 225)
+    eye.position.set(3, 1.6, -4)
+    eye.rotation.set(-0.2, 0.7, 0)
+    eye.updateMatrixWorld(true)
+    const rt = new WebGLRenderTarget(8, 8, { count: 2 })
+    const t = new TemporalCamera(eye, rt, rt, true)
+    t.configure(GRAPHICS_PRESETS.high, false)
+    t.resize(1280, 720)
+    t.resolve.run = () => {}
+    const u = t.resolve.u
+    // The same steps as the shader: this frame's sample, seen by the last one.
+    const travel = (x, y) => {
+      const p = new Vector4(x * 2 - 1, y * 2 - 1, 0.93, 1).applyMatrix4(u.invProjection.value)
+      p.divideScalar(p.w).applyMatrix4(u.eyeToWorld.value).applyMatrix4(u.priorClip.value)
+      return Math.hypot(
+        (x + u.offset.value.x - 0.5 - (0.5 * p.x) / p.w) * 1280,
+        (y + u.offset.value.y - 0.5 - (0.5 * p.y) / p.w) * 720,
+      )
+    }
+    for (let i = 0; i < samples.length * 2; i++) {
+      t.begin(new Vector2())
+      if (i) expect(travel(0.31, 0.64)).toBeLessThan(0.001)
+      t.render({}, i / 60, 1, 0)
+      expect(u.frames.value).toBe(i)
+      t.end()
+    }
+    // A real turn of the head still counts as motion.
+    eye.rotation.y += 0.01
+    eye.updateMatrixWorld(true)
+    t.begin(new Vector2())
+    expect(travel(0.31, 0.64)).toBeGreaterThan(3)
+    t.end()
+    t.dispose()
+    rt.dispose()
+  })
+  it('follows moving pieces and riders back to where they stood a frame ago', () => {
+    const rt = new WebGLRenderTarget(8, 8, { count: 4 })
+    const t = new TemporalCamera(new PerspectiveCamera(), rt, rt, true)
+    t.configure(GRAPHICS_PRESETS.high, false)
+    t.resolve.run = () => {}
+    const stock = new BoxGeometry(),
+      panel = new Mesh(new BoxGeometry())
+    const lift = new Group().add(new InstancedMesh(stock, undefined, 3), panel),
+      gate = new Group().add(new InstancedMesh(stock, undefined, 5))
+    t.track(lift, 1)
+    t.track(gate, 2)
+    // Every copy knows its piece, and the stock shared by both does not. One
+    // value with a long divisor would double the cost of the library.
+    const movers = [...lift.children, ...gate.children].map((mesh) => mesh.geometry.attributes.mover)
+    expect(movers.map((m) => [...m.array])).toEqual([[1, 1, 1], [1], [2, 2, 2, 2, 2]])
+    expect(movers.every((m) => m.meshPerAttribute === 1)).toBe(true)
+    expect(stock.attributes.mover).toBeUndefined()
+    expect(lift.children[0].geometry.attributes.position).toBe(stock.attributes.position)
+    const undo = (id, p) => p.clone().applyMatrix4(new Matrix4().fromArray(t.steps.image.data, id * 16))
+    const spot = new Vector3(0.4, 1.1, -0.3)
+    let last
+    for (let i = 0; i < 4; i++) {
+      // Climb and turn for three frames, then arrive.
+      const s = Math.min(i, 2)
+      lift.position.set(41, s * 0.05, -72)
+      lift.rotation.y = s * 0.02
+      lift.updateMatrixWorld(true)
+      t.begin(new Vector2())
+      t.render({}, i / 60, 1, 0)
+      t.end()
+      const now = spot.clone().applyMatrix4(lift.matrixWorld)
+      if (i) expect(undo(1, now).distanceTo(last)).toBeLessThan(1e-4)
+      expect(undo(2, spot).distanceTo(spot)).toBe(0)
+      last = now
+    }
+    expect(undo(1, last).distanceTo(last)).toBeLessThan(1e-6)
+    t.dispose()
+    rt.dispose()
+  })
   it('uses both visibility endpoints for static tubes while moving and blocked sources retain their own budget', () => {
     const b = room()
     for (let i = 0; i < 9; i++)
@@ -242,7 +362,7 @@ describe('Directional visibility and optical history', () => {
       eye = new PerspectiveCamera(),
       cache = new LampCache(w, true, 8192)
     cache.quality('ultra', 'high')
-    cache.bind(makeField(fieldInput(w, 'low')))
+    cache.bind(makeField(fieldInput(w, 'low'), true))
     const faces = []
     cache.draw = (r, stage, l, slot = l.slot, shift = 0) => faces.push([l.index, slot, shift])
     const renderer = { getRenderTarget: () => null, setRenderTarget: () => {}, setClearColor: () => {} }
@@ -282,6 +402,13 @@ describe('Runtime fixtures', () => {
     floor.material.transparent = true
     primeDepth(group, floor, material)
     expect(group.children).toHaveLength(1)
+    // A reflected view does not see behind its own plane.
+    const cut = { waterPlane: { value: new Vector4() }, clipWall: { value: new Vector2() } }
+    const reflected = coverageMaterial(cut)
+    expect(reflected.uniforms.waterPlane).toBe(cut.waterPlane)
+    expect(reflected.uniforms.clipWall).toBe(cut.clipWall)
+    expect(reflected.defines).not.toEqual(material.defines)
+    reflected.dispose()
     floor.geometry.dispose()
     floor.material.dispose()
     material.dispose()
@@ -343,14 +470,14 @@ describe('Runtime fixtures', () => {
   it('replaces every field texture on quality changes without disposing the emitter table', () => {
     const b = room()
     b.lamp([0, 1, 0], 0xffffff, 1, 3)
-    const f = makeField(fieldInput(b.finish(), 'low'))
+    const f = makeField(fieldInput(b.finish(), 'low'), true)
     const t = new LightTextures(1)
     const disposed = []
     t.bind(f)
     for (const [k, v] of Object.entries(t.uniforms))
       if (v.value?.isTexture) v.value.addEventListener('dispose', () => disposed.push(k))
     t.bind(f)
-    expect(disposed.sort()).toEqual(['bakedShadow', 'cellTable', 'radianceA', 'radianceB'])
+    expect(disposed.sort()).toEqual(['bakedShadow', 'cellTable', 'probeMap'])
     t.dispose()
     expect(disposed.at(-1)).toBe('emitters')
   })

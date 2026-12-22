@@ -17,7 +17,7 @@ assert.equal(existsSync(join(dist, 'editor.html')), false)
 assert.deepEqual(entries.filter(e => e.isWorkerEntry).map(e => e.src).sort(), [
   'src/spatial/certifyWorker.js', 'src/spatial/inspectWorker.js',
   'src/spatial/pathWorker.js', 'src/spatial/render/lighting/fieldWorker.js',
-  'src/spatial/worker.js',
+  'src/spatial/render/lighting/traceWorker.js', 'src/spatial/worker.js',
 ])
 const scripts = readdirSync(join(dist, 'assets')).filter(name => name.endsWith('.js'))
 const files = new Set(entries.map(e => e.file))
@@ -33,7 +33,7 @@ for (const key of page) {
 }
 let startupBytes = pageBytes
 for (const entry of entries) {
-  if (entry.isWorkerEntry && ['fieldWorker', 'certifyWorker', 'worker'].includes(entry.name))
+  if (entry.isWorkerEntry && ['fieldWorker', 'traceWorker', 'certifyWorker', 'worker'].includes(entry.name))
     startupBytes += gzipSync(read(entry.file)).length
 }
 assert.equal(worldIds.length, 17)

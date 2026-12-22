@@ -1,28 +1,19 @@
 import {
-  Data3DTexture,
   DataTexture,
   FloatType,
-  LinearFilter,
   RedIntegerFormat,
   RGFormat,
   RGBAFormat,
+  RGBAIntegerFormat,
   UnsignedIntType,
   Vector3,
   Vector4,
 } from 'three'
+import { ROW } from './probes.js'
 
 // Position/radius, flux/tile, emitter shape, modulation, beam and
 // the extra two visibility origins for a long light.
 export const LIGHT_STRIDE = 6
-
-function rgbVolume(volume, phase) {
-  const size = volume.n * 4
-  const bytes = volume.pixels.subarray(phase * size, (phase + 1) * size)
-  const map = new Data3DTexture(bytes, ...volume.dims)
-  map.magFilter = map.minFilter = LinearFilter
-  map.needsUpdate = true
-  return map
-}
 
 export class LightTextures {
   constructor(count) {
@@ -36,20 +27,23 @@ export class LightTextures {
       cellBase: { value: new Vector4() },
       bakedShadow: { value: null },
       bakedLayout: { value: new Vector4() },
-      probeStart: { value: new Vector3() },
-      probeScale: { value: new Vector3() },
-      radianceA: { value: null },
-      radianceB: { value: null },
+      probeMap: { value: null },
+      probeOrigin: { value: new Float32Array(8) },
+      probeStep: { value: new Float32Array(6) },
+      probeSize: { value: new Int32Array(6) },
+      probeTexel: { value: new Int32Array(4) },
+      probeLoops: { value: new Int32Array([2, 8]) },
+      traced: { value: 0 },
     }
   }
   releaseField() {
-    for (const k of ['radianceA', 'radianceB', 'bakedShadow', 'cellTable']) {
+    for (const k of ['probeMap', 'bakedShadow', 'cellTable']) {
       this.uniforms[k].value?.dispose()
       this.uniforms[k].value = null
     }
     this.atlas = null
   }
-  bind({ grid, atlas, volume }) {
+  bind({ grid, atlas, light }) {
     this.releaseField()
     this.atlas = atlas
     const u = this.uniforms
@@ -68,17 +62,24 @@ export class LightTextures {
     cache.needsUpdate = true
     u.bakedShadow.value = cache
     u.bakedLayout.value.set(atlas.side, atlas.columns, 1 / atlas.width, 1 / atlas.height)
-    u.probeStart.value.fromArray(volume.origin)
-    u.probeScale.value.set(...volume.step.map((v) => 1 / v))
-    u.radianceA.value = rgbVolume(volume, 0)
-    u.radianceB.value = rgbVolume(volume, 1)
+    const probes = new DataTexture(light.pixels, ROW, light.height, RGBAIntegerFormat, UnsignedIntType)
+    probes.needsUpdate = true
+    u.probeMap.value = probes
+    for (const [i, { origin, first, step, size }] of light.levels.entries()) {
+      u.probeOrigin.value.set([...origin, first], 4 * i)
+      u.probeStep.value.set(step, 3 * i)
+      u.probeSize.value.set(size, 3 * i)
+    }
+    u.probeTexel.value.set(light.texel)
+    u.traced.value = Number(light.traced)
     return {
       sources: this.sources.image.height,
       peakList: grid.peak,
       links: grid.entries,
-      probeCount: volume.n,
+      probeCount: light.count,
+      traced: light.traced,
       bakedSide: atlas.side,
-      fieldBytes: volume.pixels.byteLength + grid.indices.byteLength + atlas.pixels.byteLength,
+      fieldBytes: light.pixels.byteLength + grid.indices.byteLength + atlas.pixels.byteLength,
     }
   }
   dispose() {

@@ -55,8 +55,12 @@ const occluders = new Set([
 ])
 export const coverageLayer = 5
 
-export function coverageMaterial() {
+// A reflected camera also gives the plane that cuts its view. Whatever lies
+// behind it must not hide the rest.
+export function coverageMaterial(cut = null) {
   return new ShaderMaterial({
+    defines: cut ? { CUTOUT: 1 } : {},
+    uniforms: cut ? { waterPlane: cut.waterPlane, clipWall: cut.clipWall } : {},
     side: DoubleSide,
     colorWrite: false,
     // Keep the real colour fragment in front even on devices which use
@@ -65,6 +69,9 @@ export function coverageMaterial() {
     polygonOffsetFactor: 0,
     polygonOffsetUnits: 3,
     vertexShader: `
+      #ifdef CUTOUT
+        varying vec3 vWorld;
+      #endif
       void main(){
         vec3 local=position;
         #ifdef USE_INSTANCING
@@ -72,8 +79,23 @@ export function coverageMaterial() {
         #endif
         vec3 p=(modelMatrix*vec4(local,1.)).xyz;
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
+        #ifdef CUTOUT
+          vWorld=p;
+        #endif
       }`,
-    fragmentShader: `void main(){gl_FragColor=vec4(0.);}`,
+    fragmentShader: `
+      #ifdef CUTOUT
+        varying vec3 vWorld;
+        uniform vec4 waterPlane;
+        uniform vec2 clipWall;
+      #endif
+      void main(){
+        #ifdef CUTOUT
+          if(waterPlane.z>.5&&vWorld.y<waterPlane.x+.003)discard;
+          if((vWorld.x-clipWall.x)*clipWall.y<-.012)discard;
+        #endif
+        gl_FragColor=vec4(0.);
+      }`,
   })
 }
 

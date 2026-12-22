@@ -64,7 +64,7 @@ const scatter = /* glsl */ `
  uniform vec4 mediumParams;
  uniform vec4 opening[6];
  uniform vec3 openingInfo[6];
- uniform float clock,shaftGain;
+ uniform float clock,shaftGain,turn;
  uniform int taps,openCount,lightCount;
  uniform int contributors[8];
  uniform highp sampler3D turbulenceMap;
@@ -158,7 +158,7 @@ const scatter = /* glsl */ `
    float dist=length(dir);
    vec3 ray=dir/max(.001,dist);
    float end=min(38.,dist);
-   float jitter=ign(gl_FragCoord.xy);
+   float jitter=fract(ign(gl_FragCoord.xy)+turn);
    float travel=0.;
    vec3 illumination=vec3(0.);
    for(int i=0;i<32;i++){
@@ -191,6 +191,7 @@ export class Scattering {
       eyeToWorld: camera.matrixWorld,
       eye: camera.position,
       clock: 0,
+      turn: 0,
       shaftGain: profile.shaftGain ?? 0.82,
       skyColor: new Color(profile.skyTint),
       mediumParams: new Vector4(...profile.air),

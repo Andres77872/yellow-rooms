@@ -14,5 +14,6 @@
 
 - [Requisitos del futuro editor nativo de v2](spatial/editor-v2.md)
 - [Retirada de Classic y auditoría inicial](spatial/retiro-classic.md)
+- [Auditoría de realismo y plan de mejora del render](211226_yellow_rooms_realismo_render/README.md)
 
 Los estudios de generación, diseño, renderizado y rendimiento anteriores a la migración conservan sus resultados históricos. Las rutas de ejecución, comandos y criterios vigentes están en las guías de juego de esta página.

@@ -112,6 +112,15 @@ async function newPage(width, height, touch = false) {
         return name === 'EXT_color_buffer_float' ? null : original.call(this, name)
       }
     })
+  // The engine keeps the large programs of the architecture between levels.
+  // Count the others, which have to leave with their level.
+  await ctx.addInitScript(() => {
+    window.levelPrograms = () => {
+      const { renderer, programs = {} } = window.__game
+      const built = ([, material]) => renderer.properties.get(material).currentProgram
+      return renderer.info.programs.length - Object.values(programs).filter(built).length
+    }
+  })
   const page = await ctx.newPage()
   page.setDefaultTimeout(90000)
   page.on('pageerror', (e) => report.errors.push(String(e)))
@@ -142,6 +151,7 @@ async function snapshot(page, id) {
 // A/B photography. The same numerical pose works across two production
 // builds even when a better default sightline has since been selected.
 // Measure coverage in the receiver attachment before fog and lens effects.
+// Its alpha is zero only where nothing was drawn.
 async function photograph(page, id) {
   const photos = {}
   for (const [name, pose] of Object.entries(views.worlds[id])) {
@@ -160,7 +170,7 @@ async function photograph(page, id) {
       const data = new Uint8Array(width * height * 4)
       renderer.readRenderTargetPixels(target, 0, 0, width, height, data, 0, 3)
       let hits = 0
-      for (let i = 3; i < data.length; i += 4) if (data[i] === 255) hits++
+      for (let i = 3; i < data.length; i += 4) if (data[i]) hits++
       const gl = renderer.getContext()
       return {
         webp,
@@ -443,7 +453,7 @@ async function catalogue() {
           calls: info.render.calls,
           triangles: info.render.triangles,
           ...info.memory,
-          programs: info.programs.length,
+          programs: window.levelPrograms(),
           missing: e.view.surfaces.missing,
           cast: Object.fromEntries([...e.view.figures].map(([role, figure]) => [role, figure.object.name])),
           state: e.state.phase,
@@ -470,7 +480,7 @@ async function catalogue() {
         const d = window.__game.space.data
         return (
           d.probes.some((p) => p.type === 'cradle' && d.motions[p.group - 1]?.carry) &&
-          d.batches.some((b) => b.mat === 'rubber' && b.normal) &&
+          d.batches.some((b) => b.mat === 'rubber' && b.index) &&
           d.parts?.some((p) => p.form === 'pipe')
         )
       })
@@ -833,7 +843,7 @@ async function controls() {
     const e = window.__game
     e.pause()
     e.release()
-    return { ...e.renderer.info.memory, programs: e.renderer.info.programs.length }
+    return { ...e.renderer.info.memory, programs: window.levelPrograms() }
   })
   report.afterRelease = budget
   check(

@@ -1,11 +1,19 @@
+import { probeGLSL } from './probes.js'
+
+// Bound a sampling loop by the number of samples of the preset, not by the
+// largest one with a break. The OpenGL driver writes out every turn of a loop
+// with a constant bound, once more for each place that calls the function, and
+// that took a quarter of the time to build the main program. Read several
+// samples per turn, because the card waits for each turn before the next. So
+// every count is a multiple of four, or of two for the torch.
+
 // Both the main camera and the atmospheric pass resolve the same cluster
 // and lamp records. Packed IDs remain stable when a live shadow is evicted.
 export const visibilityGLSL = /* glsl */ `
 uniform highp usampler2D cellTable;
 uniform highp sampler2D emitters, shadowAtlas, bakedShadow, torchMap;
-uniform highp sampler3D radianceA,radianceB;
 uniform vec4 cellBase, liveLayout, bakedLayout, focus, actorOccluder[3];
-uniform vec3 cellExtent, probeStart, probeScale, torchOrigin;
+uniform vec3 cellExtent, torchOrigin;
 uniform mat4 torchClip;
 uniform float torchPower, torchTexel, amount;
 uniform int torchQuality, shadowQuality, actorCount;
@@ -25,14 +33,6 @@ ivec2 lightRange(vec3 p){
 }
 vec4 lamp(int id,int component){
   return texelFetch(emitters,ivec2(component,id),0);
-}
-
-vec4 probeLight(vec3 p,vec3 face){
-  vec3 dim=vec3(textureSize(radianceA,0));
-  // Offset towards the air side before filtering a wall or ceiling sample.
-  vec3 uv=clamp(((p-probeStart)*probeScale+.5+face*.54)/dim,.5/dim,1.-.5/dim);
-  vec4 a=textureLod(radianceA,uv,0.),b=textureLod(radianceB,uv,0.);
-  return vec4(mix(a.rgb*a.rgb,b.rgb*b.rgb,amount)*2.,mix(a.a,b.a,amount));
 }
 
 vec3 cubeFace(vec3 d) {
@@ -109,11 +109,11 @@ float fineShadow(vec3 face,float slot,float distanceToLight,float cosine,float s
     taps=shadowQuality>=5?16:shadowQuality==4?12:8;
   }
   float result=0.;
-  for(int i=0;i<16;i++){
-    if(i>=taps)break;
-    vec2 offset=diskTap(i)*width;
-    float z=cubeRead(tile,t+offset);
-    result+=step(limit-bias*.44*length(offset),z);
+  for(int i=0;i<taps;i+=4){
+    vec2 a=diskTap(i)*width,b=diskTap(i+1)*width,c=diskTap(i+2)*width,d=diskTap(i+3)*width;
+    vec4 z=vec4(cubeRead(tile,t+a),cubeRead(tile,t+b),cubeRead(tile,t+c),cubeRead(tile,t+d));
+    vec4 reach=vec4(length(a),length(b),length(c),length(d));
+    result+=dot(step(limit-bias*.44*reach,z),vec4(1.));
   }
   return result/float(taps);
 }
@@ -128,13 +128,12 @@ float sourceShadow(int id,vec3 d,float r,float slot,float cosine,float sourceSiz
 float actorShade(vec3 p,vec3 toward,float distanceToLight) {
   if(actorCount==0)return 1.;
   float visibility=1.;
-  for(int j=0;j<3;j++){
-    if(j>=actorCount)break;
+  int capsules=shadowQuality<2?1:3;
+  for(int j=0;j<actorCount;j++){
     vec3 centre=actorOccluder[j].xyz+vec3(0.,actorOccluder[j].w*.5,0.)-p;
     vec3 delta=centre-toward*clamp(dot(centre,toward),.0,distanceToLight);
     if(dot(delta,delta)>2.56)continue;
-    for(int i=0;i<3;i++){
-      if(i>0&&shadowQuality<2)break;
+    for(int i=0;i<capsules;i++){
       int idx=6*j+2*i;
       vec4 cap=actorCapsules[idx];
       vec3 axis=actorCapsules[idx+1].xyz-cap.xyz;
@@ -176,11 +175,10 @@ uniform vec4 indirectPoint;
 float bodyContact(vec3 p,vec3 n){
   if(actorCount==0||actorSkin)return 1.;
   float occlusion=0.;
-  for(int j=0;j<3;j++){
-    if(j>=actorCount)break;
+  int capsules=shadowQuality<2?1:3;
+  for(int j=0;j<actorCount;j++){
     if(distance(p,actorOccluder[j].xyz)>2.7)continue;
-    for(int i=0;i<3;i++){
-      if(i>0&&shadowQuality<2)break;
+    for(int i=0;i<capsules;i++){
       int idx=6*j+2*i;
       vec4 a=actorCapsules[idx];
       vec3 line=actorCapsules[idx+1].xyz-a.xyz;
@@ -194,7 +192,10 @@ float bodyContact(vec3 p,vec3 n){
 }
 uniform vec3 indirectNormal,indirectColor;
 uniform vec4 radiometry;
-float torchShadow(vec3 p,float d,float cosine){
+// One where the reflected light was followed through the level. The solver of
+// the CPU still needs a constant light and a gain.
+uniform float traced;
+${probeGLSL}float torchShadow(vec3 p,float d,float cosine){
   vec4 clip=torchClip*vec4(p,1.);
   if(clip.w<=.02) return 0.;
   vec2 q=clip.xy/clip.w;
@@ -218,10 +219,9 @@ float torchShadow(vec3 p,float d,float cosine){
     taps=torchQuality>=4?16:10;
   }
   float sum=0.;
-  for(int i=0;i<16;i++){
-    if(i>=taps)break;
-    float z=beamDepth(uv+diskTap(i)*torchTexel*width);
-    sum+=step(limit-bias*.45*width,z);
+  for(int i=0;i<taps;i+=2){
+    vec2 a=diskTap(i)*torchTexel*width,b=diskTap(i+1)*torchTexel*width;
+    sum+=dot(step(vec2(limit-bias*.45*width),vec2(beamDepth(uv+a),beamDepth(uv+b))),vec2(1.));
   }
   return beam*sum/float(taps);
 }
@@ -302,7 +302,9 @@ vec3 directLights(vec3 p,vec3 face,vec3 n,vec3 v,vec3 base,float rough,float met
     float cosine=dot(face,l);
     if(cosine<=-.03)continue;
     vec4 shape=lamp(id,2),options=lamp(id,3),spot=lamp(id,4);
-    float falloff=1.-dist2/r2;
+    // The probes of a traced level hold what the lamp loses before its radius,
+    // so it can keep most of its light until close to the end.
+    float far=dist2/r2,falloff=1.-far*mix(1.,far,traced);
     float strength=falloff*falloff*mix(1.,max(0.,l.y),options.x);
     if(spot.w>=0.)strength*=smoothstep(spot.w,mix(spot.w,1.,.51),-dot(l,spot.xyz));
     if(strength<.001)continue;
@@ -311,6 +313,8 @@ vec3 directLights(vec3 p,vec3 face,vec3 n,vec3 v,vec3 base,float rough,float met
     if(dot(shape.xyz,shape.xyz)>.0784&&rgb.w>=0.&&shadowQuality>=3&&clipWall.y==0.&&waterPlane.z==.0){
       vec2 edge=lamp(id,5).xy;
       if(edge.x>=0.) {
+        // Keep both calls. A loop over the two builds a little sooner, and
+        // costs every frame a tenth of a millisecond in Vulkan.
         vec3 left=offsetRay+.61*shape.xyz,right=offsetRay-.61*shape.xyz;
         float a=fineShadow(cubeFace(left),edge.x,length(left),cosine,shape.w);
         float b=fineShadow(cubeFace(right),edge.x+1.,length(right),cosine,shape.w);

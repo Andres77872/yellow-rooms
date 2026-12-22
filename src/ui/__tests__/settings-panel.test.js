@@ -42,6 +42,19 @@ it('explains unavailable controls and restores the stored preferences', () => {
   }
 })
 
+it('says when anti-aliasing builds up over time', () => {
+  const b = bareBlock()
+  const note = (over, hdr = true) => {
+    b.refresh(store({ look: 'liminalPhoto', fxaa: true, ...over }), { hdr })
+    return /temporal while/.test(b.el.effective.textContent)
+  }
+  for (const preset of ['auto', 'high', 'custom']) expect(note({ preset, aoQuality: 'high' })).toBe(true)
+  expect(note({ preset: 'cinematic', aoQuality: 'ultra' })).toBe(true)
+  expect(note({ preset: 'medium', aoQuality: 'low' })).toBe(false)
+  expect(note({ aoQuality: 'high', fxaa: false }) || note({ aoQuality: 'high', look: 'camcorder' })).toBe(false)
+  expect(note({ aoQuality: 'high' }, false)).toBe(false)
+})
+
 it('guides charging, near failure, failure, recovery and light depletion', () => {
   expect(starePrompt(0, true, 1)).toBe('')
   expect(starePrompt(0.4, true, 1)).toContain('briefly')

@@ -9,6 +9,7 @@ import {
   Vector3,
 } from 'three'
 import { RNG } from '../../../core/rng.js'
+import { overlay } from './pass.js'
 import { visibilityGLSL } from './illumination.js'
 import { solarGLSL } from './sunlight.js'
 import { shelterGLSL } from './rain.js'
@@ -128,8 +129,7 @@ export function motes(data, common, depthMap) {
   const params = air[data.family]
   if (!params) return null
   const [count, fall, strength] = params
-  const roofs = common.canopy.value.length
-  const rain = !!data.climate.rain && roofs > 0
+  const rain = !!data.climate.rain && data.effects.some((e) => e.type === 'canopy')
   const geometry = new BufferGeometry(),
     v = new Float32Array(count * (rain ? 6 : 3))
   const r = RNG.fromString('particles/' + data.family + '/' + data.seed + '/' + data.level)
@@ -142,7 +142,7 @@ export function motes(data, common, depthMap) {
   const scale = new Vector3(1, fall, strength)
   const material = new ShaderMaterial({
     glslVersion: GLSL3,
-    defines: rain ? { RAIN: 1, ROOFS: roofs } : {},
+    defines: rain ? { RAIN: 1 } : {},
     uniforms: {
       ...common, depthMap: { value: depthMap }, grainSize: { value: scale },
     },
@@ -157,17 +157,11 @@ export function motes(data, common, depthMap) {
   points.frustumCulled = false
   return {
     enabled: false,
+    rain,
+    object: points,
     draw(renderer, camera, target) {
-      if (!this.enabled) return
-      const clear = renderer.autoClear
       scale.x = target.height
-      renderer.autoClear = false
-      try {
-        renderer.setRenderTarget(target)
-        renderer.render(points, camera)
-      } finally {
-        renderer.autoClear = clear
-      }
+      overlay(renderer, points, camera, target)
     },
     dispose() {
       geometry.dispose()

@@ -1,7 +1,7 @@
 import { PerspectiveCamera, Vector3, WebGLRenderer } from 'three'
 import { dangerGrain, waterSpeed } from '../core/survival.js'
 import { isEditableFocused } from '../core/input.js'
-import { prelink, uploadSurfaces } from '../render/prelink.js'
+import { prelink, submit, uploadSurfaces } from '../render/prelink.js'
 import { GameState, Phase } from '../core/GameState.js'
 import { Settings } from '../core/Settings.js'
 import { IS_TOUCH, enterImmersive } from '../core/device.js'
@@ -10,10 +10,11 @@ import { TouchControls } from '../ui/TouchControls.js'
 import { AudioBus } from '../audio/AudioBus.js'
 import { hashStr } from '../core/hash.js'
 import { Explorer } from './explorer.js'
-import { objective, walkSummary, requestedWorld, worlds, randomSeed } from './catalog.js'
+import { objective, walkSummary, requestedWorld, solidWorlds, worlds, randomSeed } from './catalog.js'
 import { Space } from './space.js'
 import { Cycle } from './cycle.js'
 import { View } from './render/view.js'
+import { worldPrograms } from './render/surface.js'
 import { controlAt, guidance, setupMenu } from './hud.js'
 import { forget, readSave, restore, save } from './checkpoint.js'
 import { DebugOverlay } from '../core/DebugOverlay.js'
@@ -21,7 +22,7 @@ import { Encounter } from './hunter.js'
 import { applyVisuals, fieldTier, writeSetting } from './preferences.js'
 import { SpatialSound, stepSurface } from './sound.js'
 import { Inspector } from './inspector.js'
-import { buildWorld, illuminate, MAX_ATTEMPTS, validate } from './jobs.js'
+import { buildWorld, illuminate, MAX_ATTEMPTS, validate, warmTracer } from './jobs.js'
 import { PerformanceLog, EntryTimings, diagnostics, captureFrame, replayFrame } from './diagnostics.js'
 import { FrameBudget } from './frameBudget.js'
 import { SectorStream } from './stream.js'
@@ -54,6 +55,8 @@ function reflectWorld(id, seed, level, layout) {
 export class SpatialEngine {
   constructor(app, params) {
     this.params = params
+    // Ahead of the programs of the game, which keep the driver busy for longer.
+    this.warming = warmTracer()
     // Shared Lattice camera comparisons depend on the original entrance
     // and route. An explicit size change returns to the normal menu flow.
     this.layout = requestedWorld(params) === 'lattice' && params.get('plan') === 'original'
@@ -68,10 +71,17 @@ export class SpatialEngine {
       alpha: false,
     })
     this.renderer.info.autoReset = false
+    // Ask the driver now for what a level will want to know. Three remembers
+    // the answer. Later the driver is busy with programs, and the question
+    // would stop the page for up to a second.
+    this.renderer.capabilities.getMaxAnisotropy()
+    // The same goes for the first 2D canvas, which paints the signs.
+    document.createElement('canvas').getContext('2d').save()
     const canvas = this.renderer.domElement
     canvas.style.cssText = 'display:block;width:100%;height:100%;touch-action:none'
     app.append(canvas)
     this.camera = new PerspectiveCamera(73, 1, 0.043, 225)
+    this.programs = worldPrograms()
     this.ui = new UI(this.settings)
     this.budget = new FrameBudget(this.renderer)
     this.metrics = new PerformanceLog()
@@ -281,6 +291,7 @@ export class SpatialEngine {
     if (!this.lost || !valid()) return
     try {
       this.budget.timer.restore()
+      this.submitWorld(this.state.mapFamily)
       this.replaceView()
       const view = this.view
       if (view) {
@@ -447,6 +458,17 @@ export class SpatialEngine {
     this.cycle = null
     this.renderer.renderLists.dispose()
   }
+  // The OpenGL driver takes about a second for each large program. Let it start
+  // while the world is still being generated. Building one later would freeze
+  // the title or the first encounter. Three drops a program with its last
+  // material, so these are kept from one level to the next.
+  submitWorld(id) {
+    const { main, cutout, creature } = this.programs
+    submit(this.renderer, this.camera, null, solidWorlds.has(id) ? [main, creature] : [main, cutout, creature])
+  }
+  submitView() {
+    submit(this.renderer, this.camera, this.view.finish.buffer, this.view.programs())
+  }
   replaceView() {
     if (!this.space) return
     this.view?.dispose()
@@ -468,6 +490,7 @@ export class SpatialEngine {
       this.ui.el.familyNote.textContent = 'Building ' + worlds[id][0] + '…'
     const request = (this.loading = new AbortController())
     Object.assign(this.state, { mapFamily: id, seedText: seed, seed: hashStr(seed), level })
+    this.warming.then(() => this.submitWorld(id))
     try {
       for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
         const layout = this.layout
@@ -500,6 +523,7 @@ export class SpatialEngine {
         // always begins on the middle floor or at the saved position.
         this.player.place(this.state.phase === Phase.TITLE && data.entrance ? data.entrance : data.spawn)
         this.replaceView()
+        this.submitView()
         entry.mark('mount', mount)
         const [routes] = await Promise.all([paths, entry.time('assets', this.view.ready)])
         while (this.lost && !request.signal.aborted) await this.displayWait
@@ -524,8 +548,10 @@ export class SpatialEngine {
       if (!this.space) throw Error('No two-way route through the requested world')
       const view = this.view
       const active = () => !request.signal.aborted && !this.lost && this.view === view
+      // The models that have arrived since cast shadows of their own.
+      this.submitView()
       await Promise.all([
-        entry.time('prelink', prelink(this.renderer, view.scene, this.camera, active)),
+        entry.time('prelink', prelink(this.renderer, active)),
         entry.time('upload', uploadSurfaces(this.renderer, view, active)),
       ])
       while (this.lost && !request.signal.aborted) await this.displayWait
@@ -773,7 +799,12 @@ export class SpatialEngine {
       this.inspector.draw()
       return
     }
-    if (!this.view || !this.ready || this.lost) return
+    if (!this.view || !this.ready || this.lost) {
+      // Chrome starts to build a program only when the page next calls WebGL.
+      // Without this call, the second one waits until the level has loaded.
+      this.renderer.getContext().flush()
+      return
+    }
     const { state, settings, player } = this
     const active = state.phase === Phase.PLAYING
     if (active) this.budget.callback(now)

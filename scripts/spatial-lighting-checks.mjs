@@ -67,7 +67,9 @@ function sampleLight() {
   space.set(active)
   view.resetHistory()
   view.draw(2.2)
+  const info = gl.getExtension('WEBGL_debug_renderer_info')
   return {
+    adapter: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'masked',
     field: view.lamps.stats,
     first,
     settled,
@@ -148,6 +150,11 @@ export async function checkLightWorld(page, stats, check) {
     s.field.sources >= s.first.active && s.field.probeCount > 0 && s.field.links > 0 && s.field.bakedSide > 0,
     id + ' visibility and radiance textures',
   )
+  // A processor that stands in for the GPU is too slow for the tracer.
+  check(
+    s.field.traced || /swiftshader|llvmpipe|software/i.test(s.adapter),
+    id + ' reflected light followed on the GPU',
+  )
   check(s.first.mean > 1 && s.first.mean < 253 && s.first.white < 0.78, id + ' usable entry exposure')
   check(s.offset > 0 && s.offset < 0.31 && s.off.bounce === 0, id + ' hand origin and torch shutdown')
   check(s.settled.redrawn === 0, id + ' stationary frame reuses the local depths')
@@ -171,10 +178,10 @@ async function controls(looks) {
     const { lamps, finish } = view
     if (!proj.equals(e.camera.projectionMatrix) || !inv.equals(e.camera.projectionMatrixInverse))
       throw Error('Camera projection leaked into physics')
-    const history = finish.temporal.resolve.u.reuse.value
+    const history = finish.temporal.resolve.u.frames.value
     const indirect = finish.bounce.trace.u.reuse.value
     view.draw(3.27, 0)
-    if (finish.temporal.enabled && finish.temporal.resolve.u.reuse.value !== 0)
+    if (finish.temporal.enabled && finish.temporal.resolve.u.frames.value !== 0)
       throw Error('Old light was retained after torch toggle')
     if (finish.bounce.enabled && finish.bounce.trace.u.reuse.value !== 0)
       throw Error('Old bounce after torch toggle')
@@ -209,7 +216,7 @@ async function controls(looks) {
       sun: view.sun?.target.height,
       camcorder: finish.lens.camcorder,
       memory: { ...e.renderer.info.memory },
-      programs: e.renderer.info.programs.length,
+      programs: window.levelPrograms(),
       pixel: Array.from(p),
       error: gl.getError(),
     }
@@ -255,7 +262,7 @@ async function controls(looks) {
     reset,
     final,
     family,
-    release: { ...e.renderer.info.memory, programs: e.renderer.info.programs.length },
+    release: { ...e.renderer.info.memory, programs: window.levelPrograms() },
   }
 }
 
@@ -279,8 +286,8 @@ export async function checkLightControls(page, report, check) {
     'Volume, water and contact tiers',
   )
   check(
-    tiers.every((t, i) => t.taa === (t.hdr && i === 4) && (!t.taa || t.history > 0)),
-    'Cinematic temporal resolve and projection restoration',
+    tiers.every((t, i) => t.taa === (t.hdr && i >= 2) && (!t.taa || t.history > 0)),
+    'Temporal resolve from High upwards and projection restoration',
   )
   check(
     tiers.every((t, i) => t.ssgi === (t.hdr && i >= 2) && (!t.ssgi || t.indirect > 0)),

@@ -9,6 +9,7 @@ import {
   Vector4,
   WebGLRenderTarget,
 } from 'three'
+import { coverageLayer } from './lighting/depth.js'
 
 export function mirrorUniforms() {
   return {
@@ -84,6 +85,7 @@ export class Mirrors {
     this.uniforms = uniforms
     this.planes = planes
     this.camera = new PerspectiveCamera()
+    this.camera.layers.enable(coverageLayer)
     this.targets = planes.map(() => new WebGLRenderTarget(1, 1, hdr ? { type: HalfFloatType } : {}))
   }
   resize(w, h, scale = this.scale) {

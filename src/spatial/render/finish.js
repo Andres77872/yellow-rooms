@@ -28,7 +28,7 @@ uniform float localBounce;
 uniform sampler2D picture,depthMap,normals,sourceInfo,ao,contact,fogLight,glareSmall,glareWide,glareTail;
 uniform mat4 invProjection, projection, eyeToWorld;
 uniform vec2 resolution;
-uniform float time,density,doAO,bloom,reflection,danger,fade,rain,volumeCount;
+uniform float time,density,doAO,bloom,reflection,danger,fade,rain,volumeCount,turn;
 uniform vec3 sky,horizon,haze,sun,sunDir,bloomWeights,stratum;
 vec3 viewPos(vec2 uv) {
   vec4 clip=invProjection*vec4(uv*2.-1.,texture(depthMap,uv).r*2.-1.,1.);
@@ -118,7 +118,7 @@ void main(){
   vec3 ray=mat3(eyeToWorld)*normalize(p);
   vec4 color=textureLod(picture,tc,0.);
   vec3 c=color.rgb;
-  float distanceToEye=length(p), noise=hash(gl_FragCoord.xy);
+  float distanceToEye=length(p), noise=fract(hash(gl_FragCoord.xy)+turn);
   bool shaft=shaftLimits.y>shaftLimits.x;
   if(texture(depthMap,tc).r>=.999999) {
     c=shaft?haze:outside(eyeToWorld[3].xyz,ray);
@@ -135,9 +135,9 @@ void main(){
       float contactMask=texture(contact,tc).b;
       vec3 bent=octNormal(mask.gb);
       float diffuseOpen=.82+.18*max(.0,dot(bent,n));
-      float aoFactor=mix(.88,.39,info.r);
-      float visibility=mix(1.,clamp(mask.r*diffuseOpen,0.,1.),aoFactor);
-      c*=visibility*contactMask;
+      // Corners block the light of the room. A lamp has its own shadows.
+      float share=min(1.,info.a/.098);
+      c*=mix(1.,clamp(mask.r*diffuseOpen,0.,1.),share)*contactMask;
     }
     if(reflection>.5 && normal.a>.03 && distanceToEye<42. && info.a<.11) {
       float f=pow(1.-clamp(dot(n,normalize(-p)),0.,1.),3.);
@@ -165,8 +165,13 @@ void main(){
     c+=(vec3(.035,.046,.063)+c*.33)*rain*wet*smoothstep(.3,5.,distanceToEye);
   }
   c+=vec3(.18,.007,.003)*danger*pow(length(tc-.5),2.);
-  frag=vec4(max(c*fade,vec3(0.)),1.);
+  frag=vec4(max(c*fade,vec3(0.)),color.a);
 }`
+const duplicate = /* glsl */ `
+precision highp float;
+uniform highp sampler2D picture;
+out vec4 frag;
+void main(){frag=texelFetch(picture,ivec2(gl_FragCoord.xy),0);}`
 // Blend along high-contrast silhouettes only. Work on the graded frame so
 // the bright HDR bulbs cannot broaden the edge of an unlit handrail.
 const antialias = `
@@ -256,19 +261,27 @@ export class Finish {
       danger: 0,
       fade: 1,
       volumeCount: 6,
+      turn: 0,
     })
     this.uniforms = this.film.u
+    this.copy = new Stage(duplicate, { picture: null })
     this.edges = new Stage(antialias, {
       graded: this.graded.texture,
       resolution: this.uniforms.resolution.value,
     })
+  }
+  // The screen passes among the parts of the camera.
+  get materials() {
+    const { bounce, temporal, occlusion, lens, glare, fog, transmission } = this
+    const parts = [this, bounce, temporal, occlusion, lens, glare, fog, transmission ?? {}]
+    const stages = parts.flatMap((part) => Object.values(part)).filter((item) => item instanceof Stage)
+    return [...stages.map((stage) => stage.quad.material), ...(lens.meter?.materials ?? [])]
   }
   configure(s) {
     this.lens.configure(s)
     this.bounce.configure(s)
     this.occlusion.configure(s)
     this.fog.configure(s)
-    if (this.motes) this.motes.enabled = !!s.cameraFx && ['high', 'ultra'].includes(s.volQuality)
     const u = this.uniforms,
       look = this.lens.look
     u.bounced.value = this.bounce.enabled ? this.bounce.output.texture : null
@@ -281,6 +294,11 @@ export class Finish {
     u.reflection.value = glossy ? (s.preset === 'cinematic' ? 2 : 1) : 0
     u.grain.value = s.noise === 'always' ? 0.026 : 0
     this.temporal.configure(s, this.lens.camcorder)
+    // The screen-space rain of the lower tiers would be averaged away.
+    if (this.motes)
+      this.motes.enabled =
+        !!s.cameraFx &&
+        (['high', 'ultra'].includes(s.volQuality) || (this.motes.rain && this.temporal.enabled))
     this.fxaa = !!s.fxaa && !this.lens.camcorder && !this.temporal.enabled
   }
   resize(w, h) {
@@ -293,23 +311,42 @@ export class Finish {
   render(renderer, scene, camera, lamps, shafts, time) {
     const u = this.uniforms
     u.time.value = time
+    // Move the dither of reflections and lit air on every frame, so that the
+    // temporal camera averages it. A fixed pattern would stay on the screen.
+    u.turn.value = this.fog.pass.u.turn.value = this.temporal.enabled ? (this.temporal.sample * 0.618034) % 1 : 0
     renderer.setRenderTarget(this.buffer)
     renderer.render(scene, camera)
-    this.transmission?.draw(renderer, scene, camera)
+    if (this.transmission) {
+      this.transmission.draw(renderer, scene, camera)
+      const { behind, behindMovers } = this.temporal.resolve.u
+      ;[behind.value, behindMovers.value] = this.transmission.frame.textures
+    }
     this.bounce.render(renderer, camera, time, lamps.amount, lamps.uniforms.torchPower.value)
     this.occlusion.render(renderer, camera, this.buffer.height)
     if (u.bloom.value > 0) this.glare.render(renderer, this.lens.look)
     this.fog.render(renderer, lamps, shafts)
     this.film.run(renderer, this.radiance)
-    this.motes?.draw(renderer, camera, this.radiance)
     const ldr = this.fxaa || this.lens.camcorder ? this.graded : null
-    const sceneLinear = this.temporal.render(renderer, time, lamps.amount, lamps.uniforms.torchPower.value)
+    let sceneLinear = this.temporal.render(renderer, time, lamps.amount, lamps.uniforms.torchPower.value)
+    const airborne = [this.drops, this.motes].filter((layer) => layer?.enabled)
+    if (airborne.length) {
+      // Drops and dust cross several pixels in a frame, and averaging would
+      // erase them. Add them to a copy, because the history must stay clean.
+      if (this.temporal.enabled) {
+        this.copy.u.picture.value = sceneLinear
+        this.copy.run(renderer, this.radiance)
+        this.temporal.end()
+      }
+      for (const layer of airborne) layer.draw(renderer, camera, this.radiance)
+      sceneLinear = this.radiance.texture
+    }
     this.lens.render(renderer, sceneLinear, this.glare.pre.texture, ldr, time, u.grain.value, u.danger.value)
     if (this.fxaa) this.edges.run(renderer, null)
   }
   dispose() {
     this.transmission?.dispose()
     this.motes?.dispose()
+    this.drops?.dispose()
     for (const obj of [
       this.buffer,
       this.radiance,
@@ -321,6 +358,7 @@ export class Finish {
       this.glare,
       this.fog,
       this.film,
+      this.copy,
       this.edges,
     ])
       obj.dispose()

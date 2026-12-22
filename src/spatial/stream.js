@@ -98,7 +98,7 @@ export class SectorStream {
       if (!routes || signal.aborted) continue
       data.routes = routes
       const tier = fieldTier(e.settings.data, e.tier)
-      const field = await illuminate(data, signal, tier, e.renderer)
+      const field = await illuminate(data, signal, tier, e.renderer, true)
       if (signal.aborted) return
       const space = new Space(data)
       space.lighting = Promise.resolve(field)

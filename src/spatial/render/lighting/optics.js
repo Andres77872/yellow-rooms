@@ -11,11 +11,20 @@ vec3 distant(vec3 ray){
 // Reflection of the incident field on rough metals and lacquer. Probe
 // colour is taken on the air side. A closed ceiling suppresses the sky.
 vec3 surroundings(vec3 p,vec3 n,vec3 v,vec3 albedo,float rough,float metal,
-                  float level,vec3 room,float skyExposure){
-  if(opticalQuality==0||level<.02||rough>.84)return vec3(0.);
+                  float level,vec3 room,vec3 shine,float skyExposure){
   vec3 r=reflect(-v,n);
-  float rim=pow(1.-clamp(dot(v,n),0.,1.),5.);
   vec3 f0=mix(vec3(.041),albedo,metal);
+  if(traced>.5){
+    // Metal has hardly any other light than this. Share of the surroundings
+    // that a rough surface reflects: Karis, 2014.
+    if(metal<.05&&(opticalQuality==0||level<.02))return vec3(0.);
+    vec4 k=rough*vec4(-1.,-.0275,-.572,.022)+vec4(1.,.0425,1.04,-.04);
+    float edge=min(k.x*k.x,exp2(-9.28*clamp(dot(n,v),0.,1.)))*k.x+k.y;
+    vec2 share=vec2(-1.04,1.04)*edge+k.zw;
+    return mix(shine,distant(r),skyExposure*smoothstep(-.17,.37,r.y))*(f0*share.x+share.y);
+  }
+  if(opticalQuality==0||level<.02||rough>.84)return vec3(0.);
+  float rim=pow(1.-clamp(dot(v,n),0.,1.),5.);
   vec3 f=mix(f0,max(vec3(1.-rough),f0),rim);
   float air=skyExposure*smoothstep(-.17,.37,r.y);
   vec3 reflected=mix(room*.64,distant(r),air);

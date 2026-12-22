@@ -10,6 +10,7 @@ import {
   Vector3,
 } from 'three'
 import { primeDepth } from './lighting/depth.js'
+import { STOCK_BOX } from './surface.js'
 
 // A clump has a common rooted origin. The bend is in the mesh so it
 // survives reduced motion, and u=0 keeps the roots pinned to the ground.
@@ -126,7 +127,7 @@ export function installParts(parts, groups, surfaces, coverage) {
         g.setAttribute('color', new BufferAttribute(colors, 3, true))
       }
       if (form === 'box')
-        g.setAttribute('stockBox', new BufferAttribute(new Uint8Array(g.attributes.position.count).fill(1), 1))
+        g.setAttribute('emitterIndex', new BufferAttribute(new Uint16Array(g.attributes.position.count).fill(STOCK_BOX), 1))
       shapes.set(form, g)
     }
     const mesh = new InstancedMesh(shapes.get(form), surfaces.material(mat), matrices.length / 16)

@@ -257,8 +257,8 @@ export class SettingsBlock {
     this.el.map.checked = s.get('minimap')
     this.el.flicker.checked = s.get('reduceFlicker')
     if (hdr === false) reasons.push('8-bit output. HDR effects and temporal smoothing are unavailable.')
-    if (preset === 'cinematic' && this.el.fxaa.checked && hdr) {
-      reasons.push('Cinematic uses temporal anti-aliasing.')
+    if (['high', 'ultra'].includes(s.get('aoQuality')) && this.el.fxaa.checked && hdr) {
+      reasons.push('Anti-aliasing is temporal while ambient occlusion is High or Ultra.')
     }
     this.el.effective.textContent = reasons.join(' ')
   }

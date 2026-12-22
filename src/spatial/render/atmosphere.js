@@ -1,9 +1,11 @@
 import { BufferAttribute, BufferGeometry, GLSL3, LineSegments, ShaderMaterial } from 'three'
 import { RNG } from '../../core/rng.js'
+import { overlay } from './lighting/pass.js'
 
 // World-space streaks are depth-tested against the rendered scene. The two
-// vertices of a drop use offsets along the same ballistic trajectory.
-export function droplets(data, common) {
+// vertices of a drop use offsets along the same ballistic trajectory. A drop
+// crosses its own length in a frame, so it is drawn over the finished frame.
+export function droplets(data, common, { depthMap, fade }) {
   const sources = data.effects.filter((e) => e.type === 'drips' || e.type === 'spray' || e.type === 'leak')
   if (!sources.length) return null
   const rng = RNG.fromString(data.seed + '/drops')
@@ -44,13 +46,16 @@ export function droplets(data, common) {
   geometry.setAttribute('settings', new BufferAttribute(new Float32Array(settings), 4))
   const material = new ShaderMaterial({
     glslVersion: GLSL3,
-    uniforms: { time: common.motionTime, amount: common.amount },
+    uniforms: {
+      time: common.motionTime, amount: common.amount, hazeDensity: common.hazeDensity, depthMap, fade,
+    },
     transparent: true,
+    depthTest: false,
     depthWrite: false,
     vertexShader: `
       in vec3 velocity;
       in vec4 settings;
-      uniform float time,amount;
+      uniform float time,amount,hazeDensity;
       out float alpha;
       void main(){
         vec3 p=position;
@@ -77,22 +82,30 @@ export function droplets(data, common) {
           p.y-=velocity.y*t*t;
           p.x+=t*.025;
         }
+        // The same air that the finished frame already holds.
+        float d=distance(p,cameraPosition)*hazeDensity;
+        alpha*=exp(-d*(.23+.34*d));
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
       }`,
     fragmentShader: `
+      uniform highp sampler2D depthMap;
+      uniform float fade;
       in float alpha;
-      layout(location=0) out vec4 light;
-      layout(location=1) out vec4 normal;
-      layout(location=2) out vec4 source;
-      layout(location=3) out vec4 receiver;
+      out vec4 light;
       void main(){
-        light=vec4(.33,.46,.57,alpha);
-        normal=vec4(0.);
-        source=vec4(0.);
-        receiver=vec4(0.);
+        if(gl_FragCoord.z>=texelFetch(depthMap,ivec2(gl_FragCoord.xy),0).r)discard;
+        light=vec4(vec3(.33,.46,.57)*fade,alpha);
       }`,
   })
   const lines = new LineSegments(geometry, material)
   lines.frustumCulled = false
-  return lines
+  return {
+    enabled: true,
+    object: lines,
+    draw: (renderer, camera, target) => overlay(renderer, lines, camera, target),
+    dispose() {
+      geometry.dispose()
+      material.dispose()
+    },
+  }
 }

@@ -23,6 +23,9 @@ export const worlds = {
 }
 
 export const worldIds = Object.freeze(Object.keys(worlds))
+// Worlds without nets, grates, mirrors or water. A single program draws them.
+// The others need a second one for their first picture.
+export const solidWorlds = new Set(['office', 'stairwell', 'terminal', 'tower', 'train'])
 export const displayNameOf = (id) => Object.hasOwn(worlds, id) ? worlds[id][0].toUpperCase() : ''
 
 // Shared links from the original game selected Office when the family was

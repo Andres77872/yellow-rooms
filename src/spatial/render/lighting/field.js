@@ -3,6 +3,7 @@ import { pose } from '../../space.js'
 import { reflectance } from './reflectance.js'
 import { clusterGrid } from './clusters.js'
 import { bakeVolume } from './irradiance.js'
+import { packVolume } from './probes.js'
 import { CubeRaster, rasterGeometry, visibilityAtlas } from './visibility.js'
 
 // Use walls, soffits, furniture hulls, steps and ground. Glass, water,
@@ -38,7 +39,9 @@ export function endpoints(world, stop) {
   return { positions, directions, bodies }
 }
 
-export function makeField(world) {
+// Lamps sorted into cells and their shadow maps. With bake, the CPU also solves
+// the reflected light, for a GPU that cannot follow it in time.
+export function makeField(world, bake = false) {
   const grid = clusterGrid(world.lights, world.motions)
   const layers = [endpoints(world, 0), endpoints(world, 1)]
   const { quality, lights } = world
@@ -59,6 +62,6 @@ export function makeField(world) {
       }
     }
   }
-  const volume = bakeVolume(world, grid, atlas, layers)
-  return { grid, atlas, volume }
+  const light = bake ? packVolume(layers, bakeVolume(world, grid, atlas, layers)) : null
+  return { grid, atlas, light }
 }

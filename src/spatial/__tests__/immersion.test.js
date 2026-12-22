@@ -270,7 +270,7 @@ describe('Light and shelter', () => {
 
   it('clips the reflected view only and restores the direct programme with its live uniforms', () => {
     const surfaces = new Surfaces({ time: { value: 0 } }, 1)
-    const direct = surfaces.material('mesh')
+    const direct = surfaces.material('silvered')
     const geometry = new BoxGeometry()
     const a = new Mesh(geometry, direct),
       b = new Mesh(geometry, direct)
@@ -278,14 +278,15 @@ describe('Light and shelter', () => {
     hidden.layers.set(1)
     const select = surfaces.reflectionPass(new Group().add(a, b, hidden))
     select(true)
-    expect(a.material.defines).toMatchObject({ SECONDARY_VIEW: 1, MASKED: 1 })
+    expect(a.material.defines).toEqual({ CUTOUT: 1 })
     expect(a.material).toBe(b.material)
     expect(hidden.material).toBe(direct)
     expect(a.material.uniforms).toBe(direct.uniforms)
     select(false)
     expect(a.material).toBe(direct)
-    expect(a.material.defines.SECONDARY_VIEW).toBeUndefined()
-    expect(surfaces.material('silvered').defines.MASKED).toBeUndefined()
+    expect(a.material.defines).toEqual({})
+    // The holes of a net are the only reason to discard in a direct view.
+    expect(surfaces.material('mesh').defines).toEqual({ CUTOUT: 1 })
     surfaces.dispose()
     geometry.dispose()
   })

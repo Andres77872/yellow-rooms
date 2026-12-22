@@ -255,7 +255,7 @@ export function diffuse(lattice, walls, energy, passes) {
 
 export function bakeVolume(world, grid, atlas, states) {
   const { quality, lights, finishes, climate } = world
-  const lattice = probeLayout(grid, quality, world.maxVolumeSize)
+  const lattice = probeLayout(grid, quality)
   const pixels = new Uint8Array(lattice.n * 8)
   const palette = [[0, 0, 0], ...(finishes?.length ? finishes : [{ mat: null }]).map(reflectance)]
   const count = quality === 'low' ? 3 : quality === 'medium' ? 5 : quality === 'cinematic' ? 10 : 7

@@ -7,15 +7,19 @@ import {
   add,
   box,
   column,
+  courses,
   lift,
   local,
   mix,
+  plan,
   polar,
   sample,
   skin,
   smooth,
+  springing,
   strip,
   TAU,
+  TILES,
   tube,
 } from '../shape.js'
 import { terrain } from '../terrain.js'
@@ -174,7 +178,7 @@ function funnel(b, p, r, roof) {
       return q
     })
   })
-  skin(b, 'porcelain', rings)
+  skin(b, 'porcelain', rings, 'solid', false, courses(rings, TILES.porcelain))
   // Intersect a horizontal course with the actual column. The foot
   // flares and the crown height varies with azimuth under a sloping roof.
   const course = (y) => rings[0].map((_, i) => {
@@ -317,11 +321,15 @@ function aqueduct(b, start, end, r, service = false) {
     rows.map(({ p, w }) => [add(p, s, -w), add(p, s, w)]),
     'floor',
   )
+  const vault = rows.map((row) => row.curve)
   skin(
     b,
     (i, j) =>
       i % 14 < 5 && j >= (form === 1 ? 4 : 10) && j <= (form === 1 ? 8 : 14) ? 'skyhole' : 'porcelain',
-    rows.map((row) => row.curve),
+    vault,
+    'solid',
+    false,
+    springing(vault),
   )
   for (let i = 2; i < rows.length - 2; i += 14) {
     const { p, h, w, curve } = rows[i]
@@ -356,7 +364,7 @@ function aqueduct(b, start, end, r, service = false) {
         polar(base, f * TAU, size * (1 + 0.46 * (1 - t) ** 9 + 0.96 * t ** 5), t * (h + 1.72)),
       ),
     )
-    skin(b, 'porcelain', rings)
+    skin(b, 'porcelain', rings, 'solid', false, courses(rings, TILES.porcelain))
     tube(
       b,
       'lapis',
@@ -418,7 +426,7 @@ function basin(b, v, r) {
       return point(a, shore(a, t), -(depth - shift) * dip)
     }),
   )
-  skin(b, (i) => (i === 16 ? 'lapis' : 'mosaic'), bed, 'floor')
+  skin(b, (i) => (i === 16 ? 'lapis' : 'mosaic'), bed, 'floor', false, plan)
   // The outer rim is perfectly level to meet the aqueduct. The upper
   // wall bows inwards into a lantern and is interrupted at every portal.
   const rim = bed.at(-1)
@@ -426,7 +434,7 @@ function basin(b, v, r) {
   const ceiling = sample(14, (t) =>
     sample(n, (f) => point(f * TAU, 1 - t * 0.81, roof + t * 1.23 + 0.54 * Math.sin(f * TAU * song) * t)),
   )
-  skin(b, 'porcelain', ceiling)
+  skin(b, 'porcelain', ceiling, 'solid', false, plan)
   const lantern = ceiling.at(-1)
   tube(b, 'lapis', lantern, 0.092, 8)
   const apex = lift(p, roof + 1.55)
@@ -441,9 +449,13 @@ function basin(b, v, r) {
     size: 0.72,
     pattern: 3,
   })
+  // Whole tiles around the drum. Counting afresh on every facet would leave
+  // a column of cut tiles each metre.
+  const around = Math.round(TAU * R * TILES.porcelain) / TILES.porcelain / n
   for (let j = 0; j < n; j++) {
     const a = (TAU * (j + 0.5)) / n
     const h = roof
+    const tiled = (low) => [[j, low], [j + 1, low], [j + 1, h], [j, h]].map(([u, v]) => [u * around, v])
     b.diffuser(windowLight, () =>
       b.tri('skyhole', lift(p, roof + 1.62), ceiling.at(-1)[j], ceiling.at(-1)[j + 1], 'detail'),
     )
@@ -451,7 +463,7 @@ function basin(b, v, r) {
       z = rim[j + 1]
     const gap = passages.some(({ a: axis, half }) => Math.cos(a - axis) > Math.cos(half))
     if (!gap) {
-      b.quad('porcelain', x, z, lift(z, h), lift(x, h))
+      b.quad('porcelain', x, z, lift(z, h), lift(x, h), 'solid', tiled(0))
       const rimwear = [x, z].map((q) => lerp(q, p, 0.003))
       strip(
         b,
@@ -459,7 +471,7 @@ function basin(b, v, r) {
         rimwear.map((q) => [lift(q, 1.07), lift(q, 1.29)]),
         'detail',
       )
-    } else b.quad('porcelain', lift(x, h - 0.21), lift(z, h - 0.21), lift(z, h), lift(x, h))
+    } else b.quad('porcelain', lift(x, h - 0.21), lift(z, h - 0.21), lift(z, h), lift(x, h), 'solid', tiled(h - 0.21))
   }
   for (const { row, a: axis, half } of passages) {
     const rimOf = (a) => rim[(Math.round((n * a) / TAU) + n * 3) % n]
@@ -475,7 +487,7 @@ function basin(b, v, r) {
     const rings = sample(9, (t) =>
       sample(20, (u) => polar(foot, u * TAU, 0.55 + Math.pow(t, 6) * 2.09, t * (roof + depth + 1.39))),
     )
-    skin(b, 'porcelain', rings)
+    skin(b, 'porcelain', rings, 'solid', false, courses(rings, TILES.porcelain))
     tube(
       b,
       'lapis',
@@ -771,7 +783,7 @@ export function poolrooms(b) {
     b.effect('shaft', [x, top, z], { height: top + 1.34, radius: 1.05 })
     b.effect('vapour', [x, -1.05, z], { radius: 6.7, height: 1.18, rise: b.data.tide.rise, density: 0.079 })
   }
-  skin(b, (i, j) => (openings.has(i * 55 + j) ? false : 'porcelain'), ceiling)
+  skin(b, (i, j) => (openings.has(i * 55 + j) ? false : 'porcelain'), ceiling, 'solid', false, plan)
   for (const s of [-1, 1]) {
     const curve = sample(92, (t) => {
       const z = mix(-length, length, t),

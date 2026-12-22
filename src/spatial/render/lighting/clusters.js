@@ -31,7 +31,7 @@ function envelope(light, motions) {
   return { lo, hi, radius: light.radius }
 }
 
-export function clusterGrid(lights, motions) {
+export function clusterGrid(lights, motions, step = 2.6) {
   const volumes = lights.map((l) => envelope(l, motions))
   const min = [Infinity, Infinity, Infinity],
     max = [-Infinity, -Infinity, -Infinity]
@@ -45,9 +45,7 @@ export function clusterGrid(lights, motions) {
     max.fill(1)
   }
   const origin = min.map((v) => Math.floor(v - 0.01))
-  let size,
-    count,
-    step = 2.6
+  let size, count
   for (;;) {
     size = max.map((v, i) => Math.ceil((v + 0.01 - origin[i]) / step))
     count = size[0] * size[1] * size[2]

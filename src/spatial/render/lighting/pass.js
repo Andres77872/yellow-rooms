@@ -12,6 +12,18 @@ export function imageTarget(hdr = false, count = 1) {
   })
 }
 
+// Draw one object over a finished frame.
+export function overlay(renderer, object, camera, target) {
+  const clear = renderer.autoClear
+  renderer.autoClear = false
+  try {
+    renderer.setRenderTarget(target)
+    renderer.render(object, camera)
+  } finally {
+    renderer.autoClear = clear
+  }
+}
+
 export class Stage {
   constructor(source, parameters) {
     this.u = uniforms(parameters)
